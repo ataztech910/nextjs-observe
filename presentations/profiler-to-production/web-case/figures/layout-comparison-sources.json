@@ -1,0 +1,10 @@
+{
+  "input": "web-case/layout-comparison-result.json",
+  "inputSha256": "271d2331dbf6cd776aa330b8514fb4cf749c1f429afbe6465dcef3bed9588e86",
+  "matplotlib": "3.11.2",
+  "plotSourceSha256": "44237cec997a4bd1be1905baa8825a82a9335ac4b2def49b055c998a73ca67c7",
+  "outputs": {
+    "web-case/figures/layout-comparison.svg": "ffea16707bf53dd79678b42985912b0f5953071bb0ef147057143bce53520b8c",
+    "graph/src/assets/measurements/Layout-comparison.png": "c950f25ab6093e47daa3e220c1f75058020ab45c6564eae2cd8216c5e06b1786"
+  }
+}

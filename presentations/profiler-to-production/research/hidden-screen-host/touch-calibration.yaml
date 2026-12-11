@@ -1,0 +1,12 @@
+appId: dev.observability.hiddenscreen
+---
+- launchApp:
+    clearState: true
+- tapOn: 'Open order 1'
+- tapOn: 'Calibration delay off'
+- assertVisible: 'Calibration delay on'
+- extendedWaitUntil:
+    visible: 'Model updates while B focused: [1-9][0-9]*'
+    timeout: 15000
+- tapOn: 'Mark checked'
+- assertVisible: 'Order 1 checked'

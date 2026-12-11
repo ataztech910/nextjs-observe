@@ -1,0 +1,16 @@
+appId: dev.observability.startuptiming
+---
+- launchApp:
+    clearState: true
+- assertVisible: 'Candidate status: accepted'
+- assertVisible: 'Attempts: 1'
+- assertVisible: 'Accepted count: 1'
+- takeScreenshot: artifacts/startup-validation-before
+- tapOn: 'Reload JS runtime'
+- extendedWaitUntil:
+    visible: 'Candidate status: rejected'
+    timeout: 15000
+- assertVisible: 'Attempts: 2'
+- assertVisible: 'Accepted count: 1'
+- assertVisible: 'Stored ms: [0-9]+'
+- takeScreenshot: artifacts/startup-validation-reload

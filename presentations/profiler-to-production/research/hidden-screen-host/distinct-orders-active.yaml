@@ -1,0 +1,56 @@
+appId: dev.observability.hiddenscreen
+---
+- launchApp:
+    clearState: true
+- assertVisible: 'Orders: incoming simulated updates'
+- tapOn: 'Open order 1'
+- assertVisible: 'Order 1 details'
+- extendedWaitUntil:
+    visible: 'Model updates while B focused: [1-9][0-9]*'
+    timeout: 15000
+- assertVisible: 'Order 1: not checked'
+- tapOn: 'Mark checked'
+- assertVisible: 'Order 1 checked'
+- assertVisible: 'Handler to confirmation layout effect: .* ms'
+- tapOn: 'Next order'
+- assertVisible: 'Order 2: not checked'
+- tapOn: 'Mark checked'
+- assertVisible: 'Order 2 checked'
+- assertVisible: 'Handler to confirmation layout effect: .* ms'
+- tapOn: 'Next order'
+- assertVisible: 'Order 3: not checked'
+- tapOn: 'Mark checked'
+- assertVisible: 'Order 3 checked'
+- assertVisible: 'Handler to confirmation layout effect: .* ms'
+- tapOn: 'Next order'
+- assertVisible: 'Order 4: not checked'
+- tapOn: 'Mark checked'
+- assertVisible: 'Order 4 checked'
+- assertVisible: 'Handler to confirmation layout effect: .* ms'
+- tapOn: 'Next order'
+- assertVisible: 'Order 5: not checked'
+- tapOn: 'Mark checked'
+- assertVisible: 'Order 5 checked'
+- assertVisible: 'Handler to confirmation layout effect: .* ms'
+- tapOn: 'Next order'
+- assertVisible: 'Order 6: not checked'
+- tapOn: 'Mark checked'
+- assertVisible: 'Order 6 checked'
+- assertVisible: 'Handler to confirmation layout effect: .* ms'
+- tapOn: 'Next order'
+- assertVisible: 'Order 7: not checked'
+- tapOn: 'Mark checked'
+- assertVisible: 'Order 7 checked'
+- assertVisible: 'Handler to confirmation layout effect: .* ms'
+- tapOn: 'Next order'
+- assertVisible: 'Order 8: not checked'
+- tapOn: 'Mark checked'
+- assertVisible: 'Order 8 checked'
+- assertVisible: 'Handler to confirmation layout effect: .* ms'
+- takeScreenshot: artifacts/distinct-orders-active
+- tapOn: 'Return to orders'
+- assertVisible: 'Order 1: checked; revision [1-9][0-9]*'
+- scrollUntilVisible:
+    element: 'Order 8: checked; revision [1-9][0-9]*'
+    direction: DOWN
+    timeout: 30000

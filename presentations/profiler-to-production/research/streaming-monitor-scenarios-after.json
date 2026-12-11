@@ -1,0 +1,205 @@
+{
+  "chrome": "157.0.8103.79",
+  "delayMs": 3000,
+  "targetClickMs": 700,
+  "clientSha256": "b8d9e28c14db089c7bda2d6bf20b6690bafc5bc7a950b6238451ea3d8e8f5f80",
+  "clientBytes": 222770,
+  "run": "monitor-scenarios",
+  "monitorEnabled": true,
+  "receivedReports": [
+    {
+      "action": "catalog.sort",
+      "outcome": "attempt",
+      "attemptId": 1,
+      "windowMs": 1200,
+      "inputMs": 758.2999999523163,
+      "mode": "async",
+      "scenario": "repeat"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "observed_success",
+      "attemptId": 1,
+      "windowMs": 1200,
+      "inputMs": 758.2999999523163,
+      "mode": "async",
+      "scenario": "repeat"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "attempt",
+      "attemptId": 2,
+      "windowMs": 1200,
+      "inputMs": 934.7000000476837,
+      "mode": "async",
+      "scenario": "repeat"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "observed_success",
+      "attemptId": 2,
+      "windowMs": 1200,
+      "inputMs": 934.7000000476837,
+      "mode": "async",
+      "scenario": "repeat"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "attempt",
+      "attemptId": 1,
+      "windowMs": 1200,
+      "inputMs": 749.7000000476837,
+      "mode": "module",
+      "scenario": "close"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "attempt",
+      "attemptId": 1,
+      "windowMs": 1200,
+      "inputMs": 752.5,
+      "mode": "module",
+      "scenario": "control"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "no_success_within_window",
+      "attemptId": 1,
+      "windowMs": 1200,
+      "inputMs": 752.5,
+      "mode": "module",
+      "scenario": "control"
+    }
+  ],
+  "results": [
+    {
+      "scenario": "repeat",
+      "mode": "async",
+      "before": {
+        "fallback": true,
+        "recommendations": false
+      },
+      "observed": {
+        "entry": 79.60000002384186,
+        "hydrateCalled": 80.39999997615814,
+        "click": 934.7000000476837,
+        "clickCount": 2,
+        "sorted": 760.6000000238419,
+        "fallback": 36.5,
+        "recommendations": null,
+        "recoverable": [],
+        "status": "Sorted by price"
+      },
+      "reports": [
+        {
+          "action": "catalog.sort",
+          "outcome": "attempt",
+          "attemptId": 1,
+          "windowMs": 1200,
+          "inputMs": 758.2999999523163,
+          "mode": "async",
+          "scenario": "repeat"
+        },
+        {
+          "action": "catalog.sort",
+          "outcome": "observed_success",
+          "attemptId": 1,
+          "windowMs": 1200,
+          "inputMs": 758.2999999523163,
+          "mode": "async",
+          "scenario": "repeat"
+        },
+        {
+          "action": "catalog.sort",
+          "outcome": "attempt",
+          "attemptId": 2,
+          "windowMs": 1200,
+          "inputMs": 934.7000000476837,
+          "mode": "async",
+          "scenario": "repeat"
+        },
+        {
+          "action": "catalog.sort",
+          "outcome": "observed_success",
+          "attemptId": 2,
+          "windowMs": 1200,
+          "inputMs": 934.7000000476837,
+          "mode": "async",
+          "scenario": "repeat"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "scenario": "close",
+      "mode": "module",
+      "before": {
+        "fallback": true,
+        "recommendations": false
+      },
+      "observed": {
+        "entry": null,
+        "hydrateCalled": null,
+        "click": 749.6000000238419,
+        "clickCount": 1,
+        "sorted": null,
+        "fallback": 14.900000095367432,
+        "recommendations": null,
+        "recoverable": [],
+        "status": "Original order"
+      },
+      "reports": [
+        {
+          "action": "catalog.sort",
+          "outcome": "attempt",
+          "attemptId": 1,
+          "windowMs": 1200,
+          "inputMs": 749.7000000476837,
+          "mode": "module",
+          "scenario": "close"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "scenario": "control",
+      "mode": "module",
+      "before": {
+        "fallback": true,
+        "recommendations": false
+      },
+      "observed": {
+        "entry": null,
+        "hydrateCalled": null,
+        "click": 752.3000000715256,
+        "clickCount": 1,
+        "sorted": null,
+        "fallback": 14.600000023841858,
+        "recommendations": null,
+        "recoverable": [],
+        "status": "Original order"
+      },
+      "reports": [
+        {
+          "action": "catalog.sort",
+          "outcome": "attempt",
+          "attemptId": 1,
+          "windowMs": 1200,
+          "inputMs": 752.5,
+          "mode": "module",
+          "scenario": "control"
+        },
+        {
+          "action": "catalog.sort",
+          "outcome": "no_success_within_window",
+          "attemptId": 1,
+          "windowMs": 1200,
+          "inputMs": 752.5,
+          "mode": "module",
+          "scenario": "control"
+        }
+      ],
+      "errors": []
+    }
+  ]
+}

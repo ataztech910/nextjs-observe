@@ -1,0 +1,17 @@
+appId: com.performancelab.subscriptionpilot
+---
+- launchApp:
+    stopApp: true
+- tapOn: 'Open screen'
+- tapOn: 'Leave screen'
+- tapOn: 'Send event'
+- assertVisible: 'visits=1; listeners=1; deliveries=1;.*'
+- takeScreenshot: subscription-one
+- repeat:
+    times: 19
+    commands:
+      - tapOn: 'Open screen'
+      - tapOn: 'Leave screen'
+- tapOn: 'Send event'
+- assertVisible: 'visits=20; listeners=20; deliveries=20;.*'
+- takeScreenshot: subscription-twenty

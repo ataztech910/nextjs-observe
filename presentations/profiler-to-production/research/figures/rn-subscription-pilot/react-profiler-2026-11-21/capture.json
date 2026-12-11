@@ -1,0 +1,15 @@
+{
+  "date": "2026-11-21",
+  "build": "Debug",
+  "reactNative": "0.88.0",
+  "react": "19.3.0",
+  "engine": "Hermes",
+  "simulator": "iOS 26.3",
+  "sceneSha256": "923acbb89b4935d2ced6f549f2366ad0e3edc12383827f49c0037093936e7df8",
+  "sceneUnchanged": true,
+  "nativeBuild": "Existing Debug host reused; no native or scene source changes",
+  "source": "SubscriptionStreamPilot.js",
+  "scope": "All six unmodified automatic stages; leak30 interpreted separately",
+  "preflight": "Acknowledge tapped once before successful recording to confirm app responsiveness; not tapped during the pilot",
+  "earlierAttempt": "Aborted: inspector timeout and app remained Ready; no valid pilot evidence from that attempt"
+}

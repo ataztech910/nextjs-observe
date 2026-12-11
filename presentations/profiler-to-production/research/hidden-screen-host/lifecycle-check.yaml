@@ -1,0 +1,24 @@
+appId: dev.observability.hiddenscreen
+---
+- launchApp:
+    clearState: true
+- assertVisible: 'Orders: incoming simulated updates'
+- scrollUntilVisible:
+    element: 'Open order 20'
+    direction: DOWN
+    timeout: 30000
+- tapOn: 'Open order 20'
+- assertVisible: 'Order 20 details'
+- extendedWaitUntil:
+    visible: 'Model updates while B focused: [1-9][0-9]*'
+    timeout: 15000
+- assertVisible: 'Hidden A commits: [1-9][0-9]*'
+- assertVisible: '.*A blur.*'
+- tapOn: 'Mark checked'
+- assertVisible: 'Order 20 checked'
+- assertVisible: 'Handler to confirmation layout effect: .* ms'
+- takeScreenshot: artifacts/orders-details-confirmation
+- tapOn: 'Return to orders'
+- assertVisible: 'Order 20: checked; revision [1-9][0-9]*'
+- assertVisible: 'Open order 20'
+- takeScreenshot: artifacts/orders-return

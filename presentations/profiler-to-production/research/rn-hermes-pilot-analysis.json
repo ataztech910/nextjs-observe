@@ -1,0 +1,83 @@
+{
+  "schema": "hermes-source-attribution/v1",
+  "diagnosticOnly": true,
+  "profileCount": 1,
+  "profileChunks": 819,
+  "window": {
+    "startUs": 755375214877,
+    "endUs": 755402634295,
+    "wallDurationUs": 27419418
+  },
+  "serializedEntries": 80592,
+  "nonIdleEntries": 74620,
+  "selectedMethods": {
+    "accept": {
+      "bundleLineZeroBased": 86434,
+      "matchedNodeIds": [
+        423,
+        1535
+      ],
+      "inclusiveEntries": 70951
+    },
+    "summarizeJobs": {
+      "bundleLineZeroBased": 86416,
+      "matchedNodeIds": [
+        426,
+        1536
+      ],
+      "inclusiveEntries": 57705
+    }
+  },
+  "topLeaves": [
+    {
+      "name": "",
+      "entries": 38861
+    },
+    {
+      "name": "arrayPrototypeFilter",
+      "entries": 19034
+    },
+    {
+      "name": "arrayPrototypeReduce",
+      "entries": 7118
+    },
+    {
+      "name": "(idle)",
+      "entries": 5972
+    },
+    {
+      "name": "arrayPrototypeMap",
+      "entries": 4133
+    },
+    {
+      "name": "(garbage collector)",
+      "entries": 1899
+    },
+    {
+      "name": "createTask",
+      "entries": 690
+    },
+    {
+      "name": "completeRoot",
+      "entries": 346
+    },
+    {
+      "name": "reportMeasure",
+      "entries": 285
+    },
+    {
+      "name": "metroRequire",
+      "entries": 155
+    },
+    {
+      "name": "timeStamp",
+      "entries": 95
+    },
+    {
+      "name": "functionPrototypeApply",
+      "entries": 62
+    }
+  ],
+  "sourceSha256": "70d6e6ca3eecb4cfdbb45a309054ded62fa9f3175acd230c38d4f38f553bf57d",
+  "limits": "Hermes serialized sampling entries include synthetic idle entries; inclusive ancestor counts overlap. Counts are not invocation counts, exact CPU time or a Release speedup. Zero sampled entries does not mean zero work."
+}

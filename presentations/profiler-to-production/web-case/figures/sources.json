@@ -1,0 +1,12 @@
+{
+  "source": "web-case/artifacts/load-inspection",
+  "traceSha256": "dd430f1386e3bb3c0e6367098804272dbe999c0156b875a20b9599f00f5091c5",
+  "resultSha256": "04206720c390876df176639e677712924da825e2c46764bd65da572712de1f7a",
+  "screenshots": {
+    "devtools-performance.png": "b3d807573f4c9f27ebf6e97eca73dae2d56b075758e4ebb27ddbcc4034f9a1ca",
+    "devtools-timeline.png": "4e46a32620250df08488e8ffabaec30b00ecf8346e3c594b1a384917144c0077",
+    "early-click.png": "b657b9b8d8ed25309d551f15ba2a7da287782e479e28b9cddc9d6291f71583d1"
+  },
+  "note": "Actual screenshots. slide.html composes the timeline viewport crop and an app screenshot with editorial labels. No new measurement.",
+  "slideSha256": "622019be9a3c387302bb8517cc7471368e349b40392f3d91f897b69687d923d4"
+}

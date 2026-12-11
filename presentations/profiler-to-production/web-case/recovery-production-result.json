@@ -1,0 +1,220 @@
+{
+  "kind": "Hydration recovery diagnostic; no performance measurement",
+  "browser": "157.0.8103.79",
+  "react": "19.3.0",
+  "build": "Production minified client; no StrictMode or Suspense boundary",
+  "conditions": "One diagnostic page per mode in a shared browser process; no CPU/network throttling requested; cache disabled; not a timing comparison",
+  "clientSha256": "fd0d6c0b504b56f7110ae462dc34ba354e8a7ce5c6475bf7e5dba9cc4aba0e05",
+  "method": "MutationObserver captures original server DOM references before module execution; identity checked after useEffect",
+  "results": [
+    {
+      "mode": "match",
+      "serverViewers": "7 people are looking at this right now",
+      "clientViewers": "7 people are looking at this right now",
+      "preserved": {
+        "container": true,
+        "heading": true,
+        "viewers": true,
+        "button": true,
+        "list": true,
+        "firstProduct": true,
+        "outside": true
+      },
+      "diagnostics": {
+        "committed": true,
+        "errors": []
+      },
+      "marks": [
+        {
+          "name": "recovery:client-entry",
+          "startTime": 75.5
+        },
+        {
+          "name": "recovery:hydrateRoot-return",
+          "startTime": 76.80000007152557
+        },
+        {
+          "name": "recovery:effect",
+          "startTime": 86.30000007152557
+        }
+      ],
+      "resources": [
+        {
+          "name": "http://127.0.0.1:4350/recovery-production.js",
+          "entryType": "resource",
+          "startTime": 31.200000047683716,
+          "duration": 2.200000047683716,
+          "navigationId": 1387,
+          "initiatorType": "script",
+          "deliveryType": "",
+          "nextHopProtocol": "http/1.1",
+          "renderBlockingStatus": "non-blocking",
+          "contentType": "text/javascript",
+          "contentEncoding": "",
+          "workerStart": 0,
+          "workerRouterEvaluationStart": 0,
+          "workerCacheLookupStart": 0,
+          "workerMatchedSourceType": "",
+          "workerFinalSourceType": "",
+          "redirectStart": 0,
+          "redirectEnd": 0,
+          "fetchStart": 31.200000047683716,
+          "domainLookupStart": 31.200000047683716,
+          "domainLookupEnd": 31.200000047683716,
+          "connectStart": 31.200000047683716,
+          "secureConnectionStart": 0,
+          "connectEnd": 31.200000047683716,
+          "requestStart": 32,
+          "responseStart": 32.90000009536743,
+          "firstInterimResponseStart": 0,
+          "finalResponseHeadersStart": 32.90000009536743,
+          "responseEnd": 33.40000009536743,
+          "transferSize": 221270,
+          "encodedBodySize": 220970,
+          "decodedBodySize": 220970,
+          "responseStatus": 200,
+          "serverTiming": []
+        }
+      ],
+      "traceMarks": [
+        {
+          "name": "recovery:client-entry",
+          "traceTimestampUs": 722536708257
+        },
+        {
+          "name": "recovery:hydrateRoot-return",
+          "traceTimestampUs": 722536709597
+        },
+        {
+          "name": "recovery:effect",
+          "traceTimestampUs": 722536719097
+        }
+      ],
+      "moduleEvaluation": [
+        {
+          "name": "v8.evaluateModule",
+          "durationMs": 19.169
+        }
+      ],
+      "finalOrder": [
+        "notebook",
+        "mug",
+        "lamp"
+      ],
+      "pageErrors": [],
+      "warnings": []
+    },
+    {
+      "mode": "mismatch",
+      "serverViewers": "7 people are looking at this right now",
+      "clientViewers": "8 people are looking at this right now",
+      "preserved": {
+        "container": true,
+        "heading": false,
+        "viewers": false,
+        "button": false,
+        "list": false,
+        "firstProduct": false,
+        "outside": true
+      },
+      "diagnostics": {
+        "committed": true,
+        "errors": [
+          {
+            "message": "Minified React error #418; visit https://react.dev/errors/418?args[]=text&args[]= for the full message or use the non-minified dev environment for full errors and additional helpful warnings.",
+            "componentStack": "\n    at p (<anonymous>)\n    at section (<anonymous>)\n    at ne (http://127.0.0.1:4350/recovery-production.js:9:51833)"
+          }
+        ]
+      },
+      "marks": [
+        {
+          "name": "recovery:client-entry",
+          "startTime": 41.299999952316284
+        },
+        {
+          "name": "recovery:hydrateRoot-return",
+          "startTime": 42.299999952316284
+        },
+        {
+          "name": "recovery:recoverable-error",
+          "startTime": 51.699999928474426
+        },
+        {
+          "name": "recovery:effect",
+          "startTime": 53.39999997615814
+        }
+      ],
+      "resources": [
+        {
+          "name": "http://127.0.0.1:4350/recovery-production.js",
+          "entryType": "resource",
+          "startTime": 6.699999928474426,
+          "duration": 2.3000000715255737,
+          "navigationId": 7507,
+          "initiatorType": "script",
+          "deliveryType": "",
+          "nextHopProtocol": "http/1.1",
+          "renderBlockingStatus": "non-blocking",
+          "contentType": "text/javascript",
+          "contentEncoding": "",
+          "workerStart": 0,
+          "workerRouterEvaluationStart": 0,
+          "workerCacheLookupStart": 0,
+          "workerMatchedSourceType": "",
+          "workerFinalSourceType": "",
+          "redirectStart": 0,
+          "redirectEnd": 0,
+          "fetchStart": 6.699999928474426,
+          "domainLookupStart": 6.699999928474426,
+          "domainLookupEnd": 6.699999928474426,
+          "connectStart": 6.699999928474426,
+          "secureConnectionStart": 0,
+          "connectEnd": 6.699999928474426,
+          "requestStart": 7.599999904632568,
+          "responseStart": 8.599999904632568,
+          "firstInterimResponseStart": 0,
+          "finalResponseHeadersStart": 8.599999904632568,
+          "responseEnd": 9,
+          "transferSize": 221270,
+          "encodedBodySize": 220970,
+          "decodedBodySize": 220970,
+          "responseStatus": 200,
+          "serverTiming": []
+        }
+      ],
+      "traceMarks": [
+        {
+          "name": "recovery:client-entry",
+          "traceTimestampUs": 722537239471
+        },
+        {
+          "name": "recovery:hydrateRoot-return",
+          "traceTimestampUs": 722537240497
+        },
+        {
+          "name": "recovery:recoverable-error",
+          "traceTimestampUs": 722537249891
+        },
+        {
+          "name": "recovery:effect",
+          "traceTimestampUs": 722537251631
+        }
+      ],
+      "moduleEvaluation": [
+        {
+          "name": "v8.evaluateModule",
+          "durationMs": 15.115
+        }
+      ],
+      "finalOrder": [
+        "notebook",
+        "mug",
+        "lamp"
+      ],
+      "pageErrors": [],
+      "warnings": [
+        "Recovery diagnostic: Minified React error #418; visit https://react.dev/errors/418?args[]=text&args[]= for the full message or use the non-minified dev environment for full errors and additional helpful warnings."
+      ]
+    }
+  ]
+}

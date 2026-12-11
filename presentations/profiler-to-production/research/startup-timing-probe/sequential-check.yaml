@@ -1,0 +1,14 @@
+appId: dev.observability.startuptiming
+---
+- launchApp:
+    clearState: true
+- assertVisible: 'Sequential startup — local fixtures'
+- extendedWaitUntil:
+    visible: 'Recent orders'
+    timeout: 15000
+- assertVisible: 'Order 101: 12 EUR'
+- assertVisible: 'Order 102: 8 EUR'
+- assertVisible: 'ready layout effect: .* ms'
+- tapOn: 'Calculate total'
+- assertVisible: 'Total: 20 EUR'
+- takeScreenshot: artifacts/sequential-first-run

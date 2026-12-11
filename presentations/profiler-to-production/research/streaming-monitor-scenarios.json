@@ -1,0 +1,106 @@
+{
+  "chrome": "157.0.8103.79",
+  "delayMs": 3000,
+  "targetClickMs": 700,
+  "clientSha256": "4ff7b2e40e2b4ad9a5e0321609e76e677fe9e9d71416dc0374312017c73fa2d8",
+  "clientBytes": 221903,
+  "run": "monitor-scenarios",
+  "monitorEnabled": true,
+  "receivedReports": [
+    {
+      "action": "catalog.sort",
+      "outcome": "observed_success",
+      "windowMs": 1200,
+      "inputMs": 755.1000000238419,
+      "mode": "async"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "no_success_within_window",
+      "windowMs": 1200,
+      "inputMs": 742.2999999523163,
+      "mode": "module"
+    }
+  ],
+  "results": [
+    {
+      "scenario": "repeat",
+      "mode": "async",
+      "before": {
+        "fallback": true,
+        "recommendations": false
+      },
+      "observed": {
+        "entry": 184.10000002384186,
+        "hydrateCalled": 186.29999995231628,
+        "click": 994.6999999284744,
+        "clickCount": 2,
+        "sorted": 756.2999999523163,
+        "fallback": 73.69999992847443,
+        "recommendations": null,
+        "recoverable": [],
+        "status": "Sorted by price"
+      },
+      "reports": [
+        {
+          "action": "catalog.sort",
+          "outcome": "observed_success",
+          "windowMs": 1200,
+          "inputMs": 755.1000000238419,
+          "mode": "async"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "scenario": "close",
+      "mode": "module",
+      "before": {
+        "fallback": true,
+        "recommendations": false
+      },
+      "observed": {
+        "entry": null,
+        "hydrateCalled": null,
+        "click": 742.3000000715256,
+        "clickCount": 1,
+        "sorted": null,
+        "fallback": 15.100000023841858,
+        "recommendations": null,
+        "recoverable": [],
+        "status": "Original order"
+      },
+      "reports": [],
+      "errors": []
+    },
+    {
+      "scenario": "control",
+      "mode": "module",
+      "before": {
+        "fallback": true,
+        "recommendations": false
+      },
+      "observed": {
+        "entry": null,
+        "hydrateCalled": null,
+        "click": 742.1999999284744,
+        "clickCount": 1,
+        "sorted": null,
+        "fallback": 18.600000023841858,
+        "recommendations": null,
+        "recoverable": [],
+        "status": "Original order"
+      },
+      "reports": [
+        {
+          "action": "catalog.sort",
+          "outcome": "no_success_within_window",
+          "windowMs": 1200,
+          "inputMs": 742.2999999523163,
+          "mode": "module"
+        }
+      ],
+      "errors": []
+    }
+  ]
+}

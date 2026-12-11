@@ -1,0 +1,4 @@
+node_modules
+artifacts/
+native/host/ios/Pods/
+native/host/ios/.xcode.env.local

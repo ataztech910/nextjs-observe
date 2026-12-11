@@ -1,0 +1,28 @@
+appId: dev.observability.talkpilot
+name: RN talk pilot
+---
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible: 'Ready for input run'
+    timeout: 30000
+- tapOn:
+    id: pilot-start
+    waitToSettleTimeoutMs: 0
+- extendedWaitUntil:
+    visible: 'Running'
+    timeout: 10000
+- tapOn:
+    id: pilot-action
+    waitToSettleTimeoutMs: 0
+- tapOn:
+    id: pilot-action
+    waitToSettleTimeoutMs: 0
+- extendedWaitUntil:
+    visible: 'Input acknowledged 2'
+    timeout: 10000
+- takeScreenshot: pilot-running
+- extendedWaitUntil:
+    visible: 'Stored'
+    timeout: 30000
+- takeScreenshot: pilot-stored

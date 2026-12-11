@@ -1,0 +1,44 @@
+{
+  "runId": "talkpilot-1795121975595",
+  "scope": "One functional Simulator recording; timings are JS press callback to layout effect, not touch-to-screen or frame smoothness.",
+  "runtime": {
+    "os": "ios",
+    "version": "26.3.1",
+    "hermes": true,
+    "dev": false,
+    "reactProfilingObserved": false
+  },
+  "presses": [
+    {
+      "id": 1,
+      "callbackCount": 1021,
+      "jsPressToAckLayoutMs": 3.564
+    },
+    {
+      "id": 2,
+      "callbackCount": 1799,
+      "jsPressToAckLayoutMs": 3.001
+    }
+  ],
+  "events": 2050,
+  "files": [
+    {
+      "id": 0,
+      "exactFixtureBytesValidated": true
+    },
+    {
+      "id": 1,
+      "exactFixtureBytesValidated": true
+    },
+    {
+      "id": 2,
+      "exactFixtureBytesValidated": true
+    },
+    {
+      "id": 3,
+      "exactFixtureBytesValidated": true
+    }
+  ],
+  "videoDurationSeconds": 107.85,
+  "videoScope": "Simulator screen recording, sampled frames only; no validated frame timing or synchronization."
+}

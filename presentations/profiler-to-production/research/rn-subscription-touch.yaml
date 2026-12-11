@@ -1,0 +1,27 @@
+appId: com.performancelab.subscriptiontouchpilot
+---
+- launchApp:
+    stopApp: true
+- tapOn: 'Start pilot'
+- extendedWaitUntil:
+    visible: 'Stream leak 1'
+    timeout: 30000
+- tapOn: 'Tap action'
+- tapOn: 'Tap action'
+- tapOn: 'Tap action'
+- extendedWaitUntil:
+    visible: 'Stream leak 30'
+    timeout: 30000
+- tapOn: 'Tap action'
+- tapOn: 'Tap action'
+- tapOn: 'Tap action'
+- extendedWaitUntil:
+    visible: 'Stream cleanup 30'
+    timeout: 30000
+- tapOn: 'Tap action'
+- tapOn: 'Tap action'
+- tapOn: 'Tap action'
+- extendedWaitUntil:
+    visible: 'Complete'
+    timeout: 30000
+- takeScreenshot: subscription-touch-results

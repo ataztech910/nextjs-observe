@@ -1,0 +1,100 @@
+{
+  "source": "replay of streaming-monitor-pilot.json",
+  "scope": "lab receiver -> Node OTel SDK -> local OTLP/HTTP receiver; not direct browser OTLP or production",
+  "requests": [
+    {
+      "resourceMetrics": [
+        {
+          "resource": {
+            "attributes": [
+              {
+                "key": "service.name",
+                "value": {
+                  "stringValue": "streaming-observability-lab"
+                }
+              },
+              {
+                "key": "deployment.environment.name",
+                "value": {
+                  "stringValue": "lab"
+                }
+              }
+            ],
+            "droppedAttributesCount": 0
+          },
+          "scopeMetrics": [
+            {
+              "scope": {
+                "name": "streaming-lab",
+                "version": ""
+              },
+              "metrics": [
+                {
+                  "name": "talk.catalog.action.outcome",
+                  "description": "Lab action outcomes in a 1200ms observation window",
+                  "unit": "{action}",
+                  "sum": {
+                    "aggregationTemporality": 2,
+                    "isMonotonic": true,
+                    "dataPoints": [
+                      {
+                        "attributes": [
+                          {
+                            "key": "ui.action",
+                            "value": {
+                              "stringValue": "catalog.sort"
+                            }
+                          },
+                          {
+                            "key": "experiment.variant",
+                            "value": {
+                              "stringValue": "module"
+                            }
+                          },
+                          {
+                            "key": "lab.outcome",
+                            "value": {
+                              "stringValue": "no_success_within_window"
+                            }
+                          }
+                        ],
+                        "startTimeUnixNano": "1795118183192000000",
+                        "timeUnixNano": "1795118183193000000",
+                        "asDouble": 1
+                      },
+                      {
+                        "attributes": [
+                          {
+                            "key": "ui.action",
+                            "value": {
+                              "stringValue": "catalog.sort"
+                            }
+                          },
+                          {
+                            "key": "experiment.variant",
+                            "value": {
+                              "stringValue": "async"
+                            }
+                          },
+                          {
+                            "key": "lab.outcome",
+                            "value": {
+                              "stringValue": "observed_success"
+                            }
+                          }
+                        ],
+                        "startTimeUnixNano": "1795118183192000000",
+                        "timeUnixNano": "1795118183193000000",
+                        "asDouble": 1
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,101 @@
+{
+  "chrome": "157.0.8103.79",
+  "delayMs": 3000,
+  "targetClickMs": 700,
+  "clientSha256": "4ff7b2e40e2b4ad9a5e0321609e76e677fe9e9d71416dc0374312017c73fa2d8",
+  "clientBytes": 221903,
+  "run": "pilot",
+  "monitorEnabled": true,
+  "receivedReports": [
+    {
+      "action": "catalog.sort",
+      "outcome": "no_success_within_window",
+      "windowMs": 1200,
+      "inputMs": 763.6999999284744,
+      "mode": "module"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "observed_success",
+      "windowMs": 1200,
+      "inputMs": 751,
+      "mode": "async"
+    }
+  ],
+  "results": [
+    {
+      "mode": "module",
+      "before": {
+        "fallback": true,
+        "recommendations": false
+      },
+      "early": {
+        "status": "Original order",
+        "order": [
+          "lamp",
+          "notebook",
+          "mug"
+        ],
+        "recommendations": false
+      },
+      "first": {
+        "entry": 3026.1999999284744,
+        "hydrateCalled": 3027.1999999284744,
+        "click": 763.6999999284744,
+        "sorted": null,
+        "fallback": 36.10000002384186,
+        "recommendations": 3007.399999976158,
+        "recoverable": [],
+        "status": "Original order",
+        "order": [
+          "lamp",
+          "notebook",
+          "mug"
+        ]
+      },
+      "finalOrder": [
+        "notebook",
+        "mug",
+        "lamp"
+      ],
+      "errors": []
+    },
+    {
+      "mode": "async",
+      "before": {
+        "fallback": true,
+        "recommendations": false
+      },
+      "early": {
+        "status": "Sorted by price",
+        "order": [
+          "notebook",
+          "mug",
+          "lamp"
+        ],
+        "recommendations": false
+      },
+      "first": {
+        "entry": 48.199999928474426,
+        "hydrateCalled": 49.09999990463257,
+        "click": 750.7999999523163,
+        "sorted": 753,
+        "fallback": 12.599999904632568,
+        "recommendations": 3004.5999999046326,
+        "recoverable": [],
+        "status": "Sorted by price",
+        "order": [
+          "notebook",
+          "mug",
+          "lamp"
+        ]
+      },
+      "finalOrder": [
+        "notebook",
+        "mug",
+        "lamp"
+      ],
+      "errors": []
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+{
+  "lighthouse": "13.6.0",
+  "delayMs": 3000,
+  "targetClickMs": 700,
+  "runs": [
+    {
+      "mode": "module",
+      "tool": "lighthouse",
+      "score": 100,
+      "fcp": {
+        "ms": 167,
+        "score": 1
+      },
+      "lcp": {
+        "ms": 167,
+        "score": 1
+      },
+      "tbt": {
+        "ms": 0,
+        "score": 1
+      },
+      "cls": 0,
+      "si": {
+        "ms": 191,
+        "score": 1
+      },
+      "warnings": []
+    },
+    {
+      "mode": "async",
+      "tool": "lighthouse",
+      "score": 100,
+      "fcp": {
+        "ms": 173,
+        "score": 1
+      },
+      "lcp": {
+        "ms": 173,
+        "score": 1
+      },
+      "tbt": {
+        "ms": 0,
+        "score": 1
+      },
+      "cls": 0,
+      "si": {
+        "ms": 236,
+        "score": 1
+      },
+      "warnings": []
+    },
+    {
+      "mode": "module",
+      "tool": "trace",
+      "clickMs": 749,
+      "sortedMs": null,
+      "recommendationsMs": 3007,
+      "earlyClickWorked": false,
+      "statusAtEnd": "Original order",
+      "traceBytes": 2915254
+    },
+    {
+      "mode": "async",
+      "tool": "trace",
+      "clickMs": 745,
+      "sortedMs": 747,
+      "recommendationsMs": 3006,
+      "earlyClickWorked": true,
+      "statusAtEnd": "Sorted by price",
+      "traceBytes": 2949636
+    }
+  ],
+  "chrome": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/157.0.0.0 Safari/537.36"
+}

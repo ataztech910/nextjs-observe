@@ -1,0 +1,31 @@
+{
+  "date": "2026-11-21",
+  "target": {
+    "id": "f95ed9d4f869fc15fdceeae82cad3f4322b0b8cb-1",
+    "title": "com.performancelab.subscriptionprofile (PerformanceLab-iPhone)",
+    "description": "React Native Bridgeless [C++ connection]",
+    "appId": "com.performancelab.subscriptionprofile",
+    "type": "node",
+    "devtoolsFrontendUrl": "/debugger-frontend/rn_fusebox.html?ws=%2Finspector%2Fdebug%3Fdevice%3Df95ed9d4f869fc15fdceeae82cad3f4322b0b8cb%26page%3D1&sources.hide_add_folder=true",
+    "webSocketDebuggerUrl": "ws://127.0.0.1:8081/inspector/debug?device=f95ed9d4f869fc15fdceeae82cad3f4322b0b8cb&page=1",
+    "deviceName": "PerformanceLab-iPhone",
+    "reactNative": {
+      "logicalDeviceId": "f95ed9d4f869fc15fdceeae82cad3f4322b0b8cb",
+      "capabilities": {
+        "nativePageReloads": true,
+        "nativeSourceCodeFetching": false,
+        "supportsMultipleDebuggers": true
+      }
+    }
+  },
+  "runtime": {
+    "dev": true,
+    "hermes": true,
+    "renderers": [
+      {
+        "version": "19.3.0",
+        "rendererPackageName": "react-native-renderer"
+      }
+    ]
+  }
+}

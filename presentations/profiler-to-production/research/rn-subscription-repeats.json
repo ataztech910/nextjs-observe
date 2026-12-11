@@ -1,0 +1,225 @@
+{
+  "scope": "Laboratory iOS Simulator, RN 0.88, Hermes Release; sync dispatch wall time; manually transcribed from retained screenshots",
+  "eventsPerCondition": 10,
+  "ordersPerScreen": 500,
+  "eventIntervalMs": 200,
+  "notes": "One original run and three repeats. Fixed mode and visit order. Cleanup means all screens closed and zero callbacks, not equal delivered handler work. Not user latency or CPU utilization.",
+  "runs": [
+    {
+      "run": "original",
+      "sourceScreenshot": "figures/rn-subscription-pilot/stream-results.png",
+      "measurements": [
+        {
+          "mode": "leak",
+          "visits": 1,
+          "events": 10,
+          "listeners": 1,
+          "totalMs": 3.687,
+          "meanMsPerEvent": 0.3687
+        },
+        {
+          "mode": "leak",
+          "visits": 10,
+          "events": 10,
+          "listeners": 10,
+          "totalMs": 45.291,
+          "meanMsPerEvent": 4.5291
+        },
+        {
+          "mode": "leak",
+          "visits": 30,
+          "events": 10,
+          "listeners": 30,
+          "totalMs": 131.103,
+          "meanMsPerEvent": 13.1103
+        },
+        {
+          "mode": "cleanup",
+          "visits": 1,
+          "events": 10,
+          "listeners": 0,
+          "totalMs": 0.082,
+          "meanMsPerEvent": 0.0082
+        },
+        {
+          "mode": "cleanup",
+          "visits": 10,
+          "events": 10,
+          "listeners": 0,
+          "totalMs": 0.081,
+          "meanMsPerEvent": 0.0081
+        },
+        {
+          "mode": "cleanup",
+          "visits": 30,
+          "events": 10,
+          "listeners": 0,
+          "totalMs": 0.068,
+          "meanMsPerEvent": 0.0068
+        }
+      ]
+    },
+    {
+      "run": "repeat-1",
+      "sourceScreenshot": "figures/rn-subscription-pilot/repeat-1.png",
+      "measurements": [
+        {
+          "mode": "leak",
+          "visits": 1,
+          "events": 10,
+          "listeners": 1,
+          "totalMs": 4.152,
+          "meanMsPerEvent": 0.4152
+        },
+        {
+          "mode": "leak",
+          "visits": 10,
+          "events": 10,
+          "listeners": 10,
+          "totalMs": 40.955,
+          "meanMsPerEvent": 4.0955
+        },
+        {
+          "mode": "leak",
+          "visits": 30,
+          "events": 10,
+          "listeners": 30,
+          "totalMs": 116.803,
+          "meanMsPerEvent": 11.6803
+        },
+        {
+          "mode": "cleanup",
+          "visits": 1,
+          "events": 10,
+          "listeners": 0,
+          "totalMs": 0.076,
+          "meanMsPerEvent": 0.0076
+        },
+        {
+          "mode": "cleanup",
+          "visits": 10,
+          "events": 10,
+          "listeners": 0,
+          "totalMs": 0.065,
+          "meanMsPerEvent": 0.0065
+        },
+        {
+          "mode": "cleanup",
+          "visits": 30,
+          "events": 10,
+          "listeners": 0,
+          "totalMs": 0.063,
+          "meanMsPerEvent": 0.0063
+        }
+      ]
+    },
+    {
+      "run": "repeat-2",
+      "sourceScreenshot": "figures/rn-subscription-pilot/repeat-2.png",
+      "measurements": [
+        {
+          "mode": "leak",
+          "visits": 1,
+          "events": 10,
+          "listeners": 1,
+          "totalMs": 4.257,
+          "meanMsPerEvent": 0.4257
+        },
+        {
+          "mode": "leak",
+          "visits": 10,
+          "events": 10,
+          "listeners": 10,
+          "totalMs": 46.443,
+          "meanMsPerEvent": 4.6443
+        },
+        {
+          "mode": "leak",
+          "visits": 30,
+          "events": 10,
+          "listeners": 30,
+          "totalMs": 121.064,
+          "meanMsPerEvent": 12.1064
+        },
+        {
+          "mode": "cleanup",
+          "visits": 1,
+          "events": 10,
+          "listeners": 0,
+          "totalMs": 0.065,
+          "meanMsPerEvent": 0.0065
+        },
+        {
+          "mode": "cleanup",
+          "visits": 10,
+          "events": 10,
+          "listeners": 0,
+          "totalMs": 0.069,
+          "meanMsPerEvent": 0.0069
+        },
+        {
+          "mode": "cleanup",
+          "visits": 30,
+          "events": 10,
+          "listeners": 0,
+          "totalMs": 0.069,
+          "meanMsPerEvent": 0.0069
+        }
+      ]
+    },
+    {
+      "run": "repeat-3",
+      "sourceScreenshot": "figures/rn-subscription-pilot/repeat-3.png",
+      "measurements": [
+        {
+          "mode": "leak",
+          "visits": 1,
+          "events": 10,
+          "listeners": 1,
+          "totalMs": 5.817,
+          "meanMsPerEvent": 0.5817
+        },
+        {
+          "mode": "leak",
+          "visits": 10,
+          "events": 10,
+          "listeners": 10,
+          "totalMs": 41.129,
+          "meanMsPerEvent": 4.1129
+        },
+        {
+          "mode": "leak",
+          "visits": 30,
+          "events": 10,
+          "listeners": 30,
+          "totalMs": 128.738,
+          "meanMsPerEvent": 12.8738
+        },
+        {
+          "mode": "cleanup",
+          "visits": 1,
+          "events": 10,
+          "listeners": 0,
+          "totalMs": 0.097,
+          "meanMsPerEvent": 0.0097
+        },
+        {
+          "mode": "cleanup",
+          "visits": 10,
+          "events": 10,
+          "listeners": 0,
+          "totalMs": 0.112,
+          "meanMsPerEvent": 0.0112
+        },
+        {
+          "mode": "cleanup",
+          "visits": 30,
+          "events": 10,
+          "listeners": 0,
+          "totalMs": 0.078,
+          "meanMsPerEvent": 0.0078
+        }
+      ]
+    }
+  ]
+}

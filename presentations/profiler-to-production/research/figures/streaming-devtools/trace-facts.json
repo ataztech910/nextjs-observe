@@ -1,0 +1,76 @@
+{
+  "module": {
+    "sha256": "ecb1693c3dc0a32b84b339cc59597ff28180441b7499318922c5b3d1c78b0b4c",
+    "trace_start_us": 762766178432,
+    "navigation_start_us": 762766186864,
+    "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/157.0.0.0 Safari/537.36",
+    "events": [
+      {
+        "name": "EventDispatch",
+        "ts_us": 762766935276,
+        "navigation_relative_ms": 748.412,
+        "trace_relative_ms": 756.844,
+        "duration_ms": 0.102,
+        "args": {
+          "data": {
+            "type": "click"
+          }
+        }
+      },
+      {
+        "name": "v8.evaluateModule",
+        "ts_us": 762769194999,
+        "navigation_relative_ms": 3008.135,
+        "trace_relative_ms": 3016.567,
+        "duration_ms": 2.266,
+        "args": {
+          "data": {
+            "columnNumber": 1,
+            "frame": "C5506C5F8662F606014EFC393D506F8E",
+            "lineNumber": 1,
+            "scriptId": 6,
+            "url": "http://127.0.0.1:53369/client.js"
+          },
+          "worldId": 0
+        }
+      }
+    ]
+  },
+  "async": {
+    "sha256": "ddab315d31d03ea2e9fbe8e8f1bf303b6263ec2a8a51bf0c82783926a62645bc",
+    "trace_start_us": 762770170919,
+    "navigation_start_us": 762770175435,
+    "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/157.0.0.0 Safari/537.36",
+    "events": [
+      {
+        "name": "v8.evaluateModule",
+        "ts_us": 762770211436,
+        "navigation_relative_ms": 36.001,
+        "trace_relative_ms": 40.517,
+        "duration_ms": 2.524,
+        "args": {
+          "data": {
+            "columnNumber": 1,
+            "frame": "C17FED95C1D9A530AF826F32DDEE70A6",
+            "lineNumber": 1,
+            "scriptId": 6,
+            "url": "http://127.0.0.1:53369/client.js"
+          },
+          "worldId": 0
+        }
+      },
+      {
+        "name": "EventDispatch",
+        "ts_us": 762770920435,
+        "navigation_relative_ms": 745.0,
+        "trace_relative_ms": 749.516,
+        "duration_ms": 1.594,
+        "args": {
+          "data": {
+            "type": "click"
+          }
+        }
+      }
+    ]
+  }
+}

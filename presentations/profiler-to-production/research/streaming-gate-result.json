@@ -1,0 +1,612 @@
+{
+  "chrome": "157.0.8103.79",
+  "delayMs": 3000,
+  "targetClickMs": 700,
+  "clientSha256": "b8d9e28c14db089c7bda2d6bf20b6690bafc5bc7a950b6238451ea3d8e8f5f80",
+  "clientBytes": 222770,
+  "run": "gate",
+  "monitorEnabled": true,
+  "receivedReports": [
+    {
+      "action": "catalog.sort",
+      "outcome": "attempt",
+      "attemptId": 1,
+      "windowMs": 1200,
+      "inputMs": 745.0999999046326,
+      "mode": "async",
+      "scenario": "run-1"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "observed_success",
+      "attemptId": 1,
+      "windowMs": 1200,
+      "inputMs": 745.0999999046326,
+      "mode": "async",
+      "scenario": "run-1"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "attempt",
+      "attemptId": 1,
+      "windowMs": 1200,
+      "inputMs": 747.8999999761581,
+      "mode": "module",
+      "scenario": "run-2"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "no_success_within_window",
+      "attemptId": 1,
+      "windowMs": 1200,
+      "inputMs": 747.8999999761581,
+      "mode": "module",
+      "scenario": "run-2"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "attempt",
+      "attemptId": 2,
+      "windowMs": 1200,
+      "inputMs": 3345.7999999523163,
+      "mode": "module",
+      "scenario": "run-2"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "observation_interrupted",
+      "attemptId": 2,
+      "windowMs": 1200,
+      "inputMs": 3345.7999999523163,
+      "mode": "module",
+      "scenario": "run-2"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "attempt",
+      "attemptId": 1,
+      "windowMs": 1200,
+      "inputMs": 752.3000000715256,
+      "mode": "module",
+      "scenario": "run-3"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "no_success_within_window",
+      "attemptId": 1,
+      "windowMs": 1200,
+      "inputMs": 752.3000000715256,
+      "mode": "module",
+      "scenario": "run-3"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "attempt",
+      "attemptId": 2,
+      "windowMs": 1200,
+      "inputMs": 3334.100000023842,
+      "mode": "module",
+      "scenario": "run-3"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "observation_interrupted",
+      "attemptId": 2,
+      "windowMs": 1200,
+      "inputMs": 3334.100000023842,
+      "mode": "module",
+      "scenario": "run-3"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "attempt",
+      "attemptId": 1,
+      "windowMs": 1200,
+      "inputMs": 748.3999999761581,
+      "mode": "async",
+      "scenario": "run-4"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "observed_success",
+      "attemptId": 1,
+      "windowMs": 1200,
+      "inputMs": 748.3999999761581,
+      "mode": "async",
+      "scenario": "run-4"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "attempt",
+      "attemptId": 1,
+      "windowMs": 1200,
+      "inputMs": 750.5,
+      "mode": "async",
+      "scenario": "run-5"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "observed_success",
+      "attemptId": 1,
+      "windowMs": 1200,
+      "inputMs": 750.5,
+      "mode": "async",
+      "scenario": "run-5"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "attempt",
+      "attemptId": 1,
+      "windowMs": 1200,
+      "inputMs": 758.2999999523163,
+      "mode": "module",
+      "scenario": "run-6"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "no_success_within_window",
+      "attemptId": 1,
+      "windowMs": 1200,
+      "inputMs": 758.2999999523163,
+      "mode": "module",
+      "scenario": "run-6"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "attempt",
+      "attemptId": 2,
+      "windowMs": 1200,
+      "inputMs": 3335.100000023842,
+      "mode": "module",
+      "scenario": "run-6"
+    },
+    {
+      "action": "catalog.sort",
+      "outcome": "observation_interrupted",
+      "attemptId": 2,
+      "windowMs": 1200,
+      "inputMs": 3335.100000023842,
+      "mode": "module",
+      "scenario": "run-6"
+    }
+  ],
+  "results": [
+    {
+      "mode": "async",
+      "scenario": "run-1",
+      "before": {
+        "fallback": true,
+        "recommendations": false
+      },
+      "early": {
+        "status": "Sorted by price",
+        "order": [
+          "notebook",
+          "mug",
+          "lamp"
+        ],
+        "recommendations": false
+      },
+      "first": {
+        "entry": 95.39999997615814,
+        "hydrateCalled": 96.29999995231628,
+        "click": 745,
+        "clickCount": 1,
+        "sorted": 746.5,
+        "fallback": 47.299999952316284,
+        "recommendations": 3016.2999999523163,
+        "recoverable": [],
+        "status": "Sorted by price",
+        "order": [
+          "notebook",
+          "mug",
+          "lamp"
+        ]
+      },
+      "finalOrder": [
+        "notebook",
+        "mug",
+        "lamp"
+      ],
+      "errors": []
+    },
+    {
+      "mode": "module",
+      "scenario": "run-2",
+      "before": {
+        "fallback": true,
+        "recommendations": false
+      },
+      "early": {
+        "status": "Original order",
+        "order": [
+          "lamp",
+          "notebook",
+          "mug"
+        ],
+        "recommendations": false
+      },
+      "first": {
+        "entry": 3016.7999999523163,
+        "hydrateCalled": 3017.5999999046326,
+        "click": 747.7999999523163,
+        "clickCount": 1,
+        "sorted": null,
+        "fallback": 16.59999990463257,
+        "recommendations": 3003.5,
+        "recoverable": [],
+        "status": "Original order",
+        "order": [
+          "lamp",
+          "notebook",
+          "mug"
+        ]
+      },
+      "finalOrder": [
+        "notebook",
+        "mug",
+        "lamp"
+      ],
+      "errors": []
+    },
+    {
+      "mode": "module",
+      "scenario": "run-3",
+      "before": {
+        "fallback": true,
+        "recommendations": false
+      },
+      "early": {
+        "status": "Original order",
+        "order": [
+          "lamp",
+          "notebook",
+          "mug"
+        ],
+        "recommendations": false
+      },
+      "first": {
+        "entry": 3015.7000000476837,
+        "hydrateCalled": 3016.5,
+        "click": 752.3000000715256,
+        "clickCount": 1,
+        "sorted": null,
+        "fallback": 13.899999976158142,
+        "recommendations": 3003.100000023842,
+        "recoverable": [],
+        "status": "Original order",
+        "order": [
+          "lamp",
+          "notebook",
+          "mug"
+        ]
+      },
+      "finalOrder": [
+        "notebook",
+        "mug",
+        "lamp"
+      ],
+      "errors": []
+    },
+    {
+      "mode": "async",
+      "scenario": "run-4",
+      "before": {
+        "fallback": true,
+        "recommendations": false
+      },
+      "early": {
+        "status": "Sorted by price",
+        "order": [
+          "notebook",
+          "mug",
+          "lamp"
+        ],
+        "recommendations": false
+      },
+      "first": {
+        "entry": 38.799999952316284,
+        "hydrateCalled": 39.799999952316284,
+        "click": 748.2999999523163,
+        "clickCount": 1,
+        "sorted": 750,
+        "fallback": 9.299999952316284,
+        "recommendations": 3003.7999999523163,
+        "recoverable": [],
+        "status": "Sorted by price",
+        "order": [
+          "notebook",
+          "mug",
+          "lamp"
+        ]
+      },
+      "finalOrder": [
+        "notebook",
+        "mug",
+        "lamp"
+      ],
+      "errors": []
+    },
+    {
+      "mode": "async",
+      "scenario": "run-5",
+      "before": {
+        "fallback": true,
+        "recommendations": false
+      },
+      "early": {
+        "status": "Sorted by price",
+        "order": [
+          "notebook",
+          "mug",
+          "lamp"
+        ],
+        "recommendations": false
+      },
+      "first": {
+        "entry": 50.60000002384186,
+        "hydrateCalled": 51.39999997615814,
+        "click": 750.5,
+        "clickCount": 1,
+        "sorted": 752,
+        "fallback": 11,
+        "recommendations": 3003.100000023842,
+        "recoverable": [],
+        "status": "Sorted by price",
+        "order": [
+          "notebook",
+          "mug",
+          "lamp"
+        ]
+      },
+      "finalOrder": [
+        "notebook",
+        "mug",
+        "lamp"
+      ],
+      "errors": []
+    },
+    {
+      "mode": "module",
+      "scenario": "run-6",
+      "before": {
+        "fallback": true,
+        "recommendations": false
+      },
+      "early": {
+        "status": "Original order",
+        "order": [
+          "lamp",
+          "notebook",
+          "mug"
+        ],
+        "recommendations": false
+      },
+      "first": {
+        "entry": 3017.100000023842,
+        "hydrateCalled": 3017.899999976158,
+        "click": 758.2999999523163,
+        "clickCount": 1,
+        "sorted": null,
+        "fallback": 16.100000023841858,
+        "recommendations": 3004.100000023842,
+        "recoverable": [],
+        "status": "Original order",
+        "order": [
+          "lamp",
+          "notebook",
+          "mug"
+        ]
+      },
+      "finalOrder": [
+        "notebook",
+        "mug",
+        "lamp"
+      ],
+      "errors": []
+    }
+  ],
+  "gate": {
+    "cases": [
+      {
+        "scenario": "run-1",
+        "variant": "async",
+        "valid": true,
+        "result": "observed_success"
+      },
+      {
+        "scenario": "run-2",
+        "variant": "module",
+        "valid": true,
+        "result": "no_success_within_window"
+      },
+      {
+        "scenario": "run-3",
+        "variant": "module",
+        "valid": true,
+        "result": "no_success_within_window"
+      },
+      {
+        "scenario": "run-4",
+        "variant": "async",
+        "valid": true,
+        "result": "observed_success"
+      },
+      {
+        "scenario": "run-5",
+        "variant": "async",
+        "valid": true,
+        "result": "observed_success"
+      },
+      {
+        "scenario": "run-6",
+        "variant": "module",
+        "valid": true,
+        "result": "no_success_within_window"
+      }
+    ],
+    "baseline": "pass",
+    "changed": "regression",
+    "counts": {
+      "async|attempt": 3,
+      "async|observed_success": 3,
+      "module|attempt": 3,
+      "module|no_success_within_window": 3
+    },
+    "received": {
+      "async|attempt": 3,
+      "async|observed_success": 3,
+      "module|attempt": 3,
+      "module|no_success_within_window": 3
+    },
+    "otlpMatches": true,
+    "exportErrors": [],
+    "demonstrated": true
+  },
+  "otlpRequests": [
+    {
+      "resourceMetrics": [
+        {
+          "resource": {
+            "attributes": [
+              {
+                "key": "service.name",
+                "value": {
+                  "stringValue": "streaming-observability-lab"
+                }
+              },
+              {
+                "key": "deployment.environment.name",
+                "value": {
+                  "stringValue": "lab"
+                }
+              }
+            ],
+            "droppedAttributesCount": 0
+          },
+          "scopeMetrics": [
+            {
+              "scope": {
+                "name": "streaming-lab",
+                "version": ""
+              },
+              "metrics": [
+                {
+                  "name": "talk.catalog.action.outcome",
+                  "description": "",
+                  "unit": "{action}",
+                  "sum": {
+                    "aggregationTemporality": 2,
+                    "isMonotonic": true,
+                    "dataPoints": [
+                      {
+                        "attributes": [
+                          {
+                            "key": "ui.action",
+                            "value": {
+                              "stringValue": "catalog.sort"
+                            }
+                          },
+                          {
+                            "key": "experiment.variant",
+                            "value": {
+                              "stringValue": "async"
+                            }
+                          },
+                          {
+                            "key": "lab.outcome",
+                            "value": {
+                              "stringValue": "attempt"
+                            }
+                          }
+                        ],
+                        "startTimeUnixNano": "1795119077613000000",
+                        "timeUnixNano": "1795119097837000000",
+                        "asDouble": 3
+                      },
+                      {
+                        "attributes": [
+                          {
+                            "key": "ui.action",
+                            "value": {
+                              "stringValue": "catalog.sort"
+                            }
+                          },
+                          {
+                            "key": "experiment.variant",
+                            "value": {
+                              "stringValue": "async"
+                            }
+                          },
+                          {
+                            "key": "lab.outcome",
+                            "value": {
+                              "stringValue": "observed_success"
+                            }
+                          }
+                        ],
+                        "startTimeUnixNano": "1795119077673000000",
+                        "timeUnixNano": "1795119097837000000",
+                        "asDouble": 3
+                      },
+                      {
+                        "attributes": [
+                          {
+                            "key": "ui.action",
+                            "value": {
+                              "stringValue": "catalog.sort"
+                            }
+                          },
+                          {
+                            "key": "experiment.variant",
+                            "value": {
+                              "stringValue": "module"
+                            }
+                          },
+                          {
+                            "key": "lab.outcome",
+                            "value": {
+                              "stringValue": "attempt"
+                            }
+                          }
+                        ],
+                        "startTimeUnixNano": "1795119081156000000",
+                        "timeUnixNano": "1795119097837000000",
+                        "asDouble": 3
+                      },
+                      {
+                        "attributes": [
+                          {
+                            "key": "ui.action",
+                            "value": {
+                              "stringValue": "catalog.sort"
+                            }
+                          },
+                          {
+                            "key": "experiment.variant",
+                            "value": {
+                              "stringValue": "module"
+                            }
+                          },
+                          {
+                            "key": "lab.outcome",
+                            "value": {
+                              "stringValue": "no_success_within_window"
+                            }
+                          }
+                        ],
+                        "startTimeUnixNano": "1795119082358000000",
+                        "timeUnixNano": "1795119097837000000",
+                        "asDouble": 3
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

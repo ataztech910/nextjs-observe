@@ -1,0 +1,26 @@
+appId: dev.observability.startuptiming
+---
+- launchApp:
+    clearState: true
+- assertVisible: 'Nested news feed pilot'
+- tapOn: 'Start observation'
+- swipe:
+    direction: UP
+    duration: 600
+- swipe:
+    direction: UP
+    duration: 600
+- swipe:
+    direction: UP
+    duration: 600
+- swipe:
+    direction: UP
+    duration: 600
+- swipe:
+    direction: UP
+    duration: 600
+- tapOn: 'Save: 0'
+- assertVisible: 'Save: 1'
+- tapOn: 'Stop observation'
+- assertVisible: 'JS timer: .*'
+- takeScreenshot: artifacts/feed-pilot

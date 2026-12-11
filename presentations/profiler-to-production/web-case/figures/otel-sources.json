@@ -1,0 +1,10 @@
+{
+  "pathsRelativeTo": "presentations/profiler-to-production",
+  "sha256": {
+    "web-case/layout-endpoint-pilot.json": "0fcae03d04f725e67aa75c1f2a4745b75ca5b76265e1618b5293748cd530207a",
+    "web-case/otel-delivery-proof.json": "6e53ff66c494d5f09dba455feea7297d445493a6eac0078896eb67fc887fc128",
+    "web-case/export-otel-pilot.mjs": "0e47bda97c4c8d93b3d85832c8ca28d08402fdeeed43ce3b42a71ed3fc92ee08",
+    "web-case/figures/otel-backend-metrics.png": "b2c73edac9780dd512035488d3f8103dc044bd12937dff4797046f70b4398c83",
+    "graph/src/assets/measurements/OTel-action.png": "f92186f3a0af826e8f85d1b17bf256c8a87facb44c499d6d65a52e2d5aee6817"
+  }
+}

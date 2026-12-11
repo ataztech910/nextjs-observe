@@ -1,0 +1,17 @@
+{
+  "pathsRelativeTo": "presentations/profiler-to-production",
+  "sha256": {
+    "web-case/recovery-result.json": "6968b817a53d2749781196a6534eb9a65dde0f3cc6ecc61f0d8602fb2107b410",
+    "web-case/recovery-production-result.json": "32b2ce0a260a5b233531bd8083719a796cfa593a395c2ed8ccb68238030d33c3",
+    "web-case/layout-inspection-result.json": "4be75f87de025e288a1d03f8ee9c2952af470ce42e42032584323fd4b4af8511",
+    "web-case/figures/mismatch-console.png": "19843e6efddb3f44c7702d35f3ad4cb26d62d7990be19de30ae64436e7b2f2f3",
+    "web-case/figures/layout-interleaved.png": "5b3667592651332e223206630dd3a1a6fc72f1562597915ce2f3bcfa1115ea45",
+    "web-case/figures/layout-batched.png": "55291e0b1af05e3080a29b864390d88b3c691d18d2d32a661a7bfa05ed46e312",
+    "graph/src/assets/measurements/SSR-mismatch.png": "0510124b8afc0ee7c86df1e0d77ea3cc2fa6ca603107c078930a38c0efde6d72",
+    "graph/src/assets/measurements/React-layout.png": "3e7f776b606e379b75cbd22eb2b67332a66b7a02a8a8ecc9e108f05e78fc0a34",
+    "web-case/layout-endpoint-pilot.json": "0fcae03d04f725e67aa75c1f2a4745b75ca5b76265e1618b5293748cd530207a",
+    "graph/src/assets/measurements/Layout-comparison.png": "c950f25ab6093e47daa3e220c1f75058020ab45c6564eae2cd8216c5e06b1786",
+    "web-case/layout-comparison-result.json": "271d2331dbf6cd776aa330b8514fb4cf749c1f429afbe6465dcef3bed9588e86",
+    "web-case/figures/layout-comparison.svg": "ffea16707bf53dd79678b42985912b0f5953071bb0ef147057143bce53520b8c"
+  }
+}

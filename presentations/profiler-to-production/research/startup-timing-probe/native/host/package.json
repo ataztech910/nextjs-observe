@@ -1,0 +1,13 @@
+{
+  "name": "performance-lab-ios-host",
+  "private": true,
+  "version": "0.0.1",
+  "scripts": {
+    "start": "node ../../tools/ios-host.mjs start",
+    "bundle": "node ../../tools/ios-host.mjs bundle"
+  },
+  "dependencies": {
+    "react": "19.3.0",
+    "react-native": "0.88.0"
+  }
+}

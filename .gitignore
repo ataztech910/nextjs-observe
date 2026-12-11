@@ -3,3 +3,8 @@ dist/
 *.tgz
 .DS_Store
 .env*
+
+# Upstream clone used by the React Native experiments, not vendored:
+# https://github.com/PedroBern/react-native-collapsible-tab-view at v7.0.1
+# (80dcd0ce40d8172e92aae30141dac4046f190644); only Podfile.lock differs locally.
+presentations/profiler-to-production/research/reanimated-original/

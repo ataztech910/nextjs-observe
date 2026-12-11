@@ -1,0 +1,260 @@
+{
+  "runId": "otel-pilot-1795037446093",
+  "scope": "Retained-pilot replay through real OTel SDK/OTLP HTTP; not live RUM or release comparison",
+  "counts": {
+    "requests": 1,
+    "bytes": 1586,
+    "spans": 0,
+    "metricPoints": 2
+  },
+  "received": {
+    "run": {
+      "schema": "next-observe/run/v1",
+      "runId": "otel-pilot-1795037446093",
+      "createdAt": "2026-11-18T21:30:46.125Z",
+      "metadata": {
+        "experiment": "layout-otel-delivery",
+        "variant": "retained-pilot-replay",
+        "platform": "react-web",
+        "labels": {
+          "purpose": "OTLP delivery proof; not a new timing run or production monitoring"
+        },
+        "sources": [],
+        "clocks": [],
+        "artifacts": [
+          {
+            "name": "layout-endpoint-pilot.json",
+            "sha256": "0fcae03d04f725e67aa75c1f2a4745b75ca5b76265e1618b5293748cd530207a",
+            "sizeBytes": 54528,
+            "mediaType": "application/json"
+          }
+        ],
+        "incompleteReasons": []
+      },
+      "status": "incomplete",
+      "finalizedAt": null,
+      "incompleteReasons": [
+        "run-not-finalized"
+      ],
+      "counts": {
+        "requests": 1,
+        "bytes": 1586,
+        "spans": 0,
+        "metricPoints": 2
+      },
+      "deduplication": "traceId/spanId:first-wins;metric-stream/interval:identical-only",
+      "coverage": "received-requests-only"
+    },
+    "observations": [
+      {
+        "schemaVersion": 1,
+        "resource": {
+          "attributes": [
+            {
+              "key": "service.name",
+              "value": {
+                "stringValue": "talk-layout-observations"
+              }
+            },
+            {
+              "key": "service.version",
+              "value": {
+                "stringValue": "pilot-export-v1"
+              }
+            },
+            {
+              "key": "deployment.environment.name",
+              "value": {
+                "stringValue": "lab"
+              }
+            },
+            {
+              "key": "talk.observation.mode",
+              "value": {
+                "stringValue": "retained-pilot-replay"
+              }
+            },
+            {
+              "key": "talk.source.platform",
+              "value": {
+                "stringValue": "react-web"
+              }
+            }
+          ],
+          "droppedAttributesCount": 0
+        },
+        "resourceSchemaUrl": "",
+        "scope": {
+          "attributes": [],
+          "droppedAttributesCount": 0,
+          "name": "talk-layout",
+          "version": "1"
+        },
+        "scopeSchemaUrl": "",
+        "name": "talk.ui.interaction.duration",
+        "unit": "s",
+        "description": "Retained lab gesture Event Timing maximum; replayed at export time, not field INP.",
+        "metadata": [],
+        "type": "histogram",
+        "aggregationTemporality": 2,
+        "point": {
+          "attributes": [
+            {
+              "key": "ui.action",
+              "value": {
+                "stringValue": "catalog.expand"
+              }
+            },
+            {
+              "key": "measurement.source",
+              "value": {
+                "stringValue": "browser-event-timing"
+              }
+            },
+            {
+              "key": "experiment.variant",
+              "value": {
+                "stringValue": "interleaved"
+              }
+            }
+          ],
+          "startTimeUnixNano": "1795037446152000000",
+          "timeUnixNano": "1795037446153000000",
+          "flags": 0,
+          "exemplars": [],
+          "count": "1",
+          "bucketCounts": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "1",
+            "0",
+            "0",
+            "0",
+            "0"
+          ],
+          "explicitBounds": [
+            0.016,
+            0.032,
+            0.064,
+            0.1,
+            0.15,
+            0.25,
+            0.5,
+            1
+          ],
+          "sum": 0.12,
+          "min": 0.12,
+          "max": 0.12
+        }
+      },
+      {
+        "schemaVersion": 1,
+        "resource": {
+          "attributes": [
+            {
+              "key": "service.name",
+              "value": {
+                "stringValue": "talk-layout-observations"
+              }
+            },
+            {
+              "key": "service.version",
+              "value": {
+                "stringValue": "pilot-export-v1"
+              }
+            },
+            {
+              "key": "deployment.environment.name",
+              "value": {
+                "stringValue": "lab"
+              }
+            },
+            {
+              "key": "talk.observation.mode",
+              "value": {
+                "stringValue": "retained-pilot-replay"
+              }
+            },
+            {
+              "key": "talk.source.platform",
+              "value": {
+                "stringValue": "react-web"
+              }
+            }
+          ],
+          "droppedAttributesCount": 0
+        },
+        "resourceSchemaUrl": "",
+        "scope": {
+          "attributes": [],
+          "droppedAttributesCount": 0,
+          "name": "talk-layout",
+          "version": "1"
+        },
+        "scopeSchemaUrl": "",
+        "name": "talk.ui.interaction.duration",
+        "unit": "s",
+        "description": "Retained lab gesture Event Timing maximum; replayed at export time, not field INP.",
+        "metadata": [],
+        "type": "histogram",
+        "aggregationTemporality": 2,
+        "point": {
+          "attributes": [
+            {
+              "key": "ui.action",
+              "value": {
+                "stringValue": "catalog.expand"
+              }
+            },
+            {
+              "key": "measurement.source",
+              "value": {
+                "stringValue": "browser-event-timing"
+              }
+            },
+            {
+              "key": "experiment.variant",
+              "value": {
+                "stringValue": "batched"
+              }
+            }
+          ],
+          "startTimeUnixNano": "1795037446152000000",
+          "timeUnixNano": "1795037446153000000",
+          "flags": 0,
+          "exemplars": [],
+          "count": "1",
+          "bucketCounts": [
+            "0",
+            "0",
+            "0",
+            "1",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ],
+          "explicitBounds": [
+            0.016,
+            0.032,
+            0.064,
+            0.1,
+            0.15,
+            0.25,
+            0.5,
+            1
+          ],
+          "sum": 0.096,
+          "min": 0.096,
+          "max": 0.096
+        }
+      }
+    ],
+    "total": 2,
+    "truncated": false,
+    "nextOffset": null
+  }
+}

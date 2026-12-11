@@ -1,0 +1,1533 @@
+{
+  "kind": "Exploratory mechanism check; one page per variant, not accepted before/after benchmark",
+  "browser": "157.0.8103.79",
+  "conditions": "React 19.3 production profiling client; CPU 4x slowdown; no requested network throttling; 120 cards; one trusted click/page; shared browser; diagnostic tracing attached",
+  "results": [
+    {
+      "mode": "interleaved",
+      "renders": [
+        {
+          "phase": "mount",
+          "actualDuration": 10.700000166893005
+        },
+        {
+          "phase": "update",
+          "actualDuration": 4.200000047683716
+        }
+      ],
+      "marks": [
+        {
+          "name": "layout:profiler-mount",
+          "startTime": 288.39999997615814
+        },
+        {
+          "name": "layout:handler",
+          "startTime": 492
+        },
+        {
+          "name": "layout:effect-start",
+          "startTime": 502.60000002384186
+        },
+        {
+          "name": "layout:effect-end",
+          "startTime": 542.1000000238419
+        },
+        {
+          "name": "layout:profiler-update",
+          "startTime": 542.1000000238419
+        }
+      ],
+      "finalCards": [
+        {
+          "id": "1",
+          "width": 720,
+          "height": 78,
+          "text": "Product 1Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "2",
+          "width": 720,
+          "height": 78,
+          "text": "Product 2Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "3",
+          "width": 720,
+          "height": 78,
+          "text": "Product 3Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "4",
+          "width": 720,
+          "height": 78,
+          "text": "Product 4Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "5",
+          "width": 720,
+          "height": 78,
+          "text": "Product 5Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "6",
+          "width": 720,
+          "height": 78,
+          "text": "Product 6Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "7",
+          "width": 720,
+          "height": 78,
+          "text": "Product 7Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "8",
+          "width": 720,
+          "height": 78,
+          "text": "Product 8Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "9",
+          "width": 720,
+          "height": 78,
+          "text": "Product 9Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "10",
+          "width": 720,
+          "height": 78,
+          "text": "Product 10Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "11",
+          "width": 720,
+          "height": 78,
+          "text": "Product 11Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "12",
+          "width": 720,
+          "height": 78,
+          "text": "Product 12Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "13",
+          "width": 720,
+          "height": 78,
+          "text": "Product 13Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "14",
+          "width": 720,
+          "height": 78,
+          "text": "Product 14Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "15",
+          "width": 720,
+          "height": 78,
+          "text": "Product 15Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "16",
+          "width": 720,
+          "height": 78,
+          "text": "Product 16Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "17",
+          "width": 720,
+          "height": 78,
+          "text": "Product 17Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "18",
+          "width": 720,
+          "height": 78,
+          "text": "Product 18Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "19",
+          "width": 720,
+          "height": 78,
+          "text": "Product 19Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "20",
+          "width": 720,
+          "height": 78,
+          "text": "Product 20Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "21",
+          "width": 720,
+          "height": 78,
+          "text": "Product 21Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "22",
+          "width": 720,
+          "height": 78,
+          "text": "Product 22Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "23",
+          "width": 720,
+          "height": 78,
+          "text": "Product 23Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "24",
+          "width": 720,
+          "height": 78,
+          "text": "Product 24Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "25",
+          "width": 720,
+          "height": 78,
+          "text": "Product 25Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "26",
+          "width": 720,
+          "height": 78,
+          "text": "Product 26Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "27",
+          "width": 720,
+          "height": 78,
+          "text": "Product 27Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "28",
+          "width": 720,
+          "height": 78,
+          "text": "Product 28Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "29",
+          "width": 720,
+          "height": 78,
+          "text": "Product 29Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "30",
+          "width": 720,
+          "height": 78,
+          "text": "Product 30Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "31",
+          "width": 720,
+          "height": 78,
+          "text": "Product 31Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "32",
+          "width": 720,
+          "height": 78,
+          "text": "Product 32Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "33",
+          "width": 720,
+          "height": 78,
+          "text": "Product 33Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "34",
+          "width": 720,
+          "height": 78,
+          "text": "Product 34Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "35",
+          "width": 720,
+          "height": 78,
+          "text": "Product 35Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "36",
+          "width": 720,
+          "height": 78,
+          "text": "Product 36Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "37",
+          "width": 720,
+          "height": 78,
+          "text": "Product 37Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "38",
+          "width": 720,
+          "height": 78,
+          "text": "Product 38Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "39",
+          "width": 720,
+          "height": 78,
+          "text": "Product 39Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "40",
+          "width": 720,
+          "height": 78,
+          "text": "Product 40Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "41",
+          "width": 720,
+          "height": 78,
+          "text": "Product 41Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "42",
+          "width": 720,
+          "height": 78,
+          "text": "Product 42Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "43",
+          "width": 720,
+          "height": 78,
+          "text": "Product 43Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "44",
+          "width": 720,
+          "height": 78,
+          "text": "Product 44Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "45",
+          "width": 720,
+          "height": 78,
+          "text": "Product 45Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "46",
+          "width": 720,
+          "height": 78,
+          "text": "Product 46Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "47",
+          "width": 720,
+          "height": 78,
+          "text": "Product 47Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "48",
+          "width": 720,
+          "height": 78,
+          "text": "Product 48Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "49",
+          "width": 720,
+          "height": 78,
+          "text": "Product 49Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "50",
+          "width": 720,
+          "height": 78,
+          "text": "Product 50Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "51",
+          "width": 720,
+          "height": 78,
+          "text": "Product 51Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "52",
+          "width": 720,
+          "height": 78,
+          "text": "Product 52Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "53",
+          "width": 720,
+          "height": 78,
+          "text": "Product 53Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "54",
+          "width": 720,
+          "height": 78,
+          "text": "Product 54Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "55",
+          "width": 720,
+          "height": 78,
+          "text": "Product 55Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "56",
+          "width": 720,
+          "height": 78,
+          "text": "Product 56Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "57",
+          "width": 720,
+          "height": 78,
+          "text": "Product 57Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "58",
+          "width": 720,
+          "height": 78,
+          "text": "Product 58Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "59",
+          "width": 720,
+          "height": 78,
+          "text": "Product 59Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "60",
+          "width": 720,
+          "height": 78,
+          "text": "Product 60Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "61",
+          "width": 720,
+          "height": 78,
+          "text": "Product 61Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "62",
+          "width": 720,
+          "height": 78,
+          "text": "Product 62Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "63",
+          "width": 720,
+          "height": 78,
+          "text": "Product 63Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "64",
+          "width": 720,
+          "height": 78,
+          "text": "Product 64Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "65",
+          "width": 720,
+          "height": 78,
+          "text": "Product 65Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "66",
+          "width": 720,
+          "height": 78,
+          "text": "Product 66Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "67",
+          "width": 720,
+          "height": 78,
+          "text": "Product 67Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "68",
+          "width": 720,
+          "height": 78,
+          "text": "Product 68Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "69",
+          "width": 720,
+          "height": 78,
+          "text": "Product 69Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "70",
+          "width": 720,
+          "height": 78,
+          "text": "Product 70Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "71",
+          "width": 720,
+          "height": 78,
+          "text": "Product 71Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "72",
+          "width": 720,
+          "height": 78,
+          "text": "Product 72Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "73",
+          "width": 720,
+          "height": 78,
+          "text": "Product 73Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "74",
+          "width": 720,
+          "height": 78,
+          "text": "Product 74Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "75",
+          "width": 720,
+          "height": 78,
+          "text": "Product 75Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "76",
+          "width": 720,
+          "height": 78,
+          "text": "Product 76Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "77",
+          "width": 720,
+          "height": 78,
+          "text": "Product 77Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "78",
+          "width": 720,
+          "height": 78,
+          "text": "Product 78Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "79",
+          "width": 720,
+          "height": 78,
+          "text": "Product 79Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "80",
+          "width": 720,
+          "height": 78,
+          "text": "Product 80Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "81",
+          "width": 720,
+          "height": 78,
+          "text": "Product 81Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "82",
+          "width": 720,
+          "height": 78,
+          "text": "Product 82Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "83",
+          "width": 720,
+          "height": 78,
+          "text": "Product 83Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "84",
+          "width": 720,
+          "height": 78,
+          "text": "Product 84Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "85",
+          "width": 720,
+          "height": 78,
+          "text": "Product 85Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "86",
+          "width": 720,
+          "height": 78,
+          "text": "Product 86Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "87",
+          "width": 720,
+          "height": 78,
+          "text": "Product 87Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "88",
+          "width": 720,
+          "height": 78,
+          "text": "Product 88Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "89",
+          "width": 720,
+          "height": 78,
+          "text": "Product 89Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "90",
+          "width": 720,
+          "height": 78,
+          "text": "Product 90Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "91",
+          "width": 720,
+          "height": 78,
+          "text": "Product 91Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "92",
+          "width": 720,
+          "height": 78,
+          "text": "Product 92Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "93",
+          "width": 720,
+          "height": 78,
+          "text": "Product 93Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "94",
+          "width": 720,
+          "height": 78,
+          "text": "Product 94Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "95",
+          "width": 720,
+          "height": 78,
+          "text": "Product 95Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "96",
+          "width": 720,
+          "height": 78,
+          "text": "Product 96Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "97",
+          "width": 720,
+          "height": 78,
+          "text": "Product 97Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "98",
+          "width": 720,
+          "height": 78,
+          "text": "Product 98Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "99",
+          "width": 720,
+          "height": 78,
+          "text": "Product 99Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "100",
+          "width": 720,
+          "height": 78,
+          "text": "Product 100Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "101",
+          "width": 720,
+          "height": 78,
+          "text": "Product 101Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "102",
+          "width": 720,
+          "height": 78,
+          "text": "Product 102Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "103",
+          "width": 720,
+          "height": 78,
+          "text": "Product 103Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "104",
+          "width": 720,
+          "height": 78,
+          "text": "Product 104Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "105",
+          "width": 720,
+          "height": 78,
+          "text": "Product 105Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "106",
+          "width": 720,
+          "height": 78,
+          "text": "Product 106Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "107",
+          "width": 720,
+          "height": 78,
+          "text": "Product 107Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "108",
+          "width": 720,
+          "height": 78,
+          "text": "Product 108Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "109",
+          "width": 720,
+          "height": 78,
+          "text": "Product 109Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "110",
+          "width": 720,
+          "height": 78,
+          "text": "Product 110Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "111",
+          "width": 720,
+          "height": 78,
+          "text": "Product 111Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "112",
+          "width": 720,
+          "height": 78,
+          "text": "Product 112Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "113",
+          "width": 720,
+          "height": 78,
+          "text": "Product 113Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "114",
+          "width": 720,
+          "height": 78,
+          "text": "Product 114Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "115",
+          "width": 720,
+          "height": 78,
+          "text": "Product 115Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "116",
+          "width": 720,
+          "height": 78,
+          "text": "Product 116Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "117",
+          "width": 720,
+          "height": 78,
+          "text": "Product 117Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "118",
+          "width": 720,
+          "height": 78,
+          "text": "Product 118Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "119",
+          "width": 720,
+          "height": 78,
+          "text": "Product 119Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "120",
+          "width": 720,
+          "height": 78,
+          "text": "Product 120Reusable travel accessories with repairable parts and recyclable packaging."
+        }
+      ],
+      "effectWallMs": 39.483,
+      "layoutEventsInEffect": 120,
+      "layoutWallMsInEffect": 32.748999999999995,
+      "errors": [],
+      "layoutEventsAfterHandlerInRecordedWindow": 121,
+      "layoutWallMsAfterHandlerInRecordedWindow": 33.16499999999999
+    },
+    {
+      "mode": "batched",
+      "renders": [
+        {
+          "phase": "mount",
+          "actualDuration": 9.199999928474426
+        },
+        {
+          "phase": "update",
+          "actualDuration": 4.4999998807907104
+        }
+      ],
+      "marks": [
+        {
+          "name": "layout:profiler-mount",
+          "startTime": 187.59999990463257
+        },
+        {
+          "name": "layout:handler",
+          "startTime": 337.59999990463257
+        },
+        {
+          "name": "layout:effect-start",
+          "startTime": 347.6999999284744
+        },
+        {
+          "name": "layout:effect-end",
+          "startTime": 350.89999997615814
+        },
+        {
+          "name": "layout:profiler-update",
+          "startTime": 351
+        }
+      ],
+      "finalCards": [
+        {
+          "id": "1",
+          "width": 720,
+          "height": 78,
+          "text": "Product 1Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "2",
+          "width": 720,
+          "height": 78,
+          "text": "Product 2Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "3",
+          "width": 720,
+          "height": 78,
+          "text": "Product 3Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "4",
+          "width": 720,
+          "height": 78,
+          "text": "Product 4Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "5",
+          "width": 720,
+          "height": 78,
+          "text": "Product 5Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "6",
+          "width": 720,
+          "height": 78,
+          "text": "Product 6Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "7",
+          "width": 720,
+          "height": 78,
+          "text": "Product 7Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "8",
+          "width": 720,
+          "height": 78,
+          "text": "Product 8Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "9",
+          "width": 720,
+          "height": 78,
+          "text": "Product 9Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "10",
+          "width": 720,
+          "height": 78,
+          "text": "Product 10Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "11",
+          "width": 720,
+          "height": 78,
+          "text": "Product 11Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "12",
+          "width": 720,
+          "height": 78,
+          "text": "Product 12Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "13",
+          "width": 720,
+          "height": 78,
+          "text": "Product 13Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "14",
+          "width": 720,
+          "height": 78,
+          "text": "Product 14Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "15",
+          "width": 720,
+          "height": 78,
+          "text": "Product 15Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "16",
+          "width": 720,
+          "height": 78,
+          "text": "Product 16Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "17",
+          "width": 720,
+          "height": 78,
+          "text": "Product 17Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "18",
+          "width": 720,
+          "height": 78,
+          "text": "Product 18Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "19",
+          "width": 720,
+          "height": 78,
+          "text": "Product 19Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "20",
+          "width": 720,
+          "height": 78,
+          "text": "Product 20Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "21",
+          "width": 720,
+          "height": 78,
+          "text": "Product 21Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "22",
+          "width": 720,
+          "height": 78,
+          "text": "Product 22Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "23",
+          "width": 720,
+          "height": 78,
+          "text": "Product 23Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "24",
+          "width": 720,
+          "height": 78,
+          "text": "Product 24Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "25",
+          "width": 720,
+          "height": 78,
+          "text": "Product 25Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "26",
+          "width": 720,
+          "height": 78,
+          "text": "Product 26Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "27",
+          "width": 720,
+          "height": 78,
+          "text": "Product 27Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "28",
+          "width": 720,
+          "height": 78,
+          "text": "Product 28Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "29",
+          "width": 720,
+          "height": 78,
+          "text": "Product 29Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "30",
+          "width": 720,
+          "height": 78,
+          "text": "Product 30Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "31",
+          "width": 720,
+          "height": 78,
+          "text": "Product 31Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "32",
+          "width": 720,
+          "height": 78,
+          "text": "Product 32Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "33",
+          "width": 720,
+          "height": 78,
+          "text": "Product 33Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "34",
+          "width": 720,
+          "height": 78,
+          "text": "Product 34Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "35",
+          "width": 720,
+          "height": 78,
+          "text": "Product 35Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "36",
+          "width": 720,
+          "height": 78,
+          "text": "Product 36Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "37",
+          "width": 720,
+          "height": 78,
+          "text": "Product 37Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "38",
+          "width": 720,
+          "height": 78,
+          "text": "Product 38Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "39",
+          "width": 720,
+          "height": 78,
+          "text": "Product 39Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "40",
+          "width": 720,
+          "height": 78,
+          "text": "Product 40Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "41",
+          "width": 720,
+          "height": 78,
+          "text": "Product 41Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "42",
+          "width": 720,
+          "height": 78,
+          "text": "Product 42Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "43",
+          "width": 720,
+          "height": 78,
+          "text": "Product 43Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "44",
+          "width": 720,
+          "height": 78,
+          "text": "Product 44Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "45",
+          "width": 720,
+          "height": 78,
+          "text": "Product 45Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "46",
+          "width": 720,
+          "height": 78,
+          "text": "Product 46Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "47",
+          "width": 720,
+          "height": 78,
+          "text": "Product 47Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "48",
+          "width": 720,
+          "height": 78,
+          "text": "Product 48Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "49",
+          "width": 720,
+          "height": 78,
+          "text": "Product 49Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "50",
+          "width": 720,
+          "height": 78,
+          "text": "Product 50Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "51",
+          "width": 720,
+          "height": 78,
+          "text": "Product 51Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "52",
+          "width": 720,
+          "height": 78,
+          "text": "Product 52Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "53",
+          "width": 720,
+          "height": 78,
+          "text": "Product 53Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "54",
+          "width": 720,
+          "height": 78,
+          "text": "Product 54Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "55",
+          "width": 720,
+          "height": 78,
+          "text": "Product 55Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "56",
+          "width": 720,
+          "height": 78,
+          "text": "Product 56Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "57",
+          "width": 720,
+          "height": 78,
+          "text": "Product 57Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "58",
+          "width": 720,
+          "height": 78,
+          "text": "Product 58Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "59",
+          "width": 720,
+          "height": 78,
+          "text": "Product 59Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "60",
+          "width": 720,
+          "height": 78,
+          "text": "Product 60Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "61",
+          "width": 720,
+          "height": 78,
+          "text": "Product 61Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "62",
+          "width": 720,
+          "height": 78,
+          "text": "Product 62Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "63",
+          "width": 720,
+          "height": 78,
+          "text": "Product 63Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "64",
+          "width": 720,
+          "height": 78,
+          "text": "Product 64Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "65",
+          "width": 720,
+          "height": 78,
+          "text": "Product 65Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "66",
+          "width": 720,
+          "height": 78,
+          "text": "Product 66Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "67",
+          "width": 720,
+          "height": 78,
+          "text": "Product 67Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "68",
+          "width": 720,
+          "height": 78,
+          "text": "Product 68Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "69",
+          "width": 720,
+          "height": 78,
+          "text": "Product 69Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "70",
+          "width": 720,
+          "height": 78,
+          "text": "Product 70Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "71",
+          "width": 720,
+          "height": 78,
+          "text": "Product 71Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "72",
+          "width": 720,
+          "height": 78,
+          "text": "Product 72Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "73",
+          "width": 720,
+          "height": 78,
+          "text": "Product 73Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "74",
+          "width": 720,
+          "height": 78,
+          "text": "Product 74Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "75",
+          "width": 720,
+          "height": 78,
+          "text": "Product 75Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "76",
+          "width": 720,
+          "height": 78,
+          "text": "Product 76Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "77",
+          "width": 720,
+          "height": 78,
+          "text": "Product 77Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "78",
+          "width": 720,
+          "height": 78,
+          "text": "Product 78Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "79",
+          "width": 720,
+          "height": 78,
+          "text": "Product 79Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "80",
+          "width": 720,
+          "height": 78,
+          "text": "Product 80Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "81",
+          "width": 720,
+          "height": 78,
+          "text": "Product 81Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "82",
+          "width": 720,
+          "height": 78,
+          "text": "Product 82Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "83",
+          "width": 720,
+          "height": 78,
+          "text": "Product 83Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "84",
+          "width": 720,
+          "height": 78,
+          "text": "Product 84Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "85",
+          "width": 720,
+          "height": 78,
+          "text": "Product 85Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "86",
+          "width": 720,
+          "height": 78,
+          "text": "Product 86Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "87",
+          "width": 720,
+          "height": 78,
+          "text": "Product 87Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "88",
+          "width": 720,
+          "height": 78,
+          "text": "Product 88Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "89",
+          "width": 720,
+          "height": 78,
+          "text": "Product 89Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "90",
+          "width": 720,
+          "height": 78,
+          "text": "Product 90Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "91",
+          "width": 720,
+          "height": 78,
+          "text": "Product 91Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "92",
+          "width": 720,
+          "height": 78,
+          "text": "Product 92Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "93",
+          "width": 720,
+          "height": 78,
+          "text": "Product 93Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "94",
+          "width": 720,
+          "height": 78,
+          "text": "Product 94Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "95",
+          "width": 720,
+          "height": 78,
+          "text": "Product 95Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "96",
+          "width": 720,
+          "height": 78,
+          "text": "Product 96Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "97",
+          "width": 720,
+          "height": 78,
+          "text": "Product 97Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "98",
+          "width": 720,
+          "height": 78,
+          "text": "Product 98Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "99",
+          "width": 720,
+          "height": 78,
+          "text": "Product 99Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "100",
+          "width": 720,
+          "height": 78,
+          "text": "Product 100Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "101",
+          "width": 720,
+          "height": 78,
+          "text": "Product 101Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "102",
+          "width": 720,
+          "height": 78,
+          "text": "Product 102Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "103",
+          "width": 720,
+          "height": 78,
+          "text": "Product 103Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "104",
+          "width": 720,
+          "height": 78,
+          "text": "Product 104Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "105",
+          "width": 720,
+          "height": 78,
+          "text": "Product 105Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "106",
+          "width": 720,
+          "height": 78,
+          "text": "Product 106Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "107",
+          "width": 720,
+          "height": 78,
+          "text": "Product 107Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "108",
+          "width": 720,
+          "height": 78,
+          "text": "Product 108Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "109",
+          "width": 720,
+          "height": 78,
+          "text": "Product 109Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "110",
+          "width": 720,
+          "height": 78,
+          "text": "Product 110Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "111",
+          "width": 720,
+          "height": 78,
+          "text": "Product 111Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "112",
+          "width": 720,
+          "height": 78,
+          "text": "Product 112Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "113",
+          "width": 720,
+          "height": 78,
+          "text": "Product 113Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "114",
+          "width": 720,
+          "height": 78,
+          "text": "Product 114Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "115",
+          "width": 720,
+          "height": 78,
+          "text": "Product 115Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "116",
+          "width": 720,
+          "height": 78,
+          "text": "Product 116Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "117",
+          "width": 720,
+          "height": 78,
+          "text": "Product 117Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "118",
+          "width": 720,
+          "height": 78,
+          "text": "Product 118Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "119",
+          "width": 720,
+          "height": 78,
+          "text": "Product 119Reusable travel accessories with repairable parts and recyclable packaging."
+        },
+        {
+          "id": "120",
+          "width": 720,
+          "height": 78,
+          "text": "Product 120Reusable travel accessories with repairable parts and recyclable packaging."
+        }
+      ],
+      "effectWallMs": 3.199,
+      "layoutEventsInEffect": 1,
+      "layoutWallMsInEffect": 0.579,
+      "errors": [],
+      "layoutEventsAfterHandlerInRecordedWindow": 2,
+      "layoutWallMsAfterHandlerInRecordedWindow": 3.91
+    }
+  ]
+}

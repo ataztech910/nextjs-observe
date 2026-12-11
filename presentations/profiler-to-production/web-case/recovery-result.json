@@ -1,0 +1,66 @@
+{
+  "kind": "Hydration recovery diagnostic; no performance measurement",
+  "browser": "157.0.8103.79",
+  "react": "19.3.0",
+  "build": "Development client for readable diagnostics; no StrictMode or Suspense boundary",
+  "method": "MutationObserver captures original server DOM references before module execution; identity checked after useEffect",
+  "results": [
+    {
+      "mode": "match",
+      "serverViewers": "7 people are looking at this right now",
+      "clientViewers": "7 people are looking at this right now",
+      "preserved": {
+        "container": true,
+        "heading": true,
+        "viewers": true,
+        "button": true,
+        "list": true,
+        "firstProduct": true,
+        "outside": true
+      },
+      "diagnostics": {
+        "committed": true,
+        "errors": []
+      },
+      "finalOrder": [
+        "notebook",
+        "mug",
+        "lamp"
+      ],
+      "pageErrors": [],
+      "warnings": []
+    },
+    {
+      "mode": "mismatch",
+      "serverViewers": "7 people are looking at this right now",
+      "clientViewers": "8 people are looking at this right now",
+      "preserved": {
+        "container": true,
+        "heading": false,
+        "viewers": false,
+        "button": false,
+        "list": false,
+        "firstProduct": false,
+        "outside": true
+      },
+      "diagnostics": {
+        "committed": true,
+        "errors": [
+          {
+            "message": "Hydration failed because the server rendered text didn't match the client. As a result this tree will be regenerated on the client. This can happen if a SSR-ed Client Component used:\n\n- A server/client branch `if (typeof window !== 'undefined')`.\n- Variable input such as `Date.now()` or `Math.random()` which changes each time it's called.\n- Date formatting in a user's locale which doesn't match the server.\n- External changing data without sending a snapshot of it along with the HTML.\n- Invalid HTML tag nesting.\n\nIt can also happen if the client has a browser extension installed which messes with the HTML before React loaded.\n\nhttps://react.dev/link/hydration-mismatch\n\n  <RecoveryCase viewers={8}>\n    <section>\n      <h1>\n      <p data-probe=\"viewers\">\n+       8\n-       7\n        ...\n      ...\n",
+            "componentStack": "\n    at p (<anonymous>)\n    at section (<anonymous>)\n    at RecoveryCase (http://127.0.0.1:4350/recovery.js:17108:25)"
+          }
+        ]
+      },
+      "finalOrder": [
+        "notebook",
+        "mug",
+        "lamp"
+      ],
+      "pageErrors": [],
+      "warnings": [
+        "Recovery diagnostic: Hydration failed because the server rendered text didn't match the client. As a result this tree will be regenerated on the client. This can happen if a SSR-ed Client Component used:\n\n- A server/client branch `if (typeof window !== 'undefined')`.\n- Variable input such as `Date.now()` or `Math.random()` which changes each time it's called.\n- Date formatting in a user's locale which doesn't match the server.\n- External changing data without sending a snapshot of it along with the HTML.\n- Invalid HTML tag nesting.\n\nIt can also happen if the client has a browser extension installed which messes with the HTML before React loaded.\n\nhttps://react.dev/link/hydration-mismatch\n\n  <RecoveryCase viewers={8}>\n    <section>\n      <h1>\n      <p data-probe=\"viewers\">\n+       8\n-       7\n        ...\n      ...\n"
+      ]
+    }
+  ]
+}

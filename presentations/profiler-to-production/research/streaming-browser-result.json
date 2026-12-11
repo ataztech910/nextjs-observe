@@ -1,0 +1,24 @@
+{
+  "chromiumVersion": "157.0.8103.79",
+  "delayMs": 3000,
+  "results": [
+    {
+      "mode": "module",
+      "entry": 3011.5,
+      "fallback": 66.80000007152557,
+      "recommendations": 3009.7000000476837,
+      "domContentLoaded": 3011.7000000476837,
+      "buttonPresent": true,
+      "errors": []
+    },
+    {
+      "mode": "async",
+      "entry": 28.600000023841858,
+      "fallback": 16,
+      "recommendations": 3006.399999976158,
+      "domContentLoaded": 3010.2999999523163,
+      "buttonPresent": true,
+      "errors": []
+    }
+  ]
+}

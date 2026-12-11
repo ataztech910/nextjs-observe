@@ -1,0 +1,11 @@
+appId: com.performancelab.subscriptionstreampilot
+---
+- launchApp:
+    stopApp: true
+- tapOn: 'Start pilot'
+- extendedWaitUntil:
+    visible: 'Complete'
+    timeout: 120000
+- assertVisible: 'leak visits=30 listeners=30 deliveries=300.*'
+- assertVisible: 'cleanup visits=30 listeners=0 deliveries=0.*'
+- takeScreenshot: subscription-stream-results

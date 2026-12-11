@@ -1,0 +1,164 @@
+{
+  "exportVersion": 5,
+  "root": "PerformanceLab(RootComponent)",
+  "totalCommits": 173,
+  "ordersScreenMounts": 82,
+  "phaseIdentification": "Declared sequence 1/10/30 leak then 1/10/30 cleanup; decode mount/remove operations; stream entry is the sole App update after last OrdersScreen unmount and before next mount/completion. No runtime phase markers were added.",
+  "streams": [
+    {
+      "mode": "leak",
+      "visits": 1,
+      "lastUnmountCommit": 3,
+      "streamEntryCommit": 4,
+      "nextStageOrCompleteCommit": 6,
+      "commitsStrictlyAfterEntryBeforeNextStage": [
+        5
+      ],
+      "commits": [
+        {
+          "commit": 4,
+          "timestampMs": 22494.51658296585,
+          "renderDurationMs": 3.467,
+          "renderedNames": [
+            "App",
+            "Button",
+            "PressabilityDebugView",
+            "Text",
+            "TouchableOpacity",
+            "View"
+          ],
+          "activeOrdersScreenIDs": []
+        },
+        {
+          "commit": 5,
+          "timestampMs": 22590.789207935333,
+          "renderDurationMs": 0.381,
+          "renderedNames": [
+            "View"
+          ],
+          "activeOrdersScreenIDs": []
+        }
+      ]
+    },
+    {
+      "mode": "leak",
+      "visits": 10,
+      "lastUnmountCommit": 25,
+      "streamEntryCommit": 26,
+      "nextStageOrCompleteCommit": 27,
+      "commitsStrictlyAfterEntryBeforeNextStage": [],
+      "commits": [
+        {
+          "commit": 26,
+          "timestampMs": 25242.537500023842,
+          "renderDurationMs": 2.157,
+          "renderedNames": [
+            "App",
+            "Button",
+            "PressabilityDebugView",
+            "Text",
+            "TouchableOpacity",
+            "View"
+          ],
+          "activeOrdersScreenIDs": []
+        }
+      ]
+    },
+    {
+      "mode": "leak",
+      "visits": 30,
+      "lastUnmountCommit": 86,
+      "streamEntryCommit": 87,
+      "nextStageOrCompleteCommit": 88,
+      "commitsStrictlyAfterEntryBeforeNextStage": [],
+      "commits": [
+        {
+          "commit": 87,
+          "timestampMs": 28995.35908293724,
+          "renderDurationMs": 3.523,
+          "renderedNames": [
+            "App",
+            "Button",
+            "PressabilityDebugView",
+            "Text",
+            "TouchableOpacity",
+            "View"
+          ],
+          "activeOrdersScreenIDs": []
+        }
+      ]
+    },
+    {
+      "mode": "cleanup",
+      "visits": 1,
+      "lastUnmountCommit": 89,
+      "streamEntryCommit": 90,
+      "nextStageOrCompleteCommit": 91,
+      "commitsStrictlyAfterEntryBeforeNextStage": [],
+      "commits": [
+        {
+          "commit": 90,
+          "timestampMs": 31343.977416992188,
+          "renderDurationMs": 2.658,
+          "renderedNames": [
+            "App",
+            "Button",
+            "PressabilityDebugView",
+            "Text",
+            "TouchableOpacity",
+            "View"
+          ],
+          "activeOrdersScreenIDs": []
+        }
+      ]
+    },
+    {
+      "mode": "cleanup",
+      "visits": 10,
+      "lastUnmountCommit": 110,
+      "streamEntryCommit": 111,
+      "nextStageOrCompleteCommit": 112,
+      "commitsStrictlyAfterEntryBeforeNextStage": [],
+      "commits": [
+        {
+          "commit": 111,
+          "timestampMs": 34061.78820800781,
+          "renderDurationMs": 3.715,
+          "renderedNames": [
+            "App",
+            "Button",
+            "PressabilityDebugView",
+            "Text",
+            "TouchableOpacity",
+            "View"
+          ],
+          "activeOrdersScreenIDs": []
+        }
+      ]
+    },
+    {
+      "mode": "cleanup",
+      "visits": 30,
+      "lastUnmountCommit": 171,
+      "streamEntryCommit": 172,
+      "nextStageOrCompleteCommit": 173,
+      "commitsStrictlyAfterEntryBeforeNextStage": [],
+      "commits": [
+        {
+          "commit": 172,
+          "timestampMs": 37810.78770792484,
+          "renderDurationMs": 2.688,
+          "renderedNames": [
+            "App",
+            "Button",
+            "PressabilityDebugView",
+            "Text",
+            "TouchableOpacity",
+            "View"
+          ],
+          "activeOrdersScreenIDs": []
+        }
+      ]
+    }
+  ]
+}

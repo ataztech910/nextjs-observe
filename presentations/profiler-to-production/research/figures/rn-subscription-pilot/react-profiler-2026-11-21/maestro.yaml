@@ -1,0 +1,6 @@
+appId: com.performancelab.subscriptionprofile
+---
+- tapOn: 'Start pilot'
+- extendedWaitUntil:
+    visible: 'Complete'
+    timeout: 50000

@@ -1,0 +1,61 @@
+{
+  "runId": "talkpilot-1795121631229",
+  "scope": "One functional iOS Simulator pilot; not a performance comparison or smoothness measurement",
+  "runtime": {
+    "os": "ios",
+    "version": "26.3.1",
+    "hermes": true,
+    "dev": false,
+    "reactProfilingObserved": false
+  },
+  "sourceIdentityCaveat": "one exploratory run; source identity in original host metadata does not attest modified pilot bundle",
+  "condition": {
+    "variant": "rescan",
+    "historySize": 8192,
+    "downloadCount": 4,
+    "sourceWritesPerFile": 512,
+    "sourceIntervalMs": 50,
+    "pressesExpected": 2
+  },
+  "presses": [
+    {
+      "id": 1,
+      "callbackCount": 956
+    },
+    {
+      "id": 2,
+      "callbackCount": 1847
+    }
+  ],
+  "ackLayoutIds": [
+    1,
+    2
+  ],
+  "progressEvents": 2042,
+  "downloads": [
+    {
+      "id": 0,
+      "callbacks": 508,
+      "bytes": 1048576,
+      "exactFixtureBytesValidated": true
+    },
+    {
+      "id": 1,
+      "callbacks": 509,
+      "bytes": 1048704,
+      "exactFixtureBytesValidated": true
+    },
+    {
+      "id": 2,
+      "callbacks": 510,
+      "bytes": 1048832,
+      "exactFixtureBytesValidated": true
+    },
+    {
+      "id": 3,
+      "callbacks": 511,
+      "bytes": 1048960,
+      "exactFixtureBytesValidated": true
+    }
+  ]
+}

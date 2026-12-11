@@ -1,0 +1,8 @@
+appId: dev.observability.startuptiming
+---
+- assertVisible: 'Startup metric identity probe'
+- tapOn: 'Reload JS runtime'
+- extendedWaitUntil:
+    visible: 'Startup metric identity probe'
+    timeout: 15000
+- takeScreenshot: artifacts/reload-after

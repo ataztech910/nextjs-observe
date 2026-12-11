@@ -1,0 +1,24 @@
+appId: dev.observability.hiddenscreen
+---
+- launchApp:
+    clearState: true
+- tapOn: 'Open order 1'
+- tapOn: 'Calibration delay: 0 ms'
+- assertVisible: 'Calibration delay: 100 ms'
+- extendedWaitUntil:
+    visible: 'Model updates while B focused: [1-9][0-9]*'
+    timeout: 15000
+- assertVisible: 'Order 1: not checked'
+- tapOn: 'Mark checked'
+- assertVisible: 'Order 1 checked'
+- assertVisible: 'Handler to confirmation layout effect: .* ms'
+- tapOn: 'Next order'
+- assertVisible: 'Order 2: not checked'
+- tapOn: 'Mark checked'
+- assertVisible: 'Order 2 checked'
+- assertVisible: 'Handler to confirmation layout effect: .* ms'
+- tapOn: 'Next order'
+- assertVisible: 'Order 3: not checked'
+- tapOn: 'Mark checked'
+- assertVisible: 'Order 3 checked'
+- assertVisible: 'Handler to confirmation layout effect: .* ms'
