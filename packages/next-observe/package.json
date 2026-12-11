@@ -54,6 +54,10 @@
     "./performance": {
       "types": "./dist/performance.d.ts",
       "default": "./dist/performance.js"
+    },
+    "./semantic": {
+      "types": "./dist/semantic.d.ts",
+      "default": "./dist/semantic.js"
     }
   },
   "files": [

@@ -47,6 +47,10 @@ import { computeDefects } from './defects.js'
 import { MemoryStorage } from './memory-storage.js'
 import { computeOperation } from './operation.js'
 import { computeOverview } from './overview.js'
+import { jobResult, taskAction, type TaskClaim, type TaskWorkflow } from './semantic-task-workflow-types.js'
+import { semanticReplayOrigin } from './semantic-replay-origin.js'
+import { DAY_MS, MAX_OVERVIEW_WINDOW_MS } from './overview-window.js'
+import type { SemanticStore } from './semantic.js'
 import { serveUi } from './static.js'
 import type { NormalizedSpan, StorageAdapter } from './types.js'
 
@@ -73,6 +77,10 @@ export interface CollectorOptions {
   metricLimits?: MetricDecodeLimits
   /** Opt-in local run archives, independent of bounded live stores. */
   capture?: RunCapture
+  /** Opt-in SQLite store for semantic checkpoints. */
+  semantic?: SemanticStore
+  semanticReplayUrl?: string
+  taskWorkflow?: { app: string; githubRepo?: string; workerKey: string }
   /** Read-only external analysis reports with verified artifact/run associations. */
   performanceReports?: PerformanceReports
   /** Separate from span storage; false disables metric ingest/query. Default bounded MemoryMetricStorage. */
@@ -171,7 +179,33 @@ function booleanParam(params: URLSearchParams, name: string): boolean | undefine
 
 const stringParam = (params: URLSearchParams, name: string) => params.get(name) || undefined
 
+function sendSemantic(res: ServerResponse, status: number, body: unknown) {
+  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body))
+}
+
+function semanticOffset(q: URLSearchParams) {
+  const offset = numberParam(q, 'offset') ?? 0
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new HttpError(400, 'offset must be a nonnegative integer')
+  return offset
+}
+
+async function semanticBody(req: IncomingMessage, limit: number): Promise<string> {
+  if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
+  const raw = await readBody(req, limit)
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(raw) }
+  catch { throw new HttpError(400, 'invalid semantic JSON encoding') }
+}
+
+function parseSemanticJson(raw: string): unknown {
+  try { return JSON.parse(raw) }
+  catch { throw new HttpError(400, 'invalid semantic JSON') }
+}
+
 export async function startCollector(options: CollectorOptions = {}): Promise<Collector> {
+  if (options.semantic && !['127.0.0.1', '::1'].includes(options.host ?? '127.0.0.1')) {
+    throw new Error('semantic recording requires a loopback collector')
+  }
+  const replayOrigin = semanticReplayOrigin(options.semanticReplayUrl)
   const storage = options.storage ?? new MemoryStorage()
   const metricStorage = options.metricStorage === false ? undefined : options.metricStorage ?? new MemoryMetricStorage()
   const maxBodyBytes = options.maxBodyBytes ?? 10 * 1024 * 1024
@@ -353,7 +387,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   async function route(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://collector')
     const q = url.searchParams
-    if (req.method === 'OPTIONS') return void res.writeHead(204, CORS).end()
+    if (req.method === 'OPTIONS' && !url.pathname.startsWith('/api/semantic/')) return void res.writeHead(204, CORS).end()
     if (req.method === 'POST' && url.pathname === '/v1/traces') return ingest(req, res, 'traces')
     if (req.method === 'POST' && url.pathname === '/v1/metrics') return ingest(req, res, 'metrics')
     if (options.uiPassword && url.pathname !== '/health' && !passwordMatches(req.headers.authorization, options.uiPassword)) {
@@ -361,6 +395,122 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       return void res
         .writeHead(401, { 'www-authenticate': 'Basic realm="next-observer", charset="UTF-8"', 'content-type': 'text/plain; charset=utf-8' })
         .end('next-observer: password required')
+    }
+    if (url.pathname.startsWith('/api/semantic/')) {
+      // The local API is available only through the loopback host and same-origin browser requests.
+      if (!/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/.test(req.headers.host ?? '')) throw new HttpError(403, 'expected loopback host')
+      if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) throw new HttpError(403, 'expected same origin')
+      if (!options.semantic) throw new HttpError(404, 'semantic recording is disabled')
+    }
+    const workflowRoute = /^\/api\/semantic\/tasks\/([a-f0-9]{32})\/workflow$/.exec(url.pathname)
+    if (workflowRoute && options.semantic) {
+      const task = options.semantic.product.task(workflowRoute[1])
+      const config = options.taskWorkflow
+      const enabled = !!config && task.evidence.length > 0 && task.evidence.every(({ app }) => app === config.app)
+      if (req.method === 'GET') {
+        const view: TaskWorkflow = enabled && config
+          ? { enabled: true, app: config.app, githubRepo: config.githubRepo, jobs: options.semantic.jobs.list(task.id, config.app, config.githubRepo) }
+          : { enabled: false, jobs: [] }
+        return sendSemantic(res, 200, view)
+      }
+      if (req.method === 'POST' && enabled && config) {
+        const input = parseSemanticJson(await semanticBody(req, 2048))
+        const action = taskAction.safeParse(input && typeof input === 'object' && 'action' in input ? input.action : undefined)
+        if (!action.success) throw new HttpError(400, 'invalid task action')
+        return sendSemantic(res, 200, options.semantic.jobs.enqueue(task, config.app, action.data, config.githubRepo))
+      }
+      throw new HttpError(403, 'local task workflow is disabled for this application')
+    }
+    const workerRoute = /^\/api\/semantic\/worker\/(claim|finish)$/.exec(url.pathname)
+    if (workerRoute && req.method === 'POST' && options.semantic && options.taskWorkflow) {
+      const config = options.taskWorkflow
+      const key = req.headers['x-observe-worker-key']
+      const digest = (value: string) => createHash('sha256').update(value).digest()
+      if (typeof key !== 'string' || !timingSafeEqual(digest(key), digest(config.workerKey))) throw new HttpError(401, 'invalid worker key')
+      const body = parseSemanticJson(await semanticBody(req, 8192))
+      if (workerRoute[1] === 'claim') {
+        if (!body || typeof body !== 'object' || !('app' in body) || body.app !== config.app) throw new HttpError(403, 'worker application does not match')
+        const githubRepo = 'githubRepo' in body && body.githubRepo === config.githubRepo ? config.githubRepo : undefined
+        const work = options.semantic.jobs.claim(config.app, githubRepo)
+        if (!work) return sendSemantic(res, 200, null)
+        const claim: TaskClaim = {
+          id: work.id, token: work.token, action: work.action, task: options.semantic.product.task(work.taskId),
+          ...(work.action === 'github' ? { githubRepo } : {}),
+        }
+        return sendSemantic(res, 200, claim)
+      }
+      if (!body || typeof body !== 'object' || !('id' in body) || typeof body.id !== 'string' ||
+        !('token' in body) || typeof body.token !== 'string' || !('ok' in body) || typeof body.ok !== 'boolean') {
+        throw new HttpError(400, 'invalid job result')
+      }
+      const result = jobResult.safeParse('result' in body ? body.result : undefined)
+      if (!result.success) throw new HttpError(400, 'invalid job result')
+      return sendSemantic(res, 200, options.semantic.jobs.finish(config.app, body.id, body.token, body.ok, result.data))
+    }
+    const productRoute = /^\/api\/semantic\/(feedback|tasks)(?:\/([A-Za-z0-9_-]{1,100})(?:\/(markdown))?)?$/.exec(url.pathname)
+    if (productRoute && options.semantic) {
+      const [, resource, id, format] = productRoute
+      const product = options.semantic.product
+      res.setHeader('cache-control', 'no-store')
+      if (req.method === 'GET') {
+        if (resource === 'tasks' && id) {
+          const task = product.task(id)
+          if (format === 'markdown') {
+            const { taskMarkdown } = await import('./semantic-task-format.js')
+            return void res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' }).end(taskMarkdown(task))
+          }
+          return sendSemantic(res, 200, task)
+        }
+        if (!id) {
+          const offset = semanticOffset(q)
+          return sendSemantic(res, 200, resource === 'feedback' ? product.feedback(offset) : product.tasks(offset))
+        }
+      }
+      if (req.method === 'POST' && !format) {
+        const input = parseSemanticJson(await semanticBody(req, Math.min(20 * 1024, maxBodyBytes)))
+        if (resource === 'feedback') return sendSemantic(res, id ? 200 : 201, id ? product.change(id, input) : product.create(input))
+        return sendSemantic(res, id ? 200 : 201, id ? product.editTask(id, input) : product.consolidate(input))
+      }
+      throw new HttpError(404, 'semantic route not found')
+    }
+    if (url.pathname === '/api/semantic/session-index' && req.method === 'GET' && options.semantic) {
+      const offset = semanticOffset(q)
+      const app = stringParam(q, 'app')
+      const since = numberParam(q, 'since')
+      const query = stringParam(q, 'q')?.trim()
+      if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) throw new HttpError(400, 'since must be a nonnegative integer')
+      if (query && query.length > 200) throw new HttpError(400, 'search must be at most 200 characters')
+      return sendSemantic(res, 200, {
+        ...options.semantic.sessionIndex({ offset, app, since, query }),
+        applications: options.semantic.recordedApplications(), replayOrigin,
+      })
+    }
+    const semanticRoute = /^\/api\/semantic\/sessions(?:\/([A-Za-z0-9._-]{1,100})\/([A-Za-z0-9._-]{1,100})(?:\/(timeline|interactions|activity|summary|latest|state\/[A-Za-z0-9._-]{1,100}|checkpoints\/[A-Za-z0-9._-]{1,100}))?)?$/.exec(url.pathname)
+    if (semanticRoute && options.semantic) {
+      const [, app, session, action] = semanticRoute
+      res.setHeader('cache-control', 'no-store')
+      if (req.method === 'POST' && !app) {
+        const raw = await semanticBody(req, Math.min(64 * 1024, maxBodyBytes))
+        const browser = req.headers['x-observe-browser-id']
+        if (typeof browser !== 'string' && browser !== undefined) throw new HttpError(400, 'invalid browser identifier')
+        return sendSemantic(res, 201, options.semantic.append(raw, browser))
+      }
+      if (req.method === 'GET') {
+        if (app && session && action?.startsWith('state/')) return sendSemantic(res, 200, options.semantic.stateAt(app, session, action.slice('state/'.length)))
+        if (app && session && action?.startsWith('checkpoints/')) return sendSemantic(res, 200, options.semantic.read(app, session, action.slice('checkpoints/'.length)))
+        if (app && session && action === 'latest') return sendSemantic(res, 200, options.semantic.read(app, session))
+        if (app && session && action === 'summary') {
+          const [summary] = options.semantic.sessionIndex({ offset: 0, app, session }).sessions
+          if (!summary) throw new HttpError(404, 'semantic session not found')
+          return sendSemantic(res, 200, summary)
+        }
+        const offset = semanticOffset(q)
+        if (!app) return sendSemantic(res, 200, options.semantic.list(offset))
+        if (session && action === 'activity') return sendSemantic(res, 200, options.semantic.activity(app, session, offset))
+        if (session && action === 'interactions') return sendSemantic(res, 200, options.semantic.interactions(app, session, offset))
+        if (session && action === 'timeline') return sendSemantic(res, 200, options.semantic.timeline(app, session, offset))
+      }
+      throw new HttpError(404, 'semantic route not found')
     }
     if (req.method === 'GET' && url.pathname === '/api/performance/features') return send(res, 200, { runs: Boolean(options.capture), reports: Boolean(options.performanceReports) })
     const reportRoute = /^\/api\/performance\/reports(?:\/([^/]+))?$/.exec(url.pathname)
@@ -451,16 +601,29 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       )
     }
     if (url.pathname === '/api/overview' || url.pathname === '/api/operation') {
+      const isOverview = url.pathname === '/api/overview'
       const windowMs = numberParam(q, 'windowMs') ?? OVERVIEW_DEFAULT_WINDOW_MS
-      if (windowMs < 60_000 || windowMs > 86_400_000) throw new HttpError(400, 'windowMs must be between 60000 (1 min) and 86400000 (24 h)')
+      const max = isOverview ? MAX_OVERVIEW_WINDOW_MS : DAY_MS
+      if (!Number.isSafeInteger(windowMs) || windowMs < 60_000 || windowMs > max) throw new HttpError(400, `windowMs must be between 60000 and ${max}`)
       const nowMs = numberParam(q, 'toMs') ?? Date.now()
+      if (!Number.isSafeInteger(nowMs)) throw new HttpError(400, 'toMs must be an integer timestamp')
+      const endExclusive = isOverview && booleanParam(q, 'endExclusive') === true
       // Two windows: the current one and the one before it, for "since last period".
       const spans = await storage.querySpans({ fromMs: nowMs - 2 * windowMs, toMs: nowMs, limit: Number.MAX_SAFE_INTEGER })
-      const options = { nowMs, windowMs, buckets: OVERVIEW_BUCKETS, service: stringParam(q, 'service'), isColdStart: (s: NormalizedSpan) => storage.isColdStart(s) }
-      if (url.pathname === '/api/overview') return send(res, 200, computeOverview(spans, options))
+      const overviewOptions = { nowMs, windowMs, endExclusive, buckets: OVERVIEW_BUCKETS, service: stringParam(q, 'service'), isColdStart: (s: NormalizedSpan) => storage.isColdStart(s) }
+      if (isOverview) {
+        const overview = computeOverview(spans, overviewOptions)
+        if (options.semantic) {
+          overview.recordedVisits = options.semantic.recordedTraffic(overview.fromMs, overview.toMs, OVERVIEW_BUCKETS, {
+            app: overviewOptions.service, endExclusive,
+          })
+          overview.recordedApps = options.semantic.recordedApplications()
+        }
+        return send(res, 200, overview)
+      }
       const operation = stringParam(q, 'operation')
       if (!operation) throw new HttpError(400, 'operation is required')
-      return send(res, 200, computeOperation(spans, { ...options, operation }))
+      return send(res, 200, computeOperation(spans, { ...overviewOptions, operation }))
     }
     if (url.pathname === '/api/checks') {
       const report: ChecksReport = { checks: options.checks?.list() ?? [], nowMs: Date.now(), rule: options.checks?.rule ?? CHECK_RULE, investigates: Boolean(options.checks?.anomalies && options.chat) }
@@ -517,7 +680,8 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         // Retain the legacy `error` field for callers; code/message are the OTLP JSON Status fields.
         return send(res, status, { ...failure, error: message })
       }
-      send(res, status, { error: message })
+      const sendError = (req.url ?? '').startsWith('/api/semantic/') ? sendSemantic : send
+      sendError(res, status, { error: message })
     })
   })
 

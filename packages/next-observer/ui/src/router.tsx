@@ -1,12 +1,10 @@
-import { createRootRoute, createRoute, createRouter, Link, Outlet } from '@tanstack/react-router'
+import { createRootRoute, createRoute, createRouter, lazyRouteComponent } from '@tanstack/react-router'
 import type { TraceSearch } from '@/api'
-import type { ReactNode } from 'react'
-import { LiveIndicator } from '@/components/live-indicator'
-import { ObserverOffline } from '@/components/observer-offline'
-import { RegressionBanner } from '@/components/regression-banner'
+import { ObserverShell } from '@/components/observer-shell'
 import { ChatPage } from '@/pages/chat-page'
 import { ChecksPage } from '@/pages/checks-page'
 import { parseWindow, type WindowKey } from '@/components/window-picker'
+import { parseFixedPeriod, parseOverviewWindow, type FixedPeriod, type OverviewWindow } from '@/lib/overview-period'
 import { DashboardPage } from '@/pages/dashboard-page'
 import { ErrorsPage } from '@/pages/errors-page'
 import { OperationPage } from '@/pages/operation-page'
@@ -14,49 +12,15 @@ import { TracePage } from '@/pages/trace-page'
 import { PerformancePage } from '@/pages/performance-page'
 import { TracesPage } from '@/pages/traces-page'
 
-function NavLink({ to, children }: { to: '/' | '/errors' | '/checks' | '/traces' | '/chat' | '/performance'; children: ReactNode }) {
-  return (
-    <Link to={to} activeOptions={{ exact: to === '/', includeSearch: false }} className="rounded-md px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground [&.active]:bg-muted [&.active]:text-foreground">
-      {children}
-    </Link>
-  )
-}
-
-const rootRoute = createRootRoute({
-  component: () => (
-    <div className="min-h-screen text-foreground">
-      <header className="sticky top-0 z-20 border-b bg-background/70 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-7xl items-center gap-2 px-6">
-          <Link to="/" className="mr-4 flex items-center gap-2 font-semibold tracking-tight">
-            <span aria-hidden className="size-2.5 rounded-sm bg-signal shadow-[0_0_12px_var(--signal)]" />
-            next-observer
-          </Link>
-          <NavLink to="/">Overview</NavLink>
-          <NavLink to="/errors">Errors</NavLink>
-          <NavLink to="/checks">Checks</NavLink>
-          <NavLink to="/traces">Traces</NavLink>
-          <NavLink to="/chat">Chat</NavLink>
-          <NavLink to="/performance">Performance</NavLink>
-          <span className="ml-auto">
-            <LiveIndicator />
-          </span>
-        </div>
-      </header>
-      <ObserverOffline />
-      <main className="mx-auto max-w-7xl px-6 py-8">
-        <Outlet />
-      </main>
-      <RegressionBanner />
-    </div>
-  ),
-})
+const rootRoute = createRootRoute({ component: ObserverShell })
 
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
-  validateSearch: (search: Record<string, unknown>): { window?: WindowKey; service?: string } => ({
-    window: parseWindow(search.window),
+  validateSearch: (search: Record<string, unknown>): Partial<FixedPeriod> & { window?: OverviewWindow; service?: string } => ({
+    window: parseOverviewWindow(search.window),
     service: typeof search.service === 'string' && search.service.trim() ? search.service.trim() : undefined,
+    ...parseFixedPeriod(search.fromMs, search.toMs),
   }),
   component: DashboardPage,
 })
@@ -124,7 +88,35 @@ const chatRoute = createRoute({
 
 const performanceRoute = createRoute({ getParentRoute: () => rootRoute, path: '/performance', validateSearch: (search: Record<string, unknown>): { run?: string; report?: string; trace?: string; span?: string } => ({ span: typeof search.span === 'string' && /^[0-9a-f]{16}$/.test(search.span) ? search.span : undefined, trace: typeof search.trace === 'string' && /^[0-9a-f]{32}$/.test(search.trace) ? search.trace : undefined, run: typeof search.run === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(search.run) ? search.run : undefined, report: typeof search.report === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(search.report) ? search.report : undefined }), component: PerformancePage })
 
-export const router = createRouter({ routeTree: rootRoute.addChildren([indexRoute, performanceRoute, errorsRoute, checksRoute, tracesRoute, traceRoute, operationRoute, chatRoute]) })
+const SemanticPage = lazyRouteComponent(() => import('@/pages/semantic-page'), 'SemanticPage')
+
+const semanticRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/semantic',
+  validateSearch: (search: Record<string, unknown>): { replay?: string; view?: 'feedback'; app?: string; session?: string } => {
+    const id = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(value) ? value : undefined
+    return {
+      replay: typeof search.replay === 'string' ? search.replay : undefined,
+      view: search.view === 'feedback' ? 'feedback' : undefined,
+      app: id(search.app),
+      session: id(search.session),
+    }
+  },
+  component: SemanticPage,
+})
+
+const TasksPage = lazyRouteComponent(() => import('@/pages/tasks-page'), 'TasksPage')
+
+const tasksRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/tasks',
+  validateSearch: (search: Record<string, unknown>): { task?: string } => ({
+    task: typeof search.task === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(search.task) ? search.task : undefined,
+  }),
+  component: () => <TasksPage taskId={tasksRoute.useSearch().task} />,
+})
+
+export const router = createRouter({ routeTree: rootRoute.addChildren([indexRoute, performanceRoute, errorsRoute, checksRoute, tracesRoute, traceRoute, operationRoute, chatRoute, semanticRoute, tasksRoute]) })
 
 declare module '@tanstack/react-router' {
   interface Register {

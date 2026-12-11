@@ -1,11 +1,10 @@
 import { Link } from '@tanstack/react-router'
 import type { Overview, RouteRow } from '@/api'
+import { formatOverviewTime } from '@/lib/overview-period'
 import { formatDuration } from '@/lib/waterfall'
 
-const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-
 /** Stacked bars per time bucket: 2xx/3xx grey, 4xx amber, 5xx red — failures stand out without reading numbers. */
-export function RequestsChart({ series }: { series: Overview['requests']['series'] }) {
+export function RequestsChart({ series, windowMs = 0 }: { series: Overview['requests']['series']; windowMs?: number }) {
   const max = Math.max(1, ...series.map((b) => b.ok + b.clientErrors + b.serverErrors))
   return (
     <div className="flex h-40 items-end gap-1" role="img" aria-label="Requests over time">
@@ -15,7 +14,7 @@ export function RequestsChart({ series }: { series: Overview['requests']['series
           <div
             key={b.startMs}
             className="flex h-full flex-1 flex-col justify-end"
-            title={`${time(b.startMs)} · ${total} requests · ${b.clientErrors} 4xx · ${b.serverErrors} 5xx`}
+            title={`${formatOverviewTime(b.startMs, windowMs, true)} · ${total} requests · ${b.clientErrors} 4xx · ${b.serverErrors} 5xx`}
             data-testid="requests-bucket"
           >
             {/* Column order is top to bottom: errors sit on top of the successful requests. */}
