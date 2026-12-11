@@ -5221,3 +5221,16 @@ Studio, ссылки replay, экспорт чекпоинта, сохранен
 **Дальше:** подключение на проде требует поддержки Next 15 в `next-observe` (peer `next >= 16`, правило
 `'use observe'` только для Turbopack); классификация людей и ботов поверх сессий (план predictionmarkets,
 этап H).
+
+### 11 декабря — Действия пользователя в ленте Semantic
+
+Приложение может записать явное действие: `action: { type, componentId?, payload: { label, … } }` с причиной
+`action`. В ленте такое событие получает вид `action` («User action», своя иконка), а подписью становится
+`payload.label`. Автоматические снимки состояния (`view-changed`) по-прежнему показываются как «State changed»
+без подписи. Схема чекпоинта не менялась: `action.payload` уже допускался.
+
+**Проверено:** Vitest 795 (4 пропущены: настоящая модель), typecheck; мутация — без новой ветки `kind`
+тест на действия падает. E2E: коллектор из tarball, Predictboard из ветки `feat/observer-actions` в `next dev`.
+Клики по ссылкам на площадку («Opened Polymarket at 100%»), ползунок сценария в Studio
+(«2027 NBA Champion: Polymarket: San Antonio Spurs → 40% (market 21%)») и сброс сценария пришли в ленту
+как «User action» с этими подписями.

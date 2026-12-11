@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Activity, ArrowRight, Bot, ChevronDown, CircleAlert, LayoutGrid, LoaderCircle, MessageSquare, MessageSquarePlus, Play } from 'lucide-react'
+import { Activity, ArrowRight, Bot, ChevronDown, CircleAlert, LayoutGrid, LoaderCircle, MessageSquare, MessageSquarePlus, MousePointerClick, Play } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -14,6 +14,7 @@ const labels = {
   page: { title: 'Page opened', icon: ArrowRight },
   prompt: { title: 'Prompt sent', icon: MessageSquare },
   reply: { title: 'Studio replied', icon: Bot },
+  action: { title: 'User action', icon: MousePointerClick },
   failure: { title: 'Studio error', icon: CircleAlert },
   render: { title: 'Report rendered', icon: LayoutGrid },
   building: { title: 'Report updating', icon: LoaderCircle },

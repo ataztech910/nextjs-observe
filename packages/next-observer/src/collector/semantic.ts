@@ -215,6 +215,8 @@ export class SemanticStore {
           substr(json_extract(body, '$.interaction.response'), 1, 280) AS response,
           json_extract(body, '$.interaction.status') AS status,
           json_extract(body, '$.state.generatedUi.status') AS generatedStatus,
+          json_extract(body, '$.action.type') AS actionType,
+          substr(json_extract(body, '$.action.payload.label'), 1, 200) AS actionLabel,
           CASE WHEN json_extract(body, '$.reason') = 'feedback' THEN (
             SELECT substr(json_extract(feedback.body, '$.problem'), 1, 200) FROM semantic_feedback feedback
             WHERE json_extract(feedback.body, '$.app') = page.app
@@ -230,12 +232,13 @@ export class SemanticStore {
           WHEN status = 'failed' OR generatedStatus = 'failed' THEN 'failure'
           WHEN response IS NOT NULL THEN 'reply'
           WHEN prompt IS NOT NULL THEN 'prompt'
+          WHEN reason = 'action' AND actionType IS NOT NULL AND actionType <> 'view-changed' THEN 'action'
           WHEN json_extract(report, '$.data.building') = 1 OR generatedStatus IN ('generated', 'attempted') THEN 'building'
           WHEN json_type(report, '$.data.spec') = 'object' OR generatedStatus = 'committed' THEN 'render'
           WHEN reason IN ('initial', 'navigation') THEN 'page'
           ELSE 'state'
         END AS kind,
-        coalesce(feedback, response, prompt, substr(json_extract(report, '$.data.spec.title'), 1, 200),
+        coalesce(feedback, response, prompt, actionLabel, substr(json_extract(report, '$.data.spec.title'), 1, 200),
           substr(json_extract(report, '$.props.title'), 1, 200)) AS summary
       FROM projected ORDER BY sequence
     `).all(app, session, offset)
