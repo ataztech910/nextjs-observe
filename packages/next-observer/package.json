@@ -60,6 +60,7 @@
     "@google/adk": "^2.1.0",
     "@google/genai": "^2.24.0",
     "@kitana-sdk/adk": "^0.1.11",
+    "@kitana-sdk/core": "^0.1.8",
     "zod": "^4.6.5"
   },
   "devDependencies": {

@@ -1,5 +1,6 @@
 import { TrendingDown, TrendingUp } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { formatOverviewTime } from '@/lib/overview-period'
 import { Card } from '@/components/ui/card'
 
 // A dashboard card: title, an optional count, the change since the previous window, a legend or totals on the right.
@@ -55,7 +56,7 @@ export function Stat({ label, children }: { label: string; children: ReactNode }
 }
 
 export function TimeAxis({ fromMs, toMs }: { fromMs: number; toMs: number }) {
-  const fmt = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const fmt = (ms: number) => formatOverviewTime(ms, toMs - fromMs)
   return (
     <div className="mt-2 flex justify-between font-mono text-[11px] text-muted-foreground">
       <span>{fmt(fromMs)}</span>

@@ -1,0 +1,57 @@
+import { Link, Outlet } from '@tanstack/react-router'
+import { useState } from 'react'
+import { Activity, ClipboardList, Gauge, Layers3, LayoutDashboard, ListChecks, Menu, MessageSquare, TriangleAlert, X } from 'lucide-react'
+import { LiveIndicator } from './live-indicator'
+import { ObserverOffline } from './observer-offline'
+import { RegressionBanner } from './regression-banner'
+
+const destinations = [
+  { to: '/', label: 'Overview', icon: LayoutDashboard },
+  { to: '/errors', label: 'Errors', icon: TriangleAlert },
+  { to: '/checks', label: 'Checks', icon: ListChecks },
+  { to: '/traces', label: 'Traces', icon: Activity },
+  { to: '/chat', label: 'Chat', icon: MessageSquare },
+  { to: '/performance', label: 'Performance', icon: Gauge },
+  { to: '/semantic', label: 'Semantic', icon: Layers3 },
+  { to: '/tasks', label: 'Tasks', icon: ClipboardList },
+] as const
+
+export function ObserverShell() {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const ToggleIcon = menuOpen ? X : Menu
+
+  return <div className="min-h-dvh text-foreground md:grid md:grid-cols-[13rem_minmax(0,1fr)]">
+    <aside className="sticky top-0 z-30 flex flex-col border-b border-sidebar-border bg-sidebar text-sidebar-foreground md:h-dvh md:border-r md:border-b-0">
+      <div className="flex h-14 shrink-0 items-center justify-between border-b border-sidebar-border px-4 md:h-16">
+        <Link to="/" onClick={() => setMenuOpen(false)} className="flex items-center gap-2 font-semibold tracking-tight">
+          <span aria-hidden className="size-2.5 rounded-sm bg-signal shadow-[0_0_12px_var(--signal)]" />
+          next-observer
+        </Link>
+        <button type="button" aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen} aria-controls="observer-navigation"
+          onClick={() => setMenuOpen(!menuOpen)} className="rounded-md p-2 text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground md:hidden">
+          <ToggleIcon aria-hidden className="size-5" />
+        </button>
+      </div>
+      <nav id="observer-navigation" aria-label="Main navigation"
+        className={`${menuOpen ? 'flex' : 'hidden'} max-h-[60dvh] flex-col gap-1 overflow-y-auto p-3 md:flex md:max-h-none md:flex-1`}>
+        {destinations.map(({ to, label, icon: Icon }) => (
+          <Link key={to} to={to} activeOptions={{ exact: to === '/', includeSearch: false }} onClick={() => setMenuOpen(false)}
+            className="flex min-h-9 items-center gap-3 rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground [&.active]:bg-sidebar-accent [&.active]:font-medium [&.active]:text-sidebar-accent-foreground">
+            <Icon aria-hidden className="size-4 shrink-0" />
+            {label}
+          </Link>
+        ))}
+      </nav>
+      <div className={`${menuOpen ? 'flex' : 'hidden'} shrink-0 items-center border-t border-sidebar-border px-4 py-4 md:flex`}>
+        <LiveIndicator />
+      </div>
+    </aside>
+    <div className="min-w-0">
+      <ObserverOffline />
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <Outlet />
+      </main>
+      <RegressionBanner />
+    </div>
+  </div>
+}

@@ -7,6 +7,7 @@ import type { NormalizedSpan } from './types.js'
 export interface OverviewOptions {
   nowMs: number
   windowMs: number
+  endExclusive?: boolean
   /** Number of time buckets in the series. */
   buckets: number
   service?: string
@@ -42,10 +43,30 @@ export interface RouteRow {
   coldOnly?: true
 }
 
+export interface RecordedVisits {
+  sessions: number
+  browsers: number
+  sessionsWithoutBrowser: number
+}
+
+export interface RecordedVisitsBucket {
+  startMs: number
+  sessions: number
+  browsers: number
+}
+
+export interface RecordedTraffic extends RecordedVisits {
+  previous: RecordedVisits
+  series: RecordedVisitsBucket[]
+  previousSeries: RecordedVisitsBucket[]
+}
+
 export interface Overview {
   fromMs: number
   toMs: number
   bucketMs: number
+  recordedVisits?: RecordedTraffic
+  recordedApps?: string[]
   requests: { total: number; perSecond: number; change: number | null; series: RequestBucket[] }
   duration: { avgMs: number | null; p95Ms: number | null; change: number | null; series: DurationBucket[] }
   errors: { count: number; rate: number; change: number | null }
@@ -91,7 +112,7 @@ export function computeOverview(spans: NormalizedSpan[], options: OverviewOption
   const cold = options.isColdStart ?? (() => false)
   const selected = options.operation === undefined ? isRequest : (s: NormalizedSpan) => s.name === options.operation
   const requests = spans.filter((s) => selected(s) && (!options.service || s.service === options.service))
-  const current = requests.filter((s) => s.startTimeMs >= fromMs && s.startTimeMs <= nowMs)
+  const current = requests.filter((s) => s.startTimeMs >= fromMs && (options.endExclusive ? s.startTimeMs < nowMs : s.startTimeMs <= nowMs))
   const previous = requests.filter((s) => s.startTimeMs >= fromMs - windowMs && s.startTimeMs < fromMs)
   const warm = (list: NormalizedSpan[]) => list.filter((s) => !cold(s))
 

@@ -1,0 +1,283 @@
+import { DatabaseSync } from 'node:sqlite'
+import { checkpoint, type SemanticCheckpoint, type SemanticSession, type SemanticSummary, type SemanticSessionSummary, type SemanticActivity, type SemanticTurn } from './semantic-types.js'
+import { SemanticTaskJobs } from './semantic-task-jobs.js'
+import { SemanticFeedbackStore } from './semantic-feedback.js'
+import type { RecordedTraffic, RecordedVisits, RecordedVisitsBucket } from './overview.js'
+import { CaptureError } from './run-manifest.js'
+
+export const MAX_CHECKPOINT_BYTES = 64 * 1024
+function validateStructure(payload: unknown) {
+  const pending = [{ value: payload, depth: 0 }]
+  let count = 0
+  while (pending.length) {
+    const { value, depth } = pending.pop()!
+    if (++count > 20_000 || depth > 25) throw new CaptureError(413, 'semantic payload exceeds structure limits')
+    if (!value || typeof value !== 'object') continue
+    for (const [key, child] of Object.entries(value)) {
+      if (!Array.isArray(value) && /(?:password|passwd|secret|token|cookie|authorization|apikey|privatekey|credentials)/i.test(key.replace(/[^a-z]/gi, ''))) {
+        throw new CaptureError(400, 'semantic payload contains a restricted field')
+      }
+      pending.push({ value: child, depth: depth + 1 })
+    }
+  }
+}
+
+export class SemanticStore {
+  private readonly db: DatabaseSync
+  readonly product: SemanticFeedbackStore
+  readonly jobs: SemanticTaskJobs
+
+  constructor(path: string) {
+    this.db = new DatabaseSync(path)
+    this.db.function('semantic_contains', { deterministic: true }, (value, query) => (
+      typeof value === 'string' && typeof query === 'string' && value.toLowerCase().includes(query)
+    ) ? 1 : 0)
+    this.db.exec(`
+      PRAGMA busy_timeout = 2000;
+      CREATE TABLE IF NOT EXISTS semantic_checkpoints (
+        app TEXT NOT NULL, session TEXT NOT NULL, seq INTEGER NOT NULL,
+        id TEXT NOT NULL, timestamp INTEGER NOT NULL, body TEXT NOT NULL,
+        PRIMARY KEY (app, session, seq), UNIQUE (app, session, id)
+      );
+      CREATE INDEX IF NOT EXISTS semantic_checkpoints_window ON semantic_checkpoints(timestamp, app, session);
+      CREATE TABLE IF NOT EXISTS semantic_session_browsers (
+        app TEXT NOT NULL, session TEXT NOT NULL, browser TEXT NOT NULL,
+        PRIMARY KEY (app, session)
+      );
+    `)
+    this.jobs = new SemanticTaskJobs(this.db)
+    this.product = new SemanticFeedbackStore(this.db, (app, session, id) => this.read(app, session, id))
+  }
+
+  close() { this.db.close() }
+
+  append(raw: string, browser?: string): SemanticCheckpoint {
+    if (browser !== undefined && !/^[0-9a-f]{64}$/.test(browser)) throw new CaptureError(400, 'invalid browser identifier')
+    if (Buffer.byteLength(raw) > MAX_CHECKPOINT_BYTES) throw new CaptureError(413, 'semantic checkpoint exceeds 64 KiB')
+    let input: unknown
+    try { input = JSON.parse(raw) } catch { throw new CaptureError(400, 'invalid semantic JSON') }
+    validateStructure(input)
+    const result = checkpoint.safeParse(input)
+    if (!result.success) throw new CaptureError(400, 'invalid semantic checkpoint')
+    const value = result.data
+    const components = new Map(value.state.components.map((entry) => [entry.id, entry]))
+    if (components.size !== value.state.components.length) throw new CaptureError(400, 'duplicate semantic component id')
+    for (const entry of components.values()) {
+      const visited = new Set([entry.id])
+      let parent = entry.parentId
+      while (parent) {
+        const ancestor = components.get(parent)
+        if (!ancestor || visited.has(parent)) throw new CaptureError(400, 'invalid semantic component hierarchy')
+        visited.add(parent)
+        parent = ancestor.parentId
+      }
+    }
+
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const existing = this.db.prepare('SELECT body FROM semantic_checkpoints WHERE app = ? AND session = ? AND id = ?').get(value.app, value.sessionId, value.id)
+      if (existing) {
+        if (existing.body !== raw) throw new CaptureError(409, 'checkpoint id already exists with different content')
+      } else {
+        const latest = this.db.prepare('SELECT id, seq FROM semantic_checkpoints WHERE app = ? AND session = ? ORDER BY seq DESC LIMIT 1').get(value.app, value.sessionId)
+        if (value.previousId !== (latest?.id ?? null) || value.sequence !== Number(latest?.seq ?? 0) + 1) {
+          throw new CaptureError(409, 'checkpoint predecessor is missing or stale')
+        }
+        if (value.sequence > 500) throw new CaptureError(413, 'session checkpoint limit reached')
+        this.db.prepare('INSERT INTO semantic_checkpoints VALUES (?, ?, ?, ?, ?, ?)').run(value.app, value.sessionId, value.sequence, value.id, value.timestamp, raw)
+      }
+      if (browser !== undefined) {
+        this.db.prepare(`INSERT INTO semantic_session_browsers VALUES (?, ?, ?)
+          ON CONFLICT (app, session) DO NOTHING`).run(value.app, value.sessionId, browser)
+      }
+      this.db.exec('COMMIT')
+      return value
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  recordedVisits(fromMs: number, toMs: number, app?: string): RecordedVisits {
+    const row = this.db.prepare(`
+      WITH active AS (
+        SELECT app, session FROM semantic_checkpoints
+        WHERE timestamp BETWEEN ? AND ? AND (? IS NULL OR app = ?) GROUP BY app, session
+      ), identified AS (
+        SELECT active.app, browser.browser FROM active
+        LEFT JOIN semantic_session_browsers browser USING (app, session)
+      )
+      SELECT count(*) AS sessions, count(*) - count(browser) AS sessionsWithoutBrowser,
+        (SELECT count(*) FROM (SELECT DISTINCT app, browser FROM identified WHERE browser IS NOT NULL)) AS browsers
+      FROM identified
+    `).get(fromMs, toMs, app ?? null, app ?? null)
+    return {
+      sessions: Number(row?.sessions),
+      browsers: Number(row?.browsers),
+      sessionsWithoutBrowser: Number(row?.sessionsWithoutBrowser),
+    }
+  }
+
+  recordedApplications(): string[] {
+    return this.db.prepare('SELECT DISTINCT app FROM semantic_checkpoints ORDER BY app').all().map((row) => row.app as string)
+  }
+
+  recordedTraffic(fromMs: number, toMs: number, buckets: number, { app, endExclusive = false }: { app?: string; endExclusive?: boolean } = {}): RecordedTraffic {
+    const durationMs = toMs - fromMs
+    const bucketMs = durationMs / buckets
+    const previousFromMs = fromMs - durationMs
+    // Capture timestamps are integer milliseconds. The shared boundary belongs to the current period.
+    const previousToMs = Math.ceil(fromMs) - 1
+    const currentToMs = endExclusive ? Math.ceil(toMs) - 1 : toMs
+    return {
+      ...this.recordedVisits(fromMs, currentToMs, app),
+      previous: this.recordedVisits(previousFromMs, previousToMs, app),
+      series: this.visitSeries(fromMs, currentToMs, buckets, bucketMs, app),
+      previousSeries: this.visitSeries(previousFromMs, previousToMs, buckets, bucketMs, app),
+    }
+  }
+
+  private visitSeries(fromMs: number, toMs: number, buckets: number, bucketMs: number, app?: string): RecordedVisitsBucket[] {
+    const series = Array.from({ length: buckets }, (_, bucket) => ({
+      startMs: fromMs + bucket * bucketMs, sessions: 0, browsers: 0,
+    }))
+    const rows = this.db.prepare(`
+      WITH active AS (
+        SELECT min(?, CAST((checkpoint.timestamp - ?) / ? AS INTEGER)) AS bucket,
+          checkpoint.app, checkpoint.session
+        FROM semantic_checkpoints checkpoint WHERE checkpoint.timestamp BETWEEN ? AND ? AND (? IS NULL OR checkpoint.app = ?)
+        GROUP BY bucket, checkpoint.app, checkpoint.session
+      )
+      SELECT bucket, count(*) AS sessions, count(DISTINCT active.app || ':' || browser.browser) AS browsers
+      FROM active LEFT JOIN semantic_session_browsers browser USING (app, session) GROUP BY bucket
+    `).all(buckets - 1, fromMs, bucketMs, fromMs, toMs, app ?? null, app ?? null)
+    for (const row of rows) {
+      const bucket = series[Number(row.bucket)]
+      if (bucket) {
+        bucket.sessions = Number(row.sessions)
+        bucket.browsers = Number(row.browsers)
+      }
+    }
+    return series
+  }
+
+  list(offset: number): SemanticSession[] {
+    return this.db.prepare(`SELECT app, session AS sessionId, count(*) AS count, max(timestamp) AS updatedAt
+      FROM semantic_checkpoints GROUP BY app, session ORDER BY updatedAt DESC, app, session LIMIT 50 OFFSET ?`).all(offset) as unknown as SemanticSession[]
+  }
+
+  sessionIndex({ offset, app, session, since, query }: {
+    offset: number; app?: string; session?: string; since?: number; query?: string
+  }): { sessions: SemanticSessionSummary[]; nextOffset: number | null } {
+    const term = query?.toLowerCase() || null
+    const rows = this.db.prepare(`
+      WITH recent AS (
+        SELECT source.app, source.session, count(*) AS count,
+          min(source.timestamp) AS startedAt, max(source.timestamp) AS updatedAt
+        FROM semantic_checkpoints source
+        WHERE (? IS NULL OR source.app = ?) AND (? IS NULL OR source.session = ?)
+        GROUP BY source.app, source.session
+        HAVING max(source.timestamp) >= ? AND (
+          ? IS NULL OR semantic_contains(source.session, ?) OR EXISTS (
+            SELECT 1 FROM semantic_checkpoints match
+            WHERE match.app = source.app AND match.session = source.session
+            AND (semantic_contains(json_extract(match.body, '$.interaction.prompt'), ?)
+              OR semantic_contains(json_extract(match.body, '$.state.route'), ?))
+          )
+        )
+        ORDER BY updatedAt DESC, source.app, source.session LIMIT 51 OFFSET ?
+      )
+      SELECT recent.app, recent.session AS sessionId, recent.count, recent.startedAt, recent.updatedAt,
+        (SELECT json_extract(body, '$.state.route') FROM semantic_checkpoints
+          WHERE app = recent.app AND session = recent.session ORDER BY seq LIMIT 1) AS firstRoute,
+        (SELECT substr(json_extract(body, '$.interaction.prompt'), 1, 200) FROM semantic_checkpoints
+          WHERE app = recent.app AND session = recent.session AND json_type(body, '$.interaction.prompt') = 'text'
+          ORDER BY seq LIMIT 1) AS firstPrompt,
+        (SELECT id FROM semantic_checkpoints
+          WHERE app = recent.app AND session = recent.session ORDER BY seq DESC LIMIT 1) AS latestCheckpointId,
+        (SELECT count(*) FROM semantic_feedback WHERE json_extract(body, '$.app') = recent.app
+          AND json_extract(body, '$.sessionId') = recent.session) AS feedbackCount
+      FROM recent ORDER BY recent.updatedAt DESC, recent.app, recent.session
+    `).all(app ?? null, app ?? null, session ?? null, session ?? null, since ?? 0, term, term, term, term, offset)
+    const sessions = rows.slice(0, 50) as unknown as SemanticSessionSummary[]
+    return { sessions, nextOffset: rows.length > sessions.length ? offset + sessions.length : null }
+  }
+
+  activity(app: string, session: string, offset: number): SemanticActivity[] {
+    const rows = this.db.prepare(`
+      WITH page AS (
+        SELECT * FROM semantic_checkpoints WHERE app = ? AND session = ? ORDER BY seq LIMIT 50 OFFSET ?
+      ), projected AS (
+        SELECT id, seq AS sequence, timestamp,
+          json_extract(body, '$.reason') AS reason, json_extract(body, '$.state.route') AS route,
+          json_extract(body, '$.traceId') AS traceId, json_extract(body, '$.incomplete') AS incomplete,
+          substr(json_extract(body, '$.interaction.prompt'), 1, 280) AS prompt,
+          substr(json_extract(body, '$.interaction.response'), 1, 280) AS response,
+          json_extract(body, '$.interaction.status') AS status,
+          json_extract(body, '$.state.generatedUi.status') AS generatedStatus,
+          CASE WHEN json_extract(body, '$.reason') = 'feedback' THEN (
+            SELECT substr(json_extract(feedback.body, '$.problem'), 1, 200) FROM semantic_feedback feedback
+            WHERE json_extract(feedback.body, '$.app') = page.app
+              AND json_extract(feedback.body, '$.sessionId') = page.session
+              AND json_extract(feedback.body, '$.checkpointId') = page.id LIMIT 1
+          ) END AS feedback,
+          (SELECT item.value FROM json_each(body, '$.state.components') item
+            WHERE json_extract(item.value, '$.type') = 'studio-report' LIMIT 1) AS report
+        FROM page
+      )
+      SELECT id, sequence, timestamp, reason, route, traceId, incomplete,
+        CASE WHEN reason = 'feedback' THEN 'feedback'
+          WHEN status = 'failed' OR generatedStatus = 'failed' THEN 'failure'
+          WHEN response IS NOT NULL THEN 'reply'
+          WHEN prompt IS NOT NULL THEN 'prompt'
+          WHEN json_extract(report, '$.data.building') = 1 OR generatedStatus IN ('generated', 'attempted') THEN 'building'
+          WHEN json_type(report, '$.data.spec') = 'object' OR generatedStatus = 'committed' THEN 'render'
+          WHEN reason IN ('initial', 'navigation') THEN 'page'
+          ELSE 'state'
+        END AS kind,
+        coalesce(feedback, response, prompt, substr(json_extract(report, '$.data.spec.title'), 1, 200),
+          substr(json_extract(report, '$.props.title'), 1, 200)) AS summary
+      FROM projected ORDER BY sequence
+    `).all(app, session, offset)
+    return rows.map(({ traceId, incomplete, summary, ...row }) => ({
+      ...row, ...(traceId ? { traceId } : {}), ...(incomplete ? { incomplete: true } : {}),
+      ...(summary === null ? {} : { summary }),
+    })) as SemanticActivity[]
+  }
+
+  timeline(app: string, session: string, offset: number): SemanticSummary[] {
+    const rows = this.db.prepare(`SELECT id, seq AS sequence, timestamp,
+      json_extract(body, '$.reason') AS reason, json_extract(body, '$.state.route') AS route,
+      json_extract(body, '$.traceId') AS traceId, json_extract(body, '$.incomplete') AS incomplete
+      FROM semantic_checkpoints WHERE app = ? AND session = ? ORDER BY seq DESC LIMIT 50 OFFSET ?`).all(app, session, offset)
+    return rows.map(({ traceId, incomplete, ...row }) => ({
+      ...row, ...(traceId ? { traceId } : {}), ...(incomplete ? { incomplete: true } : {}),
+    })) as SemanticSummary[]
+  }
+
+  interactions(app: string, session: string, offset: number): SemanticTurn[] {
+    return this.db.prepare(`SELECT id AS checkpointId, seq AS sequence,
+      json_extract(body, '$.state.route') AS route, json_extract(body, '$.interaction') AS interaction
+      FROM semantic_checkpoints WHERE app = ? AND session = ? AND json_type(body, '$.interaction') = 'object'
+      ORDER BY seq ASC LIMIT 50 OFFSET ?`).all(app, session, offset).map(({ interaction, ...entry }) => ({
+      ...entry, interaction: JSON.parse(interaction as string) as NonNullable<SemanticCheckpoint['interaction']>,
+    })) as SemanticTurn[]
+  }
+
+  stateAt(app: string, session: string, checkpointId: string): SemanticCheckpoint {
+    const selected = this.read(app, session, checkpointId)
+    if (selected.state.components.length || !selected.interaction) return selected
+    const row = this.db.prepare(`SELECT body FROM semantic_checkpoints WHERE app = ? AND session = ? AND seq <= ?
+      AND json_extract(body, '$.state.route') = ? AND json_array_length(body, '$.state.components') > 0
+      ORDER BY seq DESC LIMIT 1`).get(app, session, selected.sequence, selected.state.route)
+    return row ? JSON.parse(row.body as string) as SemanticCheckpoint : selected
+  }
+
+  read(app: string, session: string, checkpointId?: string): SemanticCheckpoint {
+    const row = checkpointId === undefined
+      ? this.db.prepare('SELECT body FROM semantic_checkpoints WHERE app = ? AND session = ? ORDER BY seq DESC LIMIT 1').get(app, session)
+      : this.db.prepare('SELECT body FROM semantic_checkpoints WHERE app = ? AND session = ? AND id = ?').get(app, session, checkpointId)
+    if (!row) throw new CaptureError(404, 'semantic checkpoint not found')
+    return JSON.parse(row.body as string) as SemanticCheckpoint
+  }
+}

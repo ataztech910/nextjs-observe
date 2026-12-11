@@ -26,9 +26,14 @@ export const HELP = `Usage:
       Start the collector and \`next dev\` for the app in <dir> (default: current directory).
       Example: next-observer dev --root apps/web -- -p 3100
 
+  next-observer task-worker [--once]
+      Process approved local task jobs with Kitana or GitHub CLI.
+
   next-observer collector [--host <host>] [--port <n>] [--api-key <key>] [--ui-password <password>] [--demo]
       Start only the collector (e.g. on a server). Reads OBSERVE_HOST, OBSERVE_PORT, OBSERVE_API_KEY, OBSERVE_UI_PASSWORD.
       --api-key protects ingest (x-api-key); --ui-password protects the UI, API and chat (browser login).
+      --semantic-db <file> enables semantic checkpoints on a loopback collector.
+      OBSERVE_SEMANTIC_REPLAY_URL sets the local application origin for replay links.
       --capture-dir <dir> (or OBSERVE_CAPTURE_DIR) enables local run archives and run APIs.
       --performance-report-dir <dir> (or OBSERVE_PERFORMANCE_REPORT_DIR) reads external analysis reports; requires capture.
       --demo preloads the workshop "shop" scenario (a regression in v2, 30% inventory errors, an N+1, an error new in v2).
@@ -52,6 +57,7 @@ export interface CliArgs {
   apiKey?: string
   uiPassword?: string
   captureDir?: string
+  semanticDb?: string
   performanceReportDir?: string
   demo: boolean
   proxy: boolean
@@ -75,6 +81,7 @@ export function parseCliArgs(argv: string[], env: Env, cwd: string): CliArgs {
         'api-key': { type: 'string' },
         'ui-password': { type: 'string' },
         'capture-dir': { type: 'string' },
+        'semantic-db': { type: 'string' },
         'performance-report-dir': { type: 'string' },
         demo: { type: 'boolean' },
         proxy: { type: 'boolean' },
@@ -102,6 +109,7 @@ export function parseCliArgs(argv: string[], env: Env, cwd: string): CliArgs {
     uiPassword: values['ui-password'] ?? env.OBSERVE_UI_PASSWORD,
     ...((values['capture-dir'] ?? env.OBSERVE_CAPTURE_DIR) ? { captureDir: resolve(cwd, (values['capture-dir'] ?? env.OBSERVE_CAPTURE_DIR)!) } : {}),
     ...((values['performance-report-dir'] ?? env.OBSERVE_PERFORMANCE_REPORT_DIR) ? { performanceReportDir: resolve(cwd, (values['performance-report-dir'] ?? env.OBSERVE_PERFORMANCE_REPORT_DIR)!) } : {}),
+    ...(values['semantic-db'] ? { semanticDb: resolve(cwd, values['semantic-db']) } : {}),
     demo: values.demo ?? false,
     proxy: values.proxy ?? false,
     nextArgs,
@@ -318,7 +326,10 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
   let previous: CheckRunner | undefined
   if (current.line) lines.push(current.line)
   if (args.demo) lines.push('  demo       "shop" scenario: v1 → v2 regression, inventory errors, catalog N+1, an error new in v2 — live v2 traffic every 2 s')
+  if (args.semanticDb) lines.push('  semantic   enabled · /semantic')
   const line = lines.join('\n')
+  const taskWorkflow = args.semanticDb && deps.env.OBSERVE_TASK_WORKER_KEY ? (await import('./tasks/worker.js')).taskWorkflowConfig(deps.env) : undefined
+  const semantic = args.semanticDb ? new (await import('./collector/semantic.js')).SemanticStore(args.semanticDb) : undefined
   try {
     // Read through `current` on every call, so the collector follows reloads of observe.checks.*.
     const checks: CollectorOptions['checks'] = {
@@ -333,7 +344,7 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
     const capture = args.captureDir ? new RunCapture(args.captureDir) : undefined
     if (args.performanceReportDir && !capture) throw new CliError('--performance-report-dir requires --capture-dir')
     const performanceReports = args.performanceReportDir && capture ? new PerformanceReports(args.performanceReportDir, capture) : undefined
-    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, storage, chat, detector, budget, checks, ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
+    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, storage, chat, detector, budget, checks, ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
     current.runner?.start()
     const stopDemo = args.demo ? startLiveDemo({ storage, detector }) : undefined
 
@@ -377,10 +388,11 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
         stopWatching()
         stopDemo?.()
         current.runner?.stop()
-        await collector.close()
+        try { await collector.close() } finally { semantic?.close() }
       },
     }
   } catch (error) {
+    semantic?.close()
     if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') {
       throw new CliError(`port ${args.port} is already in use — is another next-observer running? Use --port <n>`)
     }
@@ -490,6 +502,10 @@ async function runInit(args: CliArgs, deps: CliDeps): Promise<number> {
 
 export async function run(argv: string[], deps: CliDeps): Promise<number> {
   try {
+    if (argv[0] === 'task-worker') {
+      const { runTaskWorker } = await import('./tasks/worker.js')
+      return await runTaskWorker(argv.slice(1), deps.env, deps.cwd, deps.log, deps.shutdownSignal)
+    }
     const args = parseCliArgs(argv, deps.env, deps.cwd)
     if (args.command === 'help') {
       deps.log(HELP)

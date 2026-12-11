@@ -138,7 +138,10 @@ describe('GET /api/overview', () => {
   it('rejects a window outside 1 min … 24 h', async () => {
     collector = await startCollector({ port: 0, uiDir: false })
     expect((await fetch(`${collector.url}/api/overview?windowMs=1000`)).status).toBe(400)
-    expect((await fetch(`${collector.url}/api/overview?windowMs=${2 * 86_400_000}`)).status).toBe(400)
+    expect((await fetch(`${collector.url}/api/overview?windowMs=${30 * 86_400_000}`)).status).toBe(200)
+    expect((await fetch(`${collector.url}/api/overview?windowMs=${6 * 366 * 86_400_000}`)).status).toBe(400)
+    expect((await fetch(`${collector.url}/api/operation?operation=render&windowMs=${2 * 86_400_000}`)).status).toBe(400)
+    expect((await fetch(`${collector.url}/api/overview?toMs=Infinity`)).status).toBe(400)
     expect((await fetch(`${collector.url}/api/overview`)).status).toBe(200)
   })
 })

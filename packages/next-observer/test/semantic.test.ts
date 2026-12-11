@@ -1,0 +1,165 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { SemanticStore } from '../src/collector/semantic.js'
+import { taskMarkdown, taskPrompt } from '../src/collector/semantic-task-format.js'
+
+function capture(sequence: number, previousId: string | null = null) {
+  return JSON.stringify({
+    schema: 'next-observer/semantic-checkpoint@1', app: 'predictboard', sessionId: 'existing-id', id: 'c' + sequence,
+    previousId, sequence, timestamp: 100 - sequence, reason: 'feedback', traceId: 'f'.repeat(32),
+    state: { route: '/', components: [{ id: 'table', type: 'markets', data: { probability: sequence } }] },
+  })
+}
+
+let db: SemanticStore | undefined
+let directory: string | undefined
+afterEach(() => {
+  db?.close()
+  db = undefined
+  if (directory) rmSync(directory, { recursive: true, force: true })
+  directory = undefined
+})
+
+describe('semantic checkpoints', () => {
+  it('persists immutable points, detects gaps and retries without duplicating', () => {
+    directory = mkdtempSync(join(tmpdir(), 'semantic-test-'))
+    const path = join(directory, 'db.sqlite')
+    db = new SemanticStore(path)
+    expect(() => db!.append(capture(2, 'c1'))).toThrow('predecessor')
+    db.append(capture(1))
+    db.append(capture(2, 'c1'))
+    db.append(capture(1))
+    expect(() => db!.append(capture(1).replace('probability":1', 'probability":2'))).toThrow('different content')
+    db.close()
+    db = new SemanticStore(path)
+    expect(db.timeline('predictboard', 'existing-id', 0).map((value) => value.sequence)).toEqual([2, 1])
+    expect(db.read('predictboard', 'existing-id', 'c1').state.components[0]?.data).toEqual({ probability: 1 })
+    expect(db.list(0)).toEqual([{ app: 'predictboard', sessionId: 'existing-id', count: 2, updatedAt: 99 }])
+  })
+
+  it('counts active sessions and distinct recorded browsers without treating old sessions as browsers', () => {
+    db = new SemanticStore(':memory:')
+    const first = 'a'.repeat(64)
+    const second = 'b'.repeat(64)
+    const append = (app: string, sessionId: string, timestamp: number, browser?: string) =>
+      db!.append(JSON.stringify({ ...JSON.parse(capture(1)), app, sessionId, timestamp }), browser)
+    append('predictboard', 'one', 100, first)
+    db.append(JSON.stringify({ ...JSON.parse(capture(2, 'c1')), sessionId: 'one', timestamp: 110 }), first)
+    append('predictboard', 'two', 120, first)
+    append('predictboard', 'unknown', 125)
+    append('predictboard', 'outside', 99, second)
+    append('another-app', 'one', 125, first)
+    expect(db.recordedVisits(100, 125)).toEqual({ sessions: 4, browsers: 2, sessionsWithoutBrowser: 1 })
+    expect(db.recordedVisits(110, 110)).toEqual({ sessions: 1, browsers: 1, sessionsWithoutBrowser: 0 })
+    expect(db.recordedVisits(130, 140)).toEqual({ sessions: 0, browsers: 0, sessionsWithoutBrowser: 0 })
+    expect(db.recordedApplications()).toEqual(['another-app', 'predictboard'])
+    const filtered = db.recordedTraffic(100, 125, 2, { app: 'predictboard', endExclusive: true })
+    expect(filtered).toMatchObject({
+      sessions: 2, browsers: 1, sessionsWithoutBrowser: 0,
+      previous: { sessions: 1, browsers: 1 },
+      series: [{ sessions: 1, browsers: 1 }, { sessions: 1, browsers: 1 }],
+    })
+    expect(db.recordedTraffic(100, 125, 2, { app: 'missing' }).sessions).toBe(0)
+    expect(db.recordedTraffic(100, 125, 2)).toMatchObject({
+      sessions: 4, browsers: 2, sessionsWithoutBrowser: 1,
+      previous: { sessions: 1, browsers: 1, sessionsWithoutBrowser: 0 },
+      series: [{ startMs: 100, sessions: 1, browsers: 1 }, { startMs: 112.5, sessions: 3, browsers: 2 }],
+      previousSeries: [{ startMs: 75, sessions: 0, browsers: 0 }, { startMs: 87.5, sessions: 1, browsers: 1 }],
+    })
+
+    // A replay of unchanged bytes can associate an existing session without rewriting evidence.
+    append('predictboard', 'unknown', 125, second)
+    append('predictboard', 'unknown', 125, first)
+    expect(db.recordedVisits(125, 125)).toEqual({ sessions: 2, browsers: 2, sessionsWithoutBrowser: 0 })
+    expect(db.read('predictboard', 'unknown')).not.toHaveProperty('browser')
+  })
+
+  it('returns conversation parts in sequence and resolves the preceding rendered state', () => {
+    db = new SemanticStore(':memory:')
+    db.append(capture(1))
+    const turn = JSON.parse(capture(2, 'c1'))
+    turn.state.components = []
+    turn.interaction = { id: 'm1', conversationId: 'report', prompt: 'Question', status: 'completed' }
+    db.append(JSON.stringify(turn))
+    expect(db.interactions('predictboard', 'existing-id', 0)).toEqual([
+      { checkpointId: 'c2', sequence: 2, route: '/', interaction: turn.interaction },
+    ])
+    expect(db.stateAt('predictboard', 'existing-id', 'c2').id).toBe('c1')
+    expect(db.interactions('predictboard', 'other-session', 0)).toEqual([])
+  })
+
+  it('indexes sessions by prompt, route and period and separates replies from committed reports', () => {
+    db = new SemanticStore(':memory:')
+    const first = JSON.parse(capture(1))
+    first.reason = 'initial'
+    first.timestamp = 1
+    db.append(JSON.stringify(first))
+    const turn = JSON.parse(capture(2, 'c1'))
+    turn.reason = 'action'
+    turn.state.route = '/studio/alpha'
+    turn.state.components = []
+    turn.timestamp = 2
+    turn.interaction = { id: 'm1', prompt: 'Покажи БИТКОИН', status: 'completed' }
+    db.append(JSON.stringify(turn))
+    const reply = { ...turn, id: 'c3', previousId: 'c2', sequence: 3, timestamp: 3, interaction: { id: 'm2', response: 'The market is active.', status: 'completed' } }
+    db.append(JSON.stringify(reply))
+    const report = { ...reply, id: 'c4', previousId: 'c3', sequence: 4, timestamp: 4, interaction: undefined, state: {
+      ...reply.state, components: [{ id: 'report', type: 'studio-report', data: { spec: { title: 'Market outlook' }, building: false } }],
+    } }
+    db.append(JSON.stringify(report))
+    db.append(JSON.stringify({ ...report, id: 'c5', previousId: 'c4', sequence: 5, timestamp: 5, reason: 'feedback' }))
+    db.product.create({ app: 'predictboard', sessionId: 'existing-id', checkpointId: 'c5', author: 'Owner', problem: 'Explore prices', desired: 'Show prices', clarify: false })
+    expect(db.sessionIndex({ offset: 0, query: 'биткоин' })).toMatchObject({
+      sessions: [{ firstPrompt: 'Покажи БИТКОИН', firstRoute: '/', startedAt: 1, updatedAt: 5, feedbackCount: 1, latestCheckpointId: 'c5' }],
+      nextOffset: null,
+    })
+    expect(db.sessionIndex({ offset: 0, query: '/studio/alpha', since: 4 }).sessions).toHaveLength(1)
+    expect(db.sessionIndex({ offset: 0, since: 6 }).sessions).toEqual([])
+    expect(db.sessionIndex({ offset: 0, app: 'other' }).sessions).toEqual([])
+    const events = db.activity('predictboard', 'existing-id', 0)
+    expect(events.map((event) => event.kind)).toEqual(['page', 'prompt', 'reply', 'render', 'feedback'])
+    expect(events.at(-1)?.summary).toBe('Explore prices')
+  })
+
+  it('enforces schema, limits, component identity and sensitive fields', () => {
+    db = new SemanticStore(':memory:')
+    const first = capture(1)
+    expect(() => db!.append(first.replace('checkpoint@1', 'checkpoint@2'))).toThrow('invalid semantic checkpoint')
+    expect(() => db!.append(' '.repeat(65_537))).toThrow('64 KiB')
+    expect(() => db!.append(first.replace('"probability"', '"auth_token"'))).toThrow('restricted field')
+    expect(() => db!.append(first.replace('"components":[', '"components":[{"id":"table","type":"list"},'))).toThrow('duplicate')
+    expect(() => db!.append(first.replace('"type":"markets"', '"type":"markets","parentId":"table"'))).toThrow('hierarchy')
+  })
+
+  it('requires checkpoint evidence and explicit approval for conflicting tasks', () => {
+    db = new SemanticStore(':memory:')
+    db.append(capture(1))
+    db.append(capture(2, 'c1'))
+    const base = {
+      app: 'predictboard', sessionId: 'existing-id', componentId: 'table', author: 'Owner',
+      problem: 'Static comparison', desired: 'Historical probability chart', clarify: true,
+    }
+    const first = db.product.create({ ...base, checkpointId: 'c1' })
+    const second = db.product.create({ ...base, checkpointId: 'c2' })
+    expect(first.question).toContain('time ranges')
+    expect(() => db!.product.change(first.id, { action: 'approve' })).toThrow('answered first')
+    expect(() => db!.product.consolidate({ ids: [first.id, second.id] })).toThrow('approve all')
+    for (const [feedback, answer] of [[first, '7 days'], [second, 'Only 24 hours']] as const) {
+      expect(db.product.change(feedback.id, { action: 'answer', answer }).resolution?.acceptance).toEqual(answer)
+      db.product.change(feedback.id, { action: 'approve' })
+    }
+    const task = db.product.consolidate({ ids: [first.id, second.id] })
+    expect(task.conflicts).toHaveLength(1)
+    expect(task.evidence.map((entry) => entry.checkpointId).sort()).toEqual(['c1', 'c2'])
+    expect(db.product.consolidate({ ids: [second.id, first.id] }).id).toBe(task.id)
+    expect(() => db!.product.editTask(task.id, { title: 'Chart', approve: true })).toThrow('alternatives')
+    const approved = db.product.editTask(task.id, { title: 'Chart', approve: true, resolutionNotes: 'Keep both ranges.' })
+    expect(approved.status).toBe('approved')
+    expect(taskMarkdown(approved)).toContain('/checkpoints/c1')
+    expect(taskMarkdown(approved)).toContain('Keep both ranges.')
+    expect(taskPrompt(approved, 'http://127.0.0.1:14318')).toContain('http://127.0.0.1:14318/api/semantic/sessions/predictboard/existing-id/checkpoints/c1')
+    expect(taskPrompt(approved, 'http://127.0.0.1:14318')).toContain('regression tests')
+  })
+})
