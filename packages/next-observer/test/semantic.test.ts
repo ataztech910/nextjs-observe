@@ -123,6 +123,25 @@ describe('semantic checkpoints', () => {
     expect(events.at(-1)?.summary).toBe('Explore prices')
   })
 
+  it('shows user actions with their label and keeps automatic view changes as state', () => {
+    db = new SemanticStore(':memory:')
+    const first = JSON.parse(capture(1))
+    first.reason = 'initial'
+    db.append(JSON.stringify(first))
+    const click = JSON.parse(capture(2, 'c1'))
+    click.reason = 'action'
+    click.action = { type: 'market.open-venue', componentId: 'table', payload: { label: 'Opened Kalshi', venue: 'kalshi' } }
+    db.append(JSON.stringify(click))
+    const auto = JSON.parse(capture(3, 'c2'))
+    auto.reason = 'action'
+    auto.action = { type: 'view-changed', componentId: 'table' }
+    db.append(JSON.stringify(auto))
+    const events = db.activity('predictboard', 'existing-id', 0)
+    expect(events.map((event) => event.kind)).toEqual(['page', 'action', 'state'])
+    expect(events[1]).toMatchObject({ kind: 'action', summary: 'Opened Kalshi' })
+    expect(events[2].summary).toBeUndefined()
+  })
+
   it('enforces schema, limits, component identity and sensitive fields', () => {
     db = new SemanticStore(':memory:')
     const first = capture(1)

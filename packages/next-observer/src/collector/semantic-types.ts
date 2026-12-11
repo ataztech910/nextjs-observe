@@ -51,7 +51,7 @@ export interface SemanticSessionIndex {
 }
 
 export interface SemanticActivity extends SemanticSummary {
-  kind: 'page' | 'prompt' | 'reply' | 'failure' | 'render' | 'building' | 'feedback' | 'state'
+  kind: 'page' | 'prompt' | 'reply' | 'action' | 'failure' | 'render' | 'building' | 'feedback' | 'state'
   summary?: string
 }
 
