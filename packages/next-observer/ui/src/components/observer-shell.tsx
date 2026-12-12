@@ -1,9 +1,12 @@
+import { useQuery } from '@tanstack/react-query'
 import { Link, Outlet } from '@tanstack/react-router'
 import { useState } from 'react'
 import { Activity, ClipboardList, Gauge, Layers3, LayoutDashboard, ListChecks, Menu, MessageSquare, TriangleAlert, X } from 'lucide-react'
 import { LiveIndicator } from './live-indicator'
 import { ObserverOffline } from './observer-offline'
 import { RegressionBanner } from './regression-banner'
+import { api } from '@/api'
+import { showsPerformance } from '@/lib/navigation'
 
 const destinations = [
   { to: '/', label: 'Overview', icon: LayoutDashboard },
@@ -19,6 +22,9 @@ const destinations = [
 export function ObserverShell() {
   const [menuOpen, setMenuOpen] = useState(false)
   const ToggleIcon = menuOpen ? X : Menu
+  // Same query as the Performance page, so opening it does not ask again.
+  const features = useQuery({ queryKey: ['performance-features'], queryFn: api.performanceFeatures, staleTime: Infinity })
+  const shown = destinations.filter(({ to }) => to !== '/performance' || showsPerformance(features.data))
 
   return <div className="min-h-dvh text-foreground md:grid md:grid-cols-[13rem_minmax(0,1fr)]">
     <aside className="sticky top-0 z-30 flex flex-col border-b border-sidebar-border bg-sidebar text-sidebar-foreground md:h-dvh md:border-r md:border-b-0">
@@ -34,7 +40,7 @@ export function ObserverShell() {
       </div>
       <nav id="observer-navigation" aria-label="Main navigation"
         className={`${menuOpen ? 'flex' : 'hidden'} max-h-[60dvh] flex-col gap-1 overflow-y-auto p-3 md:flex md:max-h-none md:flex-1`}>
-        {destinations.map(({ to, label, icon: Icon }) => (
+        {shown.map(({ to, label, icon: Icon }) => (
           <Link key={to} to={to} activeOptions={{ exact: to === '/', includeSearch: false }} onClick={() => setMenuOpen(false)}
             className="flex min-h-9 items-center gap-3 rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground [&.active]:bg-sidebar-accent [&.active]:font-medium [&.active]:text-sidebar-accent-foreground">
             <Icon aria-hidden className="size-4 shrink-0" />
