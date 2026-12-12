@@ -68,6 +68,7 @@ export class SemanticFeedbackStore {
   }
 
   feedback(offset: number) { return this.list<Feedback>('semantic_feedback', offset) }
+  feedbackItem(id: string) { return this.read<Feedback>('semantic_feedback', id) }
   task(id: string) { return this.read<DevelopmentTask>('semantic_tasks', id) }
   tasks(offset: number) { return this.list<DevelopmentTask>('semantic_tasks', offset) }
 

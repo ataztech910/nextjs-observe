@@ -188,6 +188,14 @@ next-observer collector --host 0.0.0.0 --api-key <ingest key> --ui-password <pas
 `--api-key` is for the apps sending traces (`OBSERVE_API_KEY` in the app), `--ui-password` for the people opening the
 UI and the chat (the browser asks for it). `/health` stays open for uptime checks. Without them the banner warns.
 
+**Semantic sessions on a server** (`--semantic-db`) need both: they are what real visitors did. The app's own server
+sends them with the ingest key — record a checkpoint, read one session back for replay, leave feedback; nothing else
+opens with the key — and the people reading them use the UI password. Without both, the observer refuses to start with
+`--semantic-db` on anything but a loopback address. The app's side: the server route that forwards the page's
+checkpoints sends `x-api-key` and `x-observe-session` — the visitor's own session, taken from their cookie, never from
+the request — and never exposes the key to the browser. A key-authenticated request reads, writes and leaves or
+confirms feedback only for that session.
+
 ## Models for the AI agents
 
 | `OBSERVE_AI` | Model |
