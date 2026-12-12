@@ -256,6 +256,54 @@ address in the observer's banner with the one Next prints, and set `OBSERVE_APP_
   never read. So the status of a streaming route can be checked.
 - A field that is misspelled, or an expectation that can never hold (a body text on `HEAD`), is an error on start.
 
+### Your Playwright tests as checks
+
+A check can be one of the app's own Playwright test files instead of a request:
+
+```ts
+export default [
+  { name: 'checkout works', playwright: 'e2e/checkout.spec.ts', everySeconds: 3600 },
+  { name: 'search, chromium only', playwright: 'e2e/search.spec.ts', grep: 'filters', project: 'chromium' },
+]
+```
+
+| Field | Default | |
+|---|---|---|
+| `playwright` | — | a test file (`*.spec.ts`, `*.test.ts`, …) inside the app root |
+| `grep`, `project` | — | passed to `playwright test --grep` / `--project` |
+| `everySeconds` | `3600` | at least 60 |
+| `timeoutMs` | `180000` | the whole run; the run is stopped after it (from 10 s to 15 min) |
+
+The observer runs `playwright test <file> --reporter=json` from the app's own `node_modules`, in the app root, with
+the app's `playwright.config`. The check passes when every test that ran passed; the Checks page lists the failed
+tests with their errors and the files Playwright kept (screenshots, traces). **Run now** starts a run at once.
+
+- **One browser at a time.** A Playwright check that comes due while another one runs waits for it ("waiting for the
+  browser"), in order, at most once — a slow run delays the next one, it never starts a second browser.
+- **Linked to the server.** The run gets `PLAYWRIGHT_BASE_URL` (the app's address) and `OBSERVE_CHECK_HEADERS` — JSON
+  with `traceparent` and `x-observe-check` for one trace. Send them with the app's requests and every server span of
+  the run lands in that trace: a failed test opens on what the server did. Only to the app — a `traceparent` on a
+  third-party request makes the browser send a CORS preflight the other side may refuse:
+
+  ```ts
+  // e2e/fixtures.ts — specs import { test, expect } from './fixtures'
+  import { test as base } from '@playwright/test'
+  export * from '@playwright/test'
+  const headers: Record<string, string> = JSON.parse(process.env.OBSERVE_CHECK_HEADERS ?? '{}')
+  export const test = base.extend({
+    context: async ({ context, baseURL }, use) => {
+      const origin = baseURL && new URL(baseURL).origin
+      if (origin) await context.route((url) => url.origin === origin, (route) => route.fallback({ headers: { ...route.request().headers(), ...headers } }))
+      await use(context)
+    },
+  })
+  ```
+
+  and in `playwright.config`: `baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:3000'`.
+- **Limits on a small host.** On Linux with `systemd-run`, `OBSERVE_PLAYWRIGHT_MEMORY` (e.g. `1G`) and
+  `OBSERVE_PLAYWRIGHT_CPU` (e.g. `100%`) put the run in a scope with those limits. The result says which limits were
+  applied — `none` where they could not be (macOS, no systemd), never limits that were not set.
+
 Results: the **Checks** page — every check with its state, the last answer, a bar per run and a link to the trace of the
 last failed request — and `GET /api/checks` (the last 50 runs per check and how many failed in a row).
 
@@ -284,6 +332,7 @@ investigated. Questions you ask are not counted. `GET /api/chat` shows how much 
 | `OBSERVE_DETECTOR` | on | `off` disables the anomaly detector |
 | `OBSERVE_AUTO_INVESTIGATIONS` | `5/60m` | investigations the agents start on their own per period: `5`, `5/30m`, `5/2h`; `0` = only when asked |
 | `OBSERVE_APP_URL` | `http://localhost:3000` | where the checks from `observe.checks.ts` are sent |
+| `OBSERVE_PLAYWRIGHT_MEMORY`, `OBSERVE_PLAYWRIGHT_CPU` | — | memory and CPU limits for a Playwright check run (Linux with `systemd-run`): `1G`, `512M`; `100%` |
 | `OBSERVE_MODEL_TIMEOUT_MS` | `90000` | how long one model call may take before it is started again |
 | `OBSERVE_API_KEY` | — | require `x-api-key` on ingest (`/v1/traces`) |
 | `OBSERVE_CAPTURE_DIR` | — | opt-in local run capture directory (`--capture-dir`) |

@@ -59,7 +59,9 @@ In docs, READMEs and UI text never write a bare "agent(s)" where a reader could 
 
 - **Minimal steps**, one at a time; each ends with: unit tests, **mutation check** (break the fix on purpose, the test
   must fail — a test that also passes on the old code proves nothing), and an **e2e run on the packed tarball** in a real
-  app/browser. Log the step in `docs/WORKSHOP_LOG.md` (and update "Дальше").
+  app/browser. Describe the step (what, how it was tested, what the e2e found) in the PR description, and
+  user-facing changes in the package README. `docs/WORKSHOP_LOG.md` is the Porto workshop's log, not the product's:
+  product steps do not go there.
 - Concurrency (locks, queues, timeouts, SSE) needs its own tests — the review hook caught races here twice.
 - Agents: facts only from tools; evidence cards are built by code from tool results, never by the model. Tool outputs
   stay compact (aggregates), name filters are case-insensitive and fall back with a `note` instead of returning empty.

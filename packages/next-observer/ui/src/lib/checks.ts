@@ -107,7 +107,7 @@ const isDown = (c: CheckStatus, rule: CheckRule) => c.failures >= rule.failuresI
 export function checkQuestion(c: CheckStatus, rule: CheckRule = CHECK_RULE, all: CheckStatus[] = []): string {
   const failed = latestFailure(c, rule)
   const runs = recent(c.history, rule)
-  const passing = `The scheduled check "${c.name}" (${c.method} ${c.url}) is passing`
+  const passing = c.playwright ? `The scheduled Playwright check "${c.name}" (test file ${c.url}) is passing` : `The scheduled check "${c.name}" (${c.method} ${c.url}) is passing`
   if (!failed) return `${passing}. Is there anything in its recent traces worth worrying about?`
   // Green and answering again: an old blip is a footnote, not "the service gets no traffic".
   if (checkState(c, rule) === 'passing' && c.last?.ok) {
@@ -115,7 +115,7 @@ export function checkQuestion(c: CheckStatus, rule: CheckRule = CHECK_RULE, all:
     const reason = failed.reason ?? 'failed'
     // A failure that left a trace is still worth opening; one that reached nobody is just a line in the history.
     if (failed.unreachable) return `${was} (last: ${reason}). Is that worth worrying about?`
-    return `${was}. Last failure: ${reason}. ${whereToLook({ answered: failed.status !== undefined, traceId: failed.traceId })}`
+    return `${was}. Last failure: ${reason}. ${whereToLook({ answered: failed.status !== undefined, traceId: failed.traceId, method: c.method })}`
   }
   const inRow = c.failures >= rule.failuresInRow
   const question = checkFailureQuestion({

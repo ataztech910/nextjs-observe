@@ -4,7 +4,8 @@ import { run } from './cli.js'
 
 let stopping = false
 const shutdownSignal = new Promise<string>((resolve) => {
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  // SIGHUP too (the terminal was closed): without a handler Node exits at once, skipping the shutdown below.
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
     process.on(signal, () => {
       // Second Ctrl+C = don't wait for a graceful shutdown.
       if (stopping) process.exit(130)

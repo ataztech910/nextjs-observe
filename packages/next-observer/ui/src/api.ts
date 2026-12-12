@@ -4,7 +4,7 @@ import type { MetricObservation } from '../../src/collector/metric-types'
 // Types come straight from the collector, so the UI can't drift from the API.
 import type { ChatEvent, EvidenceCard, ProactiveEvent, VersionStats } from '../../src/collector/chat'
 import type { StoredTurn } from '../../src/collector/chat-history'
-import type { CheckResult, CheckRule, ChecksReport, CheckStatus } from '../../src/checks/types'
+import type { CheckResult, CheckRule, CheckRunStart, ChecksReport, CheckStatus, PlaywrightTestResult } from '../../src/checks/types'
 import type { Anomaly } from '../../src/debug/detector'
 import type { Defect } from '../../src/collector/defects'
 import type { Histogram, OperationDetails, Speed } from '../../src/collector/operation'
@@ -13,7 +13,7 @@ import type { Regression } from '../../src/debug/regression'
 import type { NormalizedSpan, OperationStats, ServiceInfo, TraceSpan, TraceSummary } from '../../src/collector/types'
 
 export type { StoredTurn }
-export type { Anomaly, CheckResult, CheckRule, ChecksReport, CheckStatus, Defect, Histogram, OperationDetails, Speed, Overview, Regression, RouteRow, ChatEvent, EvidenceCard, ProactiveEvent, VersionStats, NormalizedSpan, OperationStats, ServiceInfo, TraceSpan, TraceSummary }
+export type { Anomaly, CheckResult, CheckRule, CheckRunStart, ChecksReport, CheckStatus, PlaywrightTestResult, Defect, Histogram, OperationDetails, Speed, Overview, Regression, RouteRow, ChatEvent, EvidenceCard, ProactiveEvent, VersionStats, NormalizedSpan, OperationStats, ServiceInfo, TraceSpan, TraceSummary }
 
 export type ChatInfo = { enabled: true; mode: 'mock' | 'real' } | { enabled: false; reason: string }
 
@@ -54,6 +54,12 @@ export const api = {
   operation: (operation: string, windowMs: number, service?: string, toMs?: number) => get<OperationDetails>(`/api/operation${query({ operation, windowMs, service, toMs })}`),
   defects: (windowMs: number, service?: string) => get<Defect[]>(`/api/defects${query({ windowMs, service })}`),
   checks: () => get<ChecksReport>('/api/checks'),
+  /** "Run now": started, or why not (another browser run, the same check already running). */
+  runCheck: (name: string): Promise<CheckRunStart> =>
+    fetch('/api/checks/run', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) }).then(
+      async (res) => ((await res.json().catch(() => null)) as CheckRunStart | null) ?? { started: false, reason: `the observer answered ${res.status}` },
+      () => ({ started: false, reason: 'the observer is not reachable' }),
+    ),
   regression: () => get<{ regression: Regression | null }>('/api/regression'),
   chatInfo: () => get<ChatInfo>('/api/chat'),
 

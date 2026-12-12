@@ -213,12 +213,15 @@ async function loadChecks(root: string, env: Env, nextArgs: string[], watch: Che
     throw new CliError(`${file}: ${(error as Error).message}`)
   }
   if (checks.length === 0) return {}
-  const own = checks.some((c) => c.url.startsWith('/'))
+  // Playwright checks test the app too: they get its address as PLAYWRIGHT_BASE_URL.
+  const own = checks.some((c) => c.url.startsWith('/') || c.playwright)
   // Asked for only when a check needs it: a wrong OBSERVE_APP_URL nobody uses is not a reason to refuse to start.
   const baseUrl = own ? appUrl(env, nextArgs) : ''
-  const runner: CheckRunner = new CheckRunner({ checks, baseUrl, onResult: (check, result, failures) => watch?.observe(check, result, failures, runner.urlOf(check)) })
+  const runner: CheckRunner = new CheckRunner({ checks, baseUrl, root, env, onResult: (check, result, failures) => watch?.observe(check, result, failures, runner.urlOf(check)) })
   const reaction = watch ? ` → agents investigate one that fails ${watch.options.failuresInRow} times in a row` : ''
-  return { runner, line: `  checks     ${file}: ${checks.length} ${checks.length === 1 ? 'check' : 'checks'}${own ? ` against ${baseUrl}` : ''}${reaction}` }
+  const browser = checks.filter((c) => c.playwright).length
+  const kinds = browser > 0 ? ` (${browser} Playwright)` : ''
+  return { runner, line: `  checks     ${file}: ${checks.length} ${checks.length === 1 ? 'check' : 'checks'}${kinds}${own ? ` against ${baseUrl}` : ''}${reaction}` }
 }
 
 type SpecialistSpec = import('./agents/index.js').SpecialistSpec
@@ -336,6 +339,7 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
       list: () => current.runner?.list() ?? [],
       // The previous runner's requests are still being exported for a few seconds after a reload — not traffic either.
       isCheckTrace: (traceId) => Boolean(current.runner?.isCheckTrace(traceId) || previous?.isCheckTrace(traceId)),
+      runNow: (name) => current.runner?.runNow(name) ?? { started: false, reason: `no check named "${name}"` },
       get anomalies() {
         return watch && current.runner ? () => watch.take() : undefined
       },

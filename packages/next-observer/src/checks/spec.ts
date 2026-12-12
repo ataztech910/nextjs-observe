@@ -28,19 +28,43 @@ export interface CheckSpec {
   expect?: CheckExpect
 }
 
+/**
+ * A browser check: one of the app's own Playwright test files, run by the observer as `playwright test` in the app
+ * root. It passes when every test in it passes.
+ */
+export interface PlaywrightCheckSpec {
+  name: string
+  /** The test file, relative to the app root ("e2e/og-card.spec.ts"). */
+  playwright: string
+  /** Only the tests whose title matches (Playwright `--grep`). */
+  grep?: string
+  /** A project from playwright.config (Playwright `--project`). */
+  project?: string
+  /** Default 3600, at least 60: a browser run is heavy. */
+  everySeconds?: number
+  /** The whole run, browser start included. Default 180 000, at most 900 000. */
+  timeoutMs?: number
+}
+
 /** A validated check with the defaults filled in. */
 export interface Check {
   name: string
+  /** For a Playwright check: the test file. */
   url: string
+  /** For a Playwright check: "PLAYWRIGHT". */
   method: string
   headers: Record<string, string>
   body?: string
   everyMs: number
   timeoutMs: number
   expect: { status?: number[]; maxMs?: number; bodyIncludes?: string }
+  /** Present on a Playwright check. */
+  playwright?: { spec: string; grep?: string; project?: string }
 }
 
 export const CHECK_DEFAULTS = { everySeconds: 60, timeoutMs: 10_000 }
+export const PLAYWRIGHT_DEFAULTS = { everySeconds: 3600, timeoutMs: 180_000 }
+const PLAYWRIGHT_KEYS = ['name', 'playwright', 'grep', 'project', 'everySeconds', 'timeoutMs']
 const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
 const KEYS = ['name', 'url', 'method', 'headers', 'body', 'everySeconds', 'timeoutMs', 'expect']
 const EXPECT_KEYS = ['status', 'maxMs', 'bodyIncludes']
@@ -60,12 +84,13 @@ function numberIn(value: unknown, min: number, max: number): value is number {
 
 /** Throws with a message that names the check and the field. */
 export function validateCheck(raw: unknown): Check {
-  if (!isRecord(raw)) throw new Error('a check must be an object like { name, url, expect }')
+  if (!isRecord(raw)) throw new Error('a check must be an object like { name, url, expect } or { name, playwright }')
   const name = raw.name
   if (typeof name !== 'string' || name.trim() === '' || name.length > 80) throw new Error('a check needs a `name` (1–80 characters)')
   const fail = (message: string): never => {
     throw new Error(`check "${name}": ${message}`)
   }
+  if (raw.playwright !== undefined) return validatePlaywright(raw, name, fail)
   const stray = unknownKey(raw, KEYS)
   if (stray) fail(`unknown field \`${stray}\` (known: ${KEYS.join(', ')})`)
 
@@ -131,6 +156,30 @@ export function validateCheck(raw: unknown): Check {
   }
 
   return { name, url: url as string, method, headers, ...(body === undefined ? {} : { body }), everyMs: (everySeconds as number) * 1000, timeoutMs: timeoutMs as number, expect }
+}
+
+/** A test file the observer may run: inside the app root, a JS/TS file. */
+const SPEC_FILE = /\.(spec|test)\.(ts|tsx|js|jsx|mts|mjs|cts|cjs)$/
+
+function validatePlaywright(raw: Record<string, unknown>, name: string, fail: (message: string) => never): Check {
+  const stray = unknownKey(raw, PLAYWRIGHT_KEYS)
+  if (stray) fail(`unknown field \`${stray}\` for a Playwright check (known: ${PLAYWRIGHT_KEYS.join(', ')})`)
+  const spec = raw.playwright
+  if (typeof spec !== 'string' || !SPEC_FILE.test(spec)) return fail('`playwright` must be a test file like "e2e/home.spec.ts"')
+  // Run in the app root and nowhere else: the observer must not be pointed at files outside the project.
+  if (spec.startsWith('/') || /^[A-Za-z]:/.test(spec) || spec.split(/[\\/]/).includes('..')) fail('`playwright` must be a path inside the app root, without ".."')
+  for (const key of ['grep', 'project'] as const) {
+    const value = raw[key]
+    if (value !== undefined && (typeof value !== 'string' || value === '' || value.length > 200)) fail(`\`${key}\` must be a non-empty string (up to 200 characters)`)
+  }
+  const everySeconds = raw.everySeconds ?? PLAYWRIGHT_DEFAULTS.everySeconds
+  if (!numberIn(everySeconds, 60, 86_400)) fail('`everySeconds` of a Playwright check must be a number from 60 to 86400')
+  const timeoutMs = raw.timeoutMs ?? PLAYWRIGHT_DEFAULTS.timeoutMs
+  if (!numberIn(timeoutMs, 10_000, 900_000)) fail('`timeoutMs` of a Playwright check must be a number from 10000 to 900000')
+  return {
+    name, url: spec, method: 'PLAYWRIGHT', headers: {}, everyMs: (everySeconds as number) * 1000, timeoutMs: timeoutMs as number, expect: {},
+    playwright: { spec, ...(raw.grep ? { grep: raw.grep as string } : {}), ...(raw.project ? { project: raw.project as string } : {}) },
+  }
 }
 
 /** Validates the whole file's export; names must be unique — results are kept by name. */
