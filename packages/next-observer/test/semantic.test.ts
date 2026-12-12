@@ -120,7 +120,8 @@ describe('semantic checkpoints', () => {
     expect(db.sessionIndex({ offset: 0, app: 'other' }).sessions).toEqual([])
     const events = db.activity('predictboard', 'existing-id', 0)
     expect(events.map((event) => event.kind)).toEqual(['page', 'prompt', 'reply', 'render', 'feedback'])
-    expect(events.at(-1)?.summary).toBe('Explore prices')
+    expect(events.at(-1)).toMatchObject({ summary: 'Explore prices', expected: 'Show prices' })
+    expect(events.slice(0, -1).some((event) => 'expected' in event)).toBe(false)
   })
 
   it('shows user actions with their label and keeps automatic view changes as state', () => {
