@@ -55,6 +55,8 @@ export interface SemanticSessionIndex {
 export interface SemanticActivity extends SemanticSummary {
   kind: 'page' | 'prompt' | 'reply' | 'action' | 'failure' | 'render' | 'building' | 'feedback' | 'state'
   summary?: string
+  /** For feedback: the behaviour the product owner expected instead (summary holds the problem they saw). */
+  expected?: string
 }
 
 export interface SemanticTurn {

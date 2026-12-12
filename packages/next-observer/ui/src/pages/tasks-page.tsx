@@ -90,9 +90,10 @@ function TaskDetails({ task }: { task: DevelopmentTask }) {
       <h3 className="font-semibold">Feedback and checkpoints</h3>
       {task.evidence.map((entry) => (
         <Card key={entry.id} className="gap-2 px-4 py-4 text-sm">
-          <p className="break-words">{entry.problem}</p>
-          <p className="text-muted-foreground">{entry.resolution.requirement}</p>
-          <p className="text-muted-foreground">Acceptance: {entry.resolution.acceptance}</p>
+          <p className="break-words"><span className="text-muted-foreground">Problem: </span>{entry.problem}</p>
+          <p className="break-words"><span className="text-muted-foreground">Expected: </span>{entry.resolution.requirement}</p>
+          {entry.resolution.acceptance.trim() !== entry.resolution.requirement.trim() &&
+            <p className="break-words"><span className="text-muted-foreground">Acceptance: </span>{entry.resolution.acceptance}</p>}
           <a className="w-fit underline underline-offset-4" href={`/api/semantic/sessions/${entry.app}/${entry.sessionId}/checkpoints/${entry.checkpointId}`} download>Export checkpoint</a>
         </Card>
       ))}

@@ -105,6 +105,7 @@ export function SemanticSessionView({ app, sessionId, summary, replayOrigin }: {
                       <span className="text-xs text-muted-foreground">#{event.sequence}</span>
                     </span>
                     {!expanded && event.summary && <span className="mt-1 line-clamp-2 break-words text-sm">{event.summary}</span>}
+                    {!expanded && event.expected && <span className="mt-0.5 line-clamp-2 break-words text-sm"><span className="text-muted-foreground">Expected: </span>{event.expected}</span>}
                     <span className="block truncate font-mono text-xs text-muted-foreground" title={event.route}>{event.route}</span>
                   </span>
                   <ChevronDown aria-hidden className="mt-0.5 size-4 text-muted-foreground transition-transform group-aria-expanded:rotate-180" />
@@ -146,7 +147,10 @@ function EventPreview({ event, data, loading, error, replayUrl, openDetails, ope
   const components = data?.state.components ?? []
 
   return <section aria-label={`Event preview for checkpoint ${event.sequence}`} className="space-y-3 border-t border-signal/20 px-3 py-3">
-    {text && <p className="whitespace-pre-wrap break-words text-sm">{text}</p>}
+    {event.kind === 'feedback' ? <dl className="grid gap-x-3 gap-y-1 text-sm sm:grid-cols-[6rem_minmax(0,1fr)]">
+      {event.summary && <><dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground sm:pt-0.5">Problem</dt><dd className="whitespace-pre-wrap break-words">{event.summary}</dd></>}
+      {event.expected && <><dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground sm:pt-0.5">Expected</dt><dd className="whitespace-pre-wrap break-words">{event.expected}</dd></>}
+    </dl> : text && <p className="whitespace-pre-wrap break-words text-sm">{text}</p>}
     {loading && <p role="status" className="text-xs text-muted-foreground">Loading checkpoint…</p>}
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     {data?.incomplete && <p role="status" className="text-xs text-warning">Some application data is missing from this capture.</p>}

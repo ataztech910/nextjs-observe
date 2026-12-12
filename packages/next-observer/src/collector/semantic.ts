@@ -239,7 +239,8 @@ export class SemanticStore {
           json_extract(body, '$.action.type') AS actionType,
           substr(json_extract(body, '$.action.payload.label'), 1, 200) AS actionLabel,
           CASE WHEN json_extract(body, '$.reason') = 'feedback' THEN (
-            SELECT substr(json_extract(feedback.body, '$.problem'), 1, 200) FROM semantic_feedback feedback
+            SELECT json_object('problem', substr(json_extract(feedback.body, '$.problem'), 1, 200),
+              'desired', substr(json_extract(feedback.body, '$.desired'), 1, 200)) FROM semantic_feedback feedback
             WHERE json_extract(feedback.body, '$.app') = page.app
               AND json_extract(feedback.body, '$.sessionId') = page.session
               AND json_extract(feedback.body, '$.checkpointId') = page.id LIMIT 1
@@ -259,13 +260,14 @@ export class SemanticStore {
           WHEN reason IN ('initial', 'navigation') THEN 'page'
           ELSE 'state'
         END AS kind,
-        coalesce(feedback, response, prompt, actionLabel, substr(json_extract(report, '$.data.spec.title'), 1, 200),
+        json_extract(feedback, '$.desired') AS expected,
+        coalesce(json_extract(feedback, '$.problem'), response, prompt, actionLabel, substr(json_extract(report, '$.data.spec.title'), 1, 200),
           substr(json_extract(report, '$.props.title'), 1, 200)) AS summary
       FROM projected ORDER BY sequence
     `).all(app, session, offset)
-    return rows.map(({ traceId, incomplete, summary, ...row }) => ({
+    return rows.map(({ traceId, incomplete, summary, expected, ...row }) => ({
       ...row, ...(traceId ? { traceId } : {}), ...(incomplete ? { incomplete: true } : {}),
-      ...(summary === null ? {} : { summary }),
+      ...(summary === null ? {} : { summary }), ...(expected ? { expected } : {}),
     })) as SemanticActivity[]
   }
 
