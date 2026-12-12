@@ -84,6 +84,16 @@ describe('parseCliArgs', () => {
     expect(parseCliArgs(['collector', '--port', '9100'], env, '/work').port).toBe(9100)
   })
 
+  it('keeps traces on disk with --trace-db (or OBSERVE_TRACE_DB) for the days it is told', () => {
+    expect(parseCliArgs(['collector', '--trace-db', 'data/traces.sqlite'], {}, '/work')).toMatchObject({ traceDb: '/work/data/traces.sqlite' })
+    expect(parseCliArgs(['collector'], {}, '/work')).not.toHaveProperty('traceDb')
+    const env = { OBSERVE_TRACE_DB: '/var/traces.sqlite', OBSERVE_TRACE_RETENTION_DAYS: '30' }
+    expect(parseCliArgs(['collector'], env, '/work')).toMatchObject({ traceDb: '/var/traces.sqlite', traceRetentionDays: 30 })
+    expect(parseCliArgs(['collector', '--trace-retention-days', '7'], env, '/work').traceRetentionDays).toBe(7)
+    for (const bad of ['0', '-1', 'abc']) expect(() => parseCliArgs(['collector', `--trace-retention-days=${bad}`], {}, '/w')).toThrow(`invalid trace retention "${bad}"`)
+    expect(() => parseCliArgs(['collector'], { OBSERVE_TRACE_RETENTION_DAYS: 'never' }, '/w')).toThrow('invalid trace retention "never"')
+  })
+
   it('rejects bad input with CliError', () => {
     expect(() => parseCliArgs(['deploy'], {}, '/w')).toThrow(CliError)
     expect(() => parseCliArgs(['dev', '--port', 'abc'], {}, '/w')).toThrow('invalid port "abc"')
@@ -131,6 +141,46 @@ describe('run collector', () => {
     h.stop()
     expect(await exit).toBe(0)
     expect(await reachable(url)).toBe(false)
+  })
+})
+
+describe('run collector with --trace-db', () => {
+  it('still has the traces after a restart', async () => {
+    const db = join(mkdtempSync(join(tmpdir(), 'nxo-traces-')), 'traces.sqlite')
+    const trace = {
+      resourceSpans: [{
+        resource: { attributes: [{ key: 'service.name', value: { stringValue: 'shop' } }] },
+        scopeSpans: [{ scope: { name: 'test' }, spans: [{
+          traceId: 'ab'.repeat(16), spanId: 'cd'.repeat(8), name: 'GET /checkout', kind: 2,
+          startTimeUnixNano: '1800000000000000000', endTimeUnixNano: '1800000000250000000',
+        }] }],
+      }],
+    }
+    const first = harness()
+    const running = run(['collector', '--port', '0', '--trace-db', db], first.deps)
+    await until(first.collectorUrl)
+    expect(first.logs[0]).toContain(`traces     ${db} · kept 14 days`)
+    const sent = await fetch(`${first.collectorUrl()}/v1/traces`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(trace) })
+    expect(sent.status).toBe(200)
+    first.stop()
+    expect(await running).toBe(0)
+
+    const second = harness()
+    const again = run(['collector', '--port', '0', '--trace-db', db], second.deps)
+    await until(second.collectorUrl)
+    const traces = (await (await fetch(`${second.collectorUrl()}/api/traces`)).json()) as { traceId: string; rootName: string; durationMs: number }[]
+    expect(traces).toMatchObject([{ traceId: 'ab'.repeat(16), rootName: 'GET /checkout', durationMs: 250 }])
+    second.stop()
+    expect(await again).toBe(0)
+  })
+
+  it('says traces are in memory without it', async () => {
+    const h = harness()
+    const running = run(['collector', '--port', '0'], h.deps)
+    await until(h.collectorUrl)
+    expect(h.logs[0]).toContain('traces     in memory, lost on restart (--trace-db <file> keeps them)')
+    h.stop()
+    expect(await running).toBe(0)
   })
 })
 

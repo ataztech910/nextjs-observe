@@ -1,5 +1,7 @@
 export { startCollector, type Collector, type CollectorOptions } from './server.js'
 export { MemoryStorage, type MemoryStorageOptions } from './memory-storage.js'
+// Types only: node:sqlite is loaded when --trace-db asks for it (import ./sqlite-storage.js), not on every start.
+export type { SqliteStorage, SqliteStorageOptions } from './sqlite-storage.js'
 export { decodeOtlpJson, type OtlpTraceRequest } from './decode.js'
 export type * from './types.js'
 export { isFrameworkSpan } from './framework.js'

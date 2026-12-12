@@ -158,7 +158,8 @@ next-observer dev [--root <dir>] [--port <n>] [-- <next dev args>]   # the obser
 next-observer collector [--host <h>] [--port <n>] [--api-key <k>] [--ui-password <p>] [--demo]   # the observer alone
 ```
 
-`dev` and `collector` both take `--semantic-db <file>` (semantic sessions, kept in SQLite — the **Semantic** page needs
+`dev` and `collector` both take `--trace-db <file>` (traces kept on disk in SQLite, so a restart does not wipe them;
+`--trace-retention-days <n>`, default 14, is how long — without `--trace-db` they live in memory), `--semantic-db <file>` (semantic sessions, kept in SQLite — the **Semantic** page needs
 it) and `--capture-dir <dir>` (experiment run archives — the **Performance** page appears with it).
 
 Run them with `npx next-observer <command>`; installed globally (`npm i -g next-observer`) the command is also
@@ -182,11 +183,16 @@ the AI agents have something to find without an app.
 The observer started with `--host 0.0.0.0` is reachable from outside — protect both doors:
 
 ```bash
-next-observer collector --host 0.0.0.0 --api-key <ingest key> --ui-password <password>
+next-observer collector --host 0.0.0.0 --api-key <ingest key> --ui-password <password> --trace-db /var/lib/observer/traces.sqlite
 ```
 
 `--api-key` is for the apps sending traces (`OBSERVE_API_KEY` in the app), `--ui-password` for the people opening the
 UI and the chat (the browser asks for it). `/health` stays open for uptime checks. Without them the banner warns.
+
+**Traces on a server** belong on disk (`--trace-db`): an upgrade or a restart then keeps the history, and the comparison
+of versions still sees the version before the last deployment. Traces that ended longer ago than the retention are
+deleted as new ones arrive. About a million spans (two weeks of a small site) take some 700 MB; listing and filtering
+traces stays in milliseconds, statistics for the last hour or day in well under a second.
 
 **Semantic sessions on a server** (`--semantic-db`) need both: they are what real visitors did. The app's own server
 sends them with the ingest key — record a checkpoint, read one session back for replay, leave feedback; nothing else
@@ -368,6 +374,8 @@ investigated. Questions you ask are not counted. `GET /api/chat` shows how much 
 | `OBSERVE_MODEL_TIMEOUT_MS` | `90000` | how long one model call may take before it is started again |
 | `OBSERVE_API_KEY` | — | require `x-api-key` on ingest (`/v1/traces`) |
 | `OBSERVE_CAPTURE_DIR` | — | opt-in local run capture directory (`--capture-dir`) |
+| `OBSERVE_TRACE_DB` | — | keep traces in this SQLite file instead of memory (`--trace-db`) |
+| `OBSERVE_TRACE_RETENTION_DAYS` | `14` | how long traces are kept on disk (`--trace-retention-days`) |
 | `OBSERVE_UI_PASSWORD` | — | require a password for the UI, the query API and the chat (browser login, any user name) |
 | `OBSERVE_PORT`, `OBSERVE_HOST`, `OBSERVE_ROOT` | `4318`, `127.0.0.1`, `.` | same as `--port`, `--host`, `--root` |
 
