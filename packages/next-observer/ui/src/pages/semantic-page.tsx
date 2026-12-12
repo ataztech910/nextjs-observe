@@ -22,6 +22,7 @@ const periods = {
   '30d': 30 * 24 * 60 * minute,
 } as const
 type Period = keyof typeof periods
+type Traffic = 'people' | 'automated' | 'all'
 
 const timestamp = (ms: number) => new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
@@ -40,15 +41,18 @@ export function SemanticPage() {
   const [offset, setOffset] = useState(0)
   const [application, setApplication] = useState('')
   const [period, setPeriod] = useState<Period>('all')
+  // People by default: a session an automated browser recorded is not what a person did.
+  const [traffic, setTraffic] = useState<Traffic>('people')
   const [draft, setDraft] = useState('')
   const [query, setQuery] = useState('')
   const sessions = useQuery({
-    queryKey: ['semantic-workbench', 'index', { offset, application, period, query }],
+    queryKey: ['semantic-workbench', 'index', { offset, application, period, query, traffic }],
     queryFn: () => {
       const params = new URLSearchParams({ offset: String(offset) })
       if (application) params.set('app', application)
       if (period !== 'all') params.set('since', String(Date.now() - periods[period]))
       if (query) params.set('q', query)
+      if (traffic !== 'all') params.set('traffic', traffic)
       return semanticRequest<SemanticSessionIndex>('session-index?' + params)
     },
     enabled: view !== 'feedback',
@@ -103,6 +107,13 @@ export function SemanticPage() {
             {sessions.data?.applications.map((name) => <option key={name}>{name}</option>)}
           </select>
         </div>
+        <div className="grid gap-1 text-xs text-muted-foreground">
+          <label htmlFor="semantic-traffic">Traffic</label>
+          <select id="semantic-traffic" className="h-9 rounded-md border bg-card px-2.5 text-sm text-card-foreground" value={traffic}
+            onChange={(event) => { setTraffic(event.target.value as Traffic); clearSelection() }}>
+            <option value="people">People</option><option value="automated">Automated browsers</option><option value="all">Everyone</option>
+          </select>
+        </div>
         <label className="grid min-w-48 flex-1 gap-1 text-xs text-muted-foreground">Search sessions
           <Input type="search" value={draft} maxLength={200} onChange={(event) => setDraft(event.target.value)} placeholder="Prompt, route or session ID" />
         </label>
@@ -115,7 +126,7 @@ export function SemanticPage() {
           {sessions.isLoading && <p role="status" className="text-sm text-muted-foreground">Loading sessions…</p>}
           {!sessions.isLoading && !sessions.error && !entries.length && <Card className="gap-1 px-4 py-4">
             <h2 className="font-medium">No sessions found</h2>
-            <p className="text-sm text-muted-foreground">{query || application || period !== 'all' ? 'Try another search or period.' : 'Recorded sessions will appear here.'}</p>
+            <p className="text-sm text-muted-foreground">{query || application || period !== 'all' || traffic !== 'all' ? 'Try another search, period or traffic.' : 'Recorded sessions will appear here.'}</p>
           </Card>}
           <div className="grid max-h-72 gap-2 overflow-y-auto pr-1 lg:max-h-[calc(100dvh-15rem)]" aria-busy={sessions.isPlaceholderData}>
             {entries.map((row) => {
@@ -126,6 +137,7 @@ export function SemanticPage() {
                 <span className="line-clamp-2 break-words text-sm font-medium">{row.firstPrompt?.trim() || row.firstRoute}</span>
                 <span className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground">
                   <span>{row.app}</span><span>{timestamp(row.startedAt)}</span><span>{sessionDuration(row)}</span>
+                  {row.source === 'automated' && <span className="text-warning" data-testid="session-source">automated browser</span>}
                   {row.feedbackCount > 0 && <span className="text-signal">{row.feedbackCount} {row.feedbackCount === 1 ? 'feedback item' : 'feedback items'}</span>}
                 </span>
               </button>

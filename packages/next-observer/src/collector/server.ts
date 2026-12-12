@@ -29,7 +29,7 @@ import type { ChatEvent, ChatHandler, ProactiveEvent } from './chat.js'
 import { ChatHistory } from './chat-history.js'
 import { InvestigationBudget, MAX_WAITING } from './budget.js'
 import { gunzipSync } from 'node:zlib'
-import type { CheckRunner } from '../checks/runner.js'
+import { CHECK_HEADER, type CheckRunner } from '../checks/runner.js'
 import { CHECK_RULE, type CheckRule, type ChecksReport } from '../checks/types.js'
 import { decodeOtlpJson } from './decode.js'
 import type { PerformanceReports } from './performance-reports.js'
@@ -478,10 +478,12 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       const app = stringParam(q, 'app')
       const since = numberParam(q, 'since')
       const query = stringParam(q, 'q')?.trim()
+      const traffic = stringParam(q, 'traffic')
+      if (traffic !== undefined && traffic !== 'people' && traffic !== 'automated') throw new HttpError(400, 'traffic must be people or automated')
       if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) throw new HttpError(400, 'since must be a nonnegative integer')
       if (query && query.length > 200) throw new HttpError(400, 'search must be at most 200 characters')
       return sendSemantic(res, 200, {
-        ...options.semantic.sessionIndex({ offset, app, since, query }),
+        ...options.semantic.sessionIndex({ offset, app, since, query, traffic }),
         applications: options.semantic.recordedApplications(), replayOrigin,
       })
     }
@@ -493,7 +495,11 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         const raw = await semanticBody(req, Math.min(64 * 1024, maxBodyBytes))
         const browser = req.headers['x-observe-browser-id']
         if (typeof browser !== 'string' && browser !== undefined) throw new HttpError(400, 'invalid browser identifier')
-        return sendSemantic(res, 201, options.semantic.append(raw, browser))
+        // Recorded during one of the observer's own checks (the app forwards the check's header): synthetic traffic,
+        // not kept — the run's trace already shows what the server did. Validated and answered as if it were stored,
+        // so the recorder in the page carries on.
+        if (req.headers[CHECK_HEADER] !== undefined) return sendSemantic(res, 202, options.semantic.parse(raw))
+        return sendSemantic(res, 201, options.semantic.append(raw, browser, req.headers['x-observe-automated'] === '1'))
       }
       if (req.method === 'GET') {
         if (app && session && action?.startsWith('state/')) return sendSemantic(res, 200, options.semantic.stateAt(app, session, action.slice('state/'.length)))

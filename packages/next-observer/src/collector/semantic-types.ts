@@ -41,6 +41,8 @@ export interface SemanticSessionSummary extends SemanticSession {
   firstPrompt: string | null
   latestCheckpointId: string
   feedbackCount: number
+  /** 'automated': recorded by a browser driven by automation, not a person. Null for everyone else. */
+  source: 'automated' | null
 }
 
 export interface SemanticSessionIndex {
