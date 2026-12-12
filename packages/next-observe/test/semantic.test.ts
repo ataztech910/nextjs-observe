@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createSemanticRecorder, semanticJson, type SemanticCheckpoint } from '../src/semantic.js'
+import { checkpointId, createSemanticRecorder, semanticJson, type SemanticCheckpoint } from '../src/semantic.js'
 
 describe('semantic recorder', () => {
   const snapshot = { reason: 'initial' as const, state: { route: '/', components: [{ id: 'one', type: 'table' }, { id: 'two', type: 'table' }] } }
@@ -43,5 +43,33 @@ describe('semantic recorder', () => {
     const recorder = createSemanticRecorder({ app: 'demo', sessionId: 'session', publish })
     await expect(recorder.checkpoint({ ...snapshot, state: { ...snapshot.state, context: 'a'.repeat(65_536) } })).rejects.toThrow('64 KiB')
     expect(publish).not.toHaveBeenCalled()
+  })
+})
+
+describe('checkpoint ids on plain http', () => {
+  const V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+  it('makes a v4 UUID without crypto.randomUUID, which a page served over http does not have', () => {
+    const real = globalThis.crypto
+    const insecure: Pick<Crypto, "getRandomValues"> = { getRandomValues: real.getRandomValues.bind(real) }
+    const ids = new Set(Array.from({ length: 200 }, () => checkpointId(insecure)))
+    expect(ids.size).toBe(200)
+    for (const id of ids) expect(id).toMatch(V4)
+    // With randomUUID there, it is used as is.
+    expect(checkpointId({ ...insecure, randomUUID: () => 'from-randomUUID' })).toBe('from-randomUUID')
+  })
+
+  it('records a checkpoint in a page without crypto.randomUUID', async () => {
+    const real = globalThis.crypto
+    vi.stubGlobal('crypto', { getRandomValues: real.getRandomValues.bind(real), subtle: real.subtle })
+    try {
+      const published: string[] = []
+      const recorder = createSemanticRecorder({ app: 'shop', sessionId: 'visit', publish: async (body) => { published.push(body); return JSON.parse(body) as SemanticCheckpoint } })
+      const checkpoint = await recorder.checkpoint({ reason: 'initial', state: { route: '/', components: [] } })
+      expect(checkpoint?.id).toMatch(V4)
+      expect(published).toHaveLength(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

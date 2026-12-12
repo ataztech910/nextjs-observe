@@ -97,6 +97,19 @@ function read(object: object, key: string): unknown {
 
 type Publish = (body: string) => Promise<SemanticCheckpoint>
 
+/**
+ * A v4 UUID for a checkpoint. crypto.randomUUID exists only in a secure context (https, localhost): a page served over
+ * plain http (a droplet by its IP) has none, and the recorder must not stop there. getRandomValues exists everywhere.
+ */
+export function checkpointId(source: Pick<Crypto, 'getRandomValues'> & { randomUUID?: () => string } = crypto): string {
+  if (typeof source.randomUUID === 'function') return source.randomUUID()
+  const bytes = source.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
 export function createSemanticRecorder(options: {
   app: string
   appVersion?: string
@@ -135,7 +148,7 @@ export function createSemanticRecorder(options: {
         appVersion: options.appVersion,
         sessionId: options.sessionId,
         timestamp: Date.now(),
-        id: crypto.randomUUID(),
+        id: checkpointId(),
         previousId: latest?.id ?? null,
         sequence: (latest?.sequence ?? 0) + 1,
         traceId: input.traceId ?? trace.getActiveSpan()?.spanContext().traceId,
