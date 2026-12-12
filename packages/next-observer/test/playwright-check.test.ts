@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -213,6 +213,118 @@ describe('Playwright checks: the runner', () => {
   })
 })
 
+describe('Playwright checks: while the app is starting', () => {
+  const check = (name: string) => validateCheck({ name, playwright: 'e2e/home.spec.ts' })
+  const refused = () => Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }))
+  const passed = async (): Promise<PlaywrightRun> => ({ code: 0, stdout: report([{ title: 'ok', status: 'passed' }]), stderr: '', timedOut: false })
+
+  it('waits for the app to listen before the first timer run: no false failure, no result until it answers', async () => {
+    const root = appRoot()
+    roots.push(root)
+    let refusals = 2
+    const calls: RequestInit[] = []
+    const fetch = vi.fn((_url: string | URL | Request, init?: RequestInit) => {
+      calls.push(init ?? {})
+      return refusals-- > 0 ? refused() : Promise.resolve(new Response('ok'))
+    }) as unknown as typeof globalThis.fetch
+    const spawn = vi.fn(passed)
+    const results: CheckResult[] = []
+    const runner = new CheckRunner({
+      checks: [check('tour')], baseUrl: 'http://127.0.0.1:3108', root, env: { PATH: '' }, spawnPlaywright: spawn, fetch,
+      firstDelayMs: 0, startupRetryMs: 10, onResult: (_, r) => results.push(r),
+    })
+    runner.start()
+    try {
+      await vi.waitFor(() => expect(results).toHaveLength(1))
+      // Asked three times — refused, refused, answered — and the browser ran once, after the answer.
+      expect(fetch).toHaveBeenCalledTimes(3)
+      expect(spawn).toHaveBeenCalledTimes(1)
+      expect(results[0].ok).toBe(true)
+      // The question is marked as the check's own request, with a trace the runner knows.
+      const headers = calls[0].headers as Record<string, string>
+      expect(headers[CHECK_HEADER]).toBe('tour')
+      expect(runner.isCheckTrace(headers.traceparent.split('-')[1])).toBe(true)
+    } finally {
+      runner.stop()
+    }
+  })
+
+  it('starts no browser for a runner stopped while the app was being asked', async () => {
+    const root = appRoot()
+    roots.push(root)
+    let answer!: () => void
+    const fetch = vi.fn((_url: string | URL | Request, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
+      answer = () => resolve(new Response('ok'))
+      init?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))
+    })) as unknown as typeof globalThis.fetch
+    const spawn = vi.fn(passed)
+    const runner = new CheckRunner({ checks: [check('tour')], baseUrl: 'http://127.0.0.1:3108', root, env: { PATH: '' }, spawnPlaywright: spawn, fetch, firstDelayMs: 0 })
+    runner.start()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    runner.stop()
+    answer()
+    await new Promise((r) => setTimeout(r, 30))
+    expect(spawn).not.toHaveBeenCalled()
+    expect(runner.list()[0].last).toBeUndefined()
+  })
+
+  it('a restart waits for the browser of the run before it: never two browsers', async () => {
+    const root = appRoot()
+    roots.push(root)
+    const releases: (() => void)[] = []
+    let running = 0
+    let most = 0
+    const spawn = vi.fn(() => new Promise<PlaywrightRun>((resolve) => {
+      most = Math.max(most, ++running)
+      // Like a real child process, the run ends when it ends — not the moment the runner is stopped.
+      releases.push(() => { running--; resolve({ code: 0, stdout: report([{ title: 'ok', status: 'passed' }]), stderr: '', timedOut: false }) })
+    }))
+    const runner = new CheckRunner({ checks: [check('tour')], baseUrl: '', root, env: { PATH: '' }, spawnPlaywright: spawn, firstDelayMs: 0 })
+    runner.start()
+    try {
+      await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1))
+      runner.stop()
+      runner.start()
+      await new Promise((r) => setTimeout(r, 30))
+      // The old run still holds the browser: the new start's run waits for it.
+      expect(spawn).toHaveBeenCalledTimes(1)
+      expect(runner.list()[0].queued).toBe(true)
+      releases.shift()!()
+      await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2))
+      releases.shift()!()
+      await vi.waitFor(() => expect(runner.list()[0].last?.ok).toBe(true))
+      expect(most).toBe(1)
+    } finally {
+      runner.stop()
+    }
+  })
+
+  it('runs anyway once the startup grace is over, and "Run now" never waits', async () => {
+    const root = appRoot()
+    roots.push(root)
+    const fetch = vi.fn(refused) as unknown as typeof globalThis.fetch
+    const lateResults: CheckResult[] = []
+    const watched = new CheckRunner({ checks: [check('tour')], baseUrl: 'http://127.0.0.1:3108', root, env: { PATH: '' }, spawnPlaywright: vi.fn(passed), fetch, firstDelayMs: 0, startupGraceMs: 0, onResult: (_, r) => lateResults.push(r) })
+    watched.start()
+    try {
+      await vi.waitFor(() => expect(lateResults).toHaveLength(1))
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {
+      watched.stop()
+    }
+    const spawn = vi.fn(passed)
+    const byHand = new CheckRunner({ checks: [check('tour')], baseUrl: 'http://127.0.0.1:3108', root, env: { PATH: '' }, spawnPlaywright: spawn, fetch })
+    byHand.start()
+    try {
+      expect(byHand.runNow('tour')).toEqual({ started: true })
+      await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1))
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {
+      byHand.stop()
+    }
+  })
+})
+
 describe('Playwright checks: the process group', () => {
   const alive = (pid: number) => {
     try {
@@ -244,6 +356,21 @@ describe('Playwright checks: the process group', () => {
     expect(run.code).toBeNull()
     await vi.waitFor(() => expect(alive(browser)).toBe(false))
     expect(process.listeners('exit').filter((l) => !before.has(l))).toHaveLength(0)
+  })
+
+  it('does not start a process for a run that was stopped before it began', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'observe-pw-aborted-'))
+    roots.push(dir)
+    const script = join(dir, 'fake-playwright.sh')
+    const marker = join(dir, 'started')
+    writeFileSync(script, `#!/bin/sh\necho yes > "${marker}"\n`)
+    chmodSync(script, 0o755)
+    const controller = new AbortController()
+    controller.abort()
+    const run = await spawnPlaywright({ command: script, args: [], cwd: dir, env: {}, timeoutMs: 60_000, signal: controller.signal })
+    expect(run).toMatchObject({ code: null, timedOut: false })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(existsSync(marker)).toBe(false)
   })
 })
 
