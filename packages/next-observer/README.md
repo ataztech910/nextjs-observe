@@ -52,6 +52,9 @@ evidence cards under a report are built by code from those tool results, not wri
 
 **Errors as defects** — one entry per "this operation fails with this message", not per failed request: where the
 error originated, which requests fail because of it, when it was first seen, and whether the last deployment brought it.
+Server and browser alike: with `next-observe`'s client in the page, an uncaught exception, a promise nobody awaited, a
+`console.error` (React's error boundaries report there), a resource that failed to load, a JSON request answered with
+HTML or a hydration mismatch is a defect too, marked BROWSER.
 
 ![Errors: two defects, the first marked NEW IN V2](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/errors.png)
 
@@ -60,12 +63,26 @@ this call compares with the others of its kind.
 
 ![A trace with the critical path highlighted and a table of where the time went](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/trace.png)
 
+Every trace says who caused it. The **Traffic** filter shows real traffic or the synthetic runs of the observer's own
+checks — each marked `check · <name>` — and **Investigate** on a trace hands it to the AI agents with the question
+already asked: why it failed, or where the time went.
+
+![Traces filtered to the checks' synthetic runs, each marked with its check](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/traces-checks.png)
+
 A span can be fast, without an error, and still carry the wrong answer. When the app records its own verdict as a span
 event — `integrity_check` with `ok`, `expected`, `actual` — the observer raises an anomaly on the first `ok: false` and the
 trace says so. The AI agents get those checks counted per deployed version (`compare_versions`), so they can name the
 version that started returning wrong data and how often it happens:
 
 ![A trace with a Wrong data banner: getProductById asked for 1 and got back 3](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/wrong-data.png)
+
+**Semantic sessions** — what a visitor did, as the app describes it: the pages, the state of the components on them,
+the actions, prompts and answers of an AI feature — one checkpoint per change, recorded with `next-observe/semantic` and
+kept in SQLite (`--semantic-db`). A session opens as a timeline; **Replay** shows a checkpoint in the app itself, and
+product feedback left on a page becomes a task. Sessions are people by default: a browser driven by automation is marked
+and filtered apart (**Traffic**), and what the observer's own check runs record is not kept at all.
+
+![A semantic session: the pages a visitor opened, in order, with replay](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/semantic.png)
 
 **One operation up close** — its latency distribution, and a note when the calls fall into two clearly separate speeds
 (a fast and a slow path, or the version before and after a deployment).
@@ -140,6 +157,9 @@ next-observer init [--root <dir>] [--proxy]                          # connect a
 next-observer dev [--root <dir>] [--port <n>] [-- <next dev args>]   # the observer + your app's `next dev`
 next-observer collector [--host <h>] [--port <n>] [--api-key <k>] [--ui-password <p>] [--demo]   # the observer alone
 ```
+
+`dev` and `collector` both take `--semantic-db <file>` (semantic sessions, kept in SQLite — the **Semantic** page needs
+it) and `--capture-dir <dir>` (experiment run archives — the **Performance** page appears with it).
 
 Run them with `npx next-observer <command>`; installed globally (`npm i -g next-observer`) the command is also
 available as `nxo`.
@@ -300,6 +320,10 @@ tests with their errors and the files Playwright kept (screenshots, traces). **R
   ```
 
   and in `playwright.config`: `baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:3000'`.
+
+  The run's trace then holds what the server did while the tests ran, and the trace page says which check it was:
+
+  ![The trace of a check run: hundreds of server spans, marked "check run · site tour", with Investigate](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/trace-check-run.png)
 - **Limits on a small host.** On Linux with `systemd-run`, `OBSERVE_PLAYWRIGHT_MEMORY` (e.g. `1G`) and
   `OBSERVE_PLAYWRIGHT_CPU` (e.g. `100%`) put the run in a scope with those limits. The result says which limits were
   applied — `none` where they could not be (macOS, no systemd), never limits that were not set.
@@ -307,7 +331,7 @@ tests with their errors and the files Playwright kept (screenshots, traces). **R
 Results: the **Checks** page — every check with its state, the last answer, a bar per run and a link to the trace of the
 last failed request — and `GET /api/checks` (the last 50 runs per check and how many failed in a row).
 
-![Checks: four scheduled checks, one of them unreliable, with a bar per run](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/checks.png)
+![Checks: Playwright runs of the app's own tests — a failed run lists its failed tests, their errors and the server spans of the run](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/checks.png)
 
 **When a check keeps failing, the AI agents look into it on their own** — the same way as with an anomaly in real
 traffic: it appears in the chat, and the investigation starts from the trace of the failing request.
@@ -423,7 +447,7 @@ were added for capture.
 
 ## Performance run viewer and external comparisons
 
-The **Performance** page (`/performance`) lists captured runs, filters variant/collection mode and opens a run's
+The **Performance** page (`/performance`; in the menu only when capture or reports are enabled) lists captured runs, filters variant/collection mode and opens a run's
 source/clock/build metadata, paginated spans/events/links and typed metric points. It uses the explicit run archive
 APIs, independently of live trace storage. Finalized means frozen received requests; completeness and producer
 omissions remain visible. Empty OTLP captures are not shown as zero-duration measurements.
