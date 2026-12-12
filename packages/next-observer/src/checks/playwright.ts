@@ -37,6 +37,8 @@ const MAX_STDERR = 20_000
  */
 export const spawnPlaywright: SpawnPlaywright = (run) =>
   new Promise((resolve) => {
+    // Aborted before it started (the runner was stopped): an 'abort' listener added now would never fire.
+    if (run.signal?.aborted) return resolve({ code: null, stdout: '', stderr: 'stopped before it started', timedOut: false })
     const group = process.platform !== 'win32'
     const child = spawn(run.command, run.args, { cwd: run.cwd, env: { ...process.env, ...run.env }, detached: group, stdio: ['ignore', 'pipe', 'pipe'] })
     const out: Buffer[] = []

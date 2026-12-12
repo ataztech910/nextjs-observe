@@ -42,6 +42,8 @@ export const CHECK_HEADER = 'x-observe-check'
 export const MAX_BODY_BYTES = 1_000_000
 /** Trace ids of recent check requests that are remembered, to tell their spans from real traffic. */
 const REMEMBERED_TRACES = 5000
+/** How long the "is the app listening?" request before a Playwright run may take. */
+const APP_PROBE_MS = 5000
 
 const STREAM = /text\/event-stream/i
 
@@ -109,7 +111,8 @@ export class CheckRunner {
   private appAnswered = false
   /**
    * One browser at a time, across all Playwright checks: they do not compete for the CPU with each other or stack up
-   * on a small host.
+   * on a small host. stop() leaves it alone: a run of an earlier start(), still being killed, keeps the browser until
+   * it is gone, so a new start() cannot get a second one going beside it.
    */
   private browserBusy = false
   /**
@@ -173,30 +176,63 @@ export class CheckRunner {
     return result
   }
 
-  /** A Playwright check: the app's test file in a child process, one browser at a time. */
-  private async attemptPlaywright(check: Check): Promise<CheckResult | undefined> {
+  /**
+   * Is the app listening yet? While it is starting (it has not answered, within the startup grace), a refused
+   * connection says no — a browser run then would fail inside the tests, as a false failure for a whole interval.
+   * Anything else (an answer, or a request still waiting while `next dev` compiles) says yes.
+   */
+  private async appListening(check: Check, signal: AbortSignal, generation: number): Promise<boolean> {
+    if (this.appAnswered || this.startedAt === null || this.elapsed() - this.startedAt >= this.startupGraceMs) return true
+    try {
+      // Marked as ours like every check request, so its spans are not taken for real traffic. Stopped with the run.
+      const response = await this.fetch(this.baseUrl + '/', {
+        method: 'GET', redirect: 'manual', signal: AbortSignal.any([signal, AbortSignal.timeout(APP_PROBE_MS)]),
+        headers: { traceparent: `00-${this.newTrace()}-${randomBytes(8).toString('hex')}-01`, [CHECK_HEADER]: encodeURIComponent(check.name) },
+      })
+      void response.body?.cancel().catch(() => {})
+      // An answer to an earlier start() says nothing about this one.
+      if (generation === this.generation) this.appAnswered = true
+      return true
+    } catch (error) {
+      return (error as { cause?: { code?: string } })?.cause?.code !== 'ECONNREFUSED'
+    }
+  }
+
+  /**
+   * A Playwright check: the app's test file in a child process, one browser at a time. A timer run waits for the app
+   * to listen (STARTING, tried again shortly); one asked for by hand runs at once.
+   */
+  private async attemptPlaywright(check: Check, waitForApp: boolean): Promise<CheckResult | undefined | typeof STARTING> {
     const generation = this.generation
-    const traceId = this.newTrace()
-    const atMs = this.now()
-    const started = this.elapsed()
     const controller = new AbortController()
     this.inFlight.add(controller)
+    // The browser is taken before the app is asked: two checks due together must not both get past the question.
     this.browserBusy = true
     try {
-      const outcome = await runPlaywrightCheck({
-        check, root: this.options.root ?? process.cwd(), baseUrl: this.baseUrl, env: this.options.env ?? process.env,
-        spawn: this.options.spawnPlaywright ?? spawnPlaywright, signal: controller.signal,
-        // One trace for the whole run: every request the tests make lands in it, marked as the observer's own.
-        headers: { traceparent: `00-${traceId}-${randomBytes(8).toString('hex')}-01`, [CHECK_HEADER]: encodeURIComponent(check.name) },
-      })
-      return this.record(check, { atMs, durationMs: this.elapsed() - started, traceId, ...outcome }, generation)
-    } catch (error) {
-      // runPlaywrightCheck does not throw on a failed run; this is the runner's own fault, reported as a result.
-      return this.record(check, { atMs, durationMs: this.elapsed() - started, traceId, ok: false, reason: `the run could not start: ${(error as Error)?.message ?? String(error)}` }, generation)
+      if (waitForApp && !(await this.appListening(check, controller.signal, generation))) return generation === this.generation ? STARTING : undefined
+      // Stopped or restarted while the app was asked: no browser for a runner that is gone.
+      if (generation !== this.generation || controller.signal.aborted) return undefined
+      const traceId = this.newTrace()
+      const atMs = this.now()
+      const started = this.elapsed()
+      try {
+        const outcome = await runPlaywrightCheck({
+          check, root: this.options.root ?? process.cwd(), baseUrl: this.baseUrl, env: this.options.env ?? process.env,
+          spawn: this.options.spawnPlaywright ?? spawnPlaywright, signal: controller.signal,
+          // One trace for the whole run: every request the tests make lands in it, marked as the observer's own.
+          headers: { traceparent: `00-${traceId}-${randomBytes(8).toString('hex')}-01`, [CHECK_HEADER]: encodeURIComponent(check.name) },
+        })
+        return this.record(check, { atMs, durationMs: this.elapsed() - started, traceId, ...outcome }, generation)
+      } catch (error) {
+        // runPlaywrightCheck does not throw on a failed run; this is the runner's own fault, reported as a result.
+        return this.record(check, { atMs, durationMs: this.elapsed() - started, traceId, ok: false, reason: `the run could not start: ${(error as Error)?.message ?? String(error)}` }, generation)
+      }
     } finally {
       this.inFlight.delete(controller)
       this.browserBusy = false
-      if (generation === this.generation) this.nextBrowserRun()
+      // The queue belongs to the current start() (stop() empties it): it goes on whichever start this run was from —
+      // after a restart the new start's checks wait in it for exactly this run to end.
+      this.nextBrowserRun()
     }
   }
 
@@ -205,8 +241,9 @@ export class CheckRunner {
     while (!this.browserBusy && this.browserQueue.length > 0) this.browserQueue.shift()!.run()
   }
 
-  private async attempt(check: Check): Promise<CheckResult | undefined | typeof STARTING> {
-    if (check.playwright) return this.attemptPlaywright(check)
+  /** `waitForApp`: a timer run of a Playwright check waits for the app to listen; one by hand (run, Run now) does not. */
+  private async attempt(check: Check, waitForApp = false): Promise<CheckResult | undefined | typeof STARTING> {
+    if (check.playwright) return this.attemptPlaywright(check, waitForApp)
     const own = check.url.startsWith('/')
     const generation = this.generation
     const traceId = this.newTrace()
@@ -309,7 +346,7 @@ export class CheckRunner {
           return
         }
         running.add(check.name)
-        void this.attempt(check)
+        void this.attempt(check, true)
           .then((result) => {
             // The app is not up yet: do not make a check with a long interval wait a whole interval for its first
             // result. One retry at a time — the interval's own ticks must not each start a chain of them.
