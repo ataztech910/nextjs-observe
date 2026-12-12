@@ -44,6 +44,8 @@ To see the telemetry and have **AI agents** investigate it, run the observer nex
   each rendered; in a production build React gives only a code, which is spelled out.
   `registerClient({ errors: false })` turns the error capture off.
 - **Your own code** with a `'use observe'` directive: each call becomes a span with its file path, duration and errors
+- **Semantic sessions** (`next-observe/semantic`, opt-in): what the page showed and what the visitor did, as the app
+  describes it — one checkpoint per change, so the observer can show a visit as a timeline and replay any moment of it
 - Sent as OTLP/HTTP to the observer, to any other OpenTelemetry backend (Dynatrace, Tempo, …), or to both
 
 > Reference implementation for the workshop *AI-Native Observability: Building Self-Debugging Next.js Applications with
@@ -104,6 +106,33 @@ export async function loadData() {
 
 Spans carry `code.filepath`, so the AI agents can point at the file where the time went. Components get a `displayName` that
 survives minification.
+
+## Semantic sessions
+
+A trace says what the server did; a semantic session says what the visitor saw and did. The app records a checkpoint
+whenever something worth knowing changes — the page, the state of a component, an action, a prompt and its answer —
+and the observer keeps them per session (start it with `--semantic-db <file>`).
+
+```ts
+import { createSemanticRecorder } from 'next-observe/semantic'
+
+const recorder = createSemanticRecorder({
+  app: 'shop',
+  sessionId,                                  // your own visit id
+  publish: (body) => fetch('/api/semantic/sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body })
+    .then((res) => res.json()),               // the observer's /api/semantic/sessions, through your app
+})
+
+await recorder.checkpoint({
+  reason: 'action',                           // initial · navigation · action · generation · feedback · manual
+  state: { route: '/cart', components: [{ id: 'cart', type: 'cart', data: { items: 3, total: 120 } }] },
+  action: { type: 'apply-coupon', componentId: 'cart', payload: { label: 'Applied SPRING10' } },
+}, { onlyIfChanged: true })
+```
+
+Only what the app passes is recorded. Fields named like secrets (`password`, `token`, `cookie`, …) are left out by the
+recorder and refused by the observer, and a checkpoint is at most 64 KiB. Each checkpoint carries the active trace id,
+so the observer links a moment of the visit to the requests it made.
 
 ## Your own AI agents
 
@@ -211,6 +240,7 @@ be validated separately. Existing client/server/directive behavior is unchanged.
 | `next-observe/server` | `register()` for `instrumentation.ts` |
 | `next-observe/client` | browser telemetry for `instrumentation-client.ts` |
 | `next-observe/proxy` | runtime proxy route for browser spans (optional) |
+| `next-observe/semantic` | `createSemanticRecorder()`: semantic session checkpoints |
 
 Traces are sent as OTLP/HTTP — JSON by default, protobuf with `protocol: 'http/protobuf'` / `OTEL_EXPORTER_OTLP_PROTOCOL`.
 
