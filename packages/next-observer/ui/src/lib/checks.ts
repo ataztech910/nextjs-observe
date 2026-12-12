@@ -17,12 +17,20 @@ export function checkState(c: Facts, rule: CheckRule = CHECK_RULE): CheckState {
   return recent(c.history, rule).filter((r) => !r.ok).length >= rule.shareFailures ? 'unreliable' : 'passing'
 }
 
-const ORDER: CheckState[] = ['failing', 'unreliable', 'passing', 'waiting']
+/** What a check's card says: its state, except a passing check whose latest run failed — not an incident yet, not passing. */
+export type CheckBadge = CheckState | 'failed-once'
+
+export function checkBadge(c: Facts, rule: CheckRule = CHECK_RULE): CheckBadge {
+  const state = checkState(c, rule)
+  return state === 'passing' && c.last && !c.last.ok ? 'failed-once' : state
+}
+
+const ORDER: CheckBadge[] = ['failing', 'unreliable', 'failed-once', 'passing', 'waiting']
 
 /** Worst first; the file's own order within a state. */
 export function sortChecks<T extends Facts>(checks: T[], rule: CheckRule = CHECK_RULE): T[] {
   // sort() is stable: equal states keep the order they came in.
-  return checks.map((check) => ({ check, rank: ORDER.indexOf(checkState(check, rule)) })).sort((a, b) => a.rank - b.rank).map((x) => x.check)
+  return checks.map((check) => ({ check, rank: ORDER.indexOf(checkBadge(check, rule)) })).sort((a, b) => a.rank - b.rank).map((x) => x.check)
 }
 
 /** The line above the cards: how many are in which state, and what the observer does about it. */
@@ -32,7 +40,7 @@ export function summaryWords(checks: Facts[], rule: CheckRule = CHECK_RULE, inve
   const unreliable = count('unreliable')
   const waiting = count('waiting')
   // A check whose latest run failed, once: not an incident yet, but not something to call "all passing" either.
-  const failedOnce = checks.filter((c) => checkState(c, rule) === 'passing' && c.last && !c.last.ok).length
+  const failedOnce = checks.filter((c) => checkBadge(c, rule) === 'failed-once').length
   const parts = [failing && `${failing} failing`, unreliable && `${unreliable} unreliable`, failedOnce && `${failedOnce} failed its last run`, waiting && `${waiting} waiting for ${waiting === 1 ? 'its' : 'their'} first run`].filter(Boolean)
   if (parts.length === 0) return 'All passing.'
   const words = `${parts.join(' · ')} — of ${checks.length}.`

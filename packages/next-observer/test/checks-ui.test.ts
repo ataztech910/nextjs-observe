@@ -3,7 +3,7 @@ import { validateCheck } from '../src/checks/spec.js'
 import { CheckWatch } from '../src/checks/watch.js'
 import { questionFor } from '../src/debug/detector.js'
 import type { CheckResult as CheckRun, CheckStatus as CheckFacts } from '../src/checks/types.js'
-import { agoWords, finishedAtMs, checkQuestion, checkState, everyWords, expectWords, passedWords, sortChecks, summaryWords, traceWorthOpening } from '../ui/src/lib/checks.js'
+import { agoWords, finishedAtMs, checkBadge, checkQuestion, checkState, everyWords, expectWords, passedWords, sortChecks, summaryWords, traceWorthOpening } from '../ui/src/lib/checks.js'
 
 /** '.' passed, 'x' failed with a 500, '!' reached nobody, 't' timed out. */
 function runs(series: string): CheckRun[] {
@@ -58,9 +58,22 @@ describe('checkState', () => {
 
 describe('sortChecks', () => {
   it('worst first, the file order within a state', () => {
-    const list = [facts('..', { name: 'a' }), facts('', { name: 'b' }), facts('x.x.x', { name: 'c' }), facts('xx', { name: 'd' }), facts('.', { name: 'e' }), facts('xxx', { name: 'f' })]
-    expect(sortChecks(list).map((c) => c.name)).toEqual(['d', 'f', 'c', 'a', 'e', 'b'])
-    expect(list.map((c) => c.name)).toEqual(['a', 'b', 'c', 'd', 'e', 'f'])
+    const list = [facts('..', { name: 'a' }), facts('', { name: 'b' }), facts('x.x.x', { name: 'c' }), facts('xx', { name: 'd' }), facts('.', { name: 'e' }), facts('xxx', { name: 'f' }), facts('..x', { name: 'g' })]
+    expect(sortChecks(list).map((c) => c.name)).toEqual(['d', 'f', 'c', 'g', 'a', 'e', 'b'])
+    expect(list.map((c) => c.name)).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g'])
+  })
+})
+
+describe('checkBadge', () => {
+  it('does not call a check passing when its latest run failed — but one failure is not "failing" either', () => {
+    expect(checkBadge(facts('..x'))).toBe('failed-once')
+    expect(checkBadge(facts('x'))).toBe('failed-once')
+    // The rule itself is unchanged: this is still a passing check for the agents.
+    expect(checkState(facts('..x'))).toBe('passing')
+    expect(checkBadge(facts('...'))).toBe('passing')
+    expect(checkBadge(facts('xx'))).toBe('failing')
+    expect(checkBadge(facts('x.x.x'))).toBe('unreliable')
+    expect(checkBadge(facts(''))).toBe('waiting')
   })
 })
 
