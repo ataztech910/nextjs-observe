@@ -1,7 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { api, type CheckRule, type CheckStatus } from '@/api'
+import { api, type CheckRule, type CheckStatus, type PlaywrightTestResult } from '@/api'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -12,7 +12,17 @@ const REFRESH_MS = 2000
 const EXAMPLE = `export default [
   { name: 'catalog answers fast', url: '/api/products', expect: { status: 200, maxMs: 300 } },
   { name: 'guests cannot see orders', url: '/api/orders', expect: { status: [401, 403] } },
+  // One of your Playwright tests, run every hour in its own process:
+  { name: 'checkout works', playwright: 'e2e/checkout.spec.ts', everySeconds: 3600 },
 ]`
+
+/** A Playwright run in one line: "3 of 4 tests passed · 42 s". */
+function testsWords(tests: PlaywrightTestResult[]): string {
+  const ran = tests.filter((t) => t.status !== 'skipped')
+  const passed = ran.filter((t) => t.status === 'passed').length
+  const flaky = tests.filter((t) => t.flaky).length
+  return `${passed} of ${ran.length} ${ran.length === 1 ? 'test' : 'tests'} passed${flaky ? ` (${flaky} flaky)` : ''}`
+}
 
 // Red only for what is down now; a check that fails now and then is amber, like slow spans elsewhere.
 const TONE: Record<CheckState, { label: string; badge: string }> = {
@@ -77,6 +87,16 @@ function CheckCard({ check: c, all, rule, clock }: { check: CheckStatus; all: Ch
   const tone = TONE[state]
   const peak = Math.max(1, ...c.history.map((r) => r.durationMs))
   const trace = traceWorthOpening(c, rule)
+  const queryClient = useQueryClient()
+  const [refused, setRefused] = useState<string>()
+  const runNow = useMutation({
+    mutationFn: () => api.runCheck(c.name),
+    onSuccess: (start) => {
+      setRefused(start.started ? undefined : start.reason)
+      void queryClient.invalidateQueries({ queryKey: ['checks'] })
+    },
+  })
+  const failedTests = c.last?.tests?.filter((t) => t.status !== 'passed' && t.status !== 'skipped') ?? []
   return (
     <Card className="gap-0 py-0" data-testid="check" data-state={state}>
       <div className="grid gap-x-6 gap-y-4 px-5 py-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
@@ -88,17 +108,29 @@ function CheckCard({ check: c, all, rule, clock }: { check: CheckStatus; all: Ch
             <span className="font-medium" data-testid="check-name">
               {c.name}
             </span>
+            {c.running && (
+              <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] tracking-wider text-muted-foreground uppercase" data-testid="check-running">
+                running
+              </span>
+            )}
+            {c.queued && (
+              <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] tracking-wider text-muted-foreground uppercase" data-testid="check-queued" title="Another Playwright check is using the browser; this one runs next.">
+                waiting for the browser
+              </span>
+            )}
           </div>
           <p className="font-mono text-sm break-all text-muted-foreground">
-            <span className="text-foreground">{c.method}</span> {c.url}
+            <span className="text-foreground">{c.playwright ? 'Playwright' : c.method}</span> {c.url}
+            {c.playwright?.grep && <> · grep {JSON.stringify(c.playwright.grep)}</>}
+            {c.playwright?.project && <> · project {c.playwright.project}</>}
           </p>
           <p className="text-sm text-muted-foreground">
-            expects <span className="font-mono text-foreground">{expectWords(c.expect)}</span> · {everyWords(c.everySeconds)}
+            expects <span className="font-mono text-foreground">{c.playwright ? 'all tests pass' : expectWords(c.expect)}</span> · {everyWords(c.everySeconds)}
           </p>
           {c.last &&
             (c.last.ok ? (
               <p className="font-mono text-sm text-muted-foreground" data-testid="check-last">
-                {c.last.status} · {Math.round(c.last.durationMs)} ms · <Ago atMs={finishedAtMs(c.last)} clock={clock} />
+                {c.last.tests ? testsWords(c.last.tests) : c.last.status} · {Math.round(c.last.durationMs)} ms · <Ago atMs={finishedAtMs(c.last)} clock={clock} />
               </p>
             ) : (
               <p className="font-mono text-sm break-words text-destructive" data-testid="check-last">
@@ -106,6 +138,22 @@ function CheckCard({ check: c, all, rule, clock }: { check: CheckStatus; all: Ch
               </p>
             ))}
           {!c.last && <p className="font-mono text-sm text-muted-foreground">no run yet — the first one comes a few seconds after the app starts answering</p>}
+          {failedTests.length > 0 && (
+            <ul className="space-y-1.5" data-testid="check-tests">
+              {failedTests.slice(0, 8).map((t) => (
+                <li key={t.title} className="font-mono text-xs">
+                  <span className="text-destructive">{t.status}</span> <span className="text-foreground">{t.title}</span> · {Math.round(t.durationMs)} ms
+                  {t.error && <pre className="mt-0.5 whitespace-pre-wrap break-words text-muted-foreground">{t.error}</pre>}
+                </li>
+              ))}
+            </ul>
+          )}
+          {c.last?.limits && (
+            <p className="font-mono text-xs text-muted-foreground" data-testid="check-limits">
+              browser limits: {c.last.limits}
+              {c.last.artifacts?.length ? <> · artifacts: {c.last.artifacts.join(', ')}</> : null}
+            </p>
+          )}
         </div>
 
         <div className="space-y-2">
@@ -131,7 +179,9 @@ function CheckCard({ check: c, all, rule, clock }: { check: CheckStatus; all: Ch
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t px-5 py-2.5 font-mono text-xs text-muted-foreground">
         {trace ? (
           <span className="flex items-center gap-2">
-            {trace.ok ? 'last trace' : trace.status === undefined ? 'last failed trace, if the request arrived' : 'last failed trace'}
+            {c.playwright
+              ? trace.ok ? 'server spans of the last run' : 'server spans of the last failed run'
+              : trace.ok ? 'last trace' : trace.status === undefined ? 'last failed trace, if the request arrived' : 'last failed trace'}
             <Link to="/traces/$traceId" params={{ traceId: trace.traceId }} className="text-signal underline-offset-2 hover:underline" data-testid="check-trace">
               {trace.traceId.slice(0, 6)}…{trace.traceId.slice(-4)}
             </Link>
@@ -139,7 +189,11 @@ function CheckCard({ check: c, all, rule, clock }: { check: CheckStatus; all: Ch
         ) : (
           <span>{c.last ? 'no trace — the failed request reached nobody' : 'no trace yet'}</span>
         )}
-        <Button type="button" size="sm" variant="outline" className="ml-auto font-sans" data-testid="check-investigate" onClick={() => void navigate({ to: '/chat', search: { ask: checkQuestion(c, rule, all) } })}>
+        {refused && <span className="text-warning" data-testid="check-run-refused">{refused}</span>}
+        <Button type="button" size="sm" variant="outline" className="ml-auto font-sans" data-testid="check-run-now" disabled={Boolean(c.running || c.queued) || runNow.isPending} onClick={() => runNow.mutate()}>
+          {c.running ? 'Running…' : c.queued ? 'Waiting…' : 'Run now'}
+        </Button>
+        <Button type="button" size="sm" variant="outline" className="font-sans" data-testid="check-investigate" onClick={() => void navigate({ to: '/chat', search: { ask: checkQuestion(c, rule, all) } })}>
           Investigate
         </Button>
       </div>

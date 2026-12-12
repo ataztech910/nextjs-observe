@@ -11,6 +11,7 @@
 //   GET  /api/operation?operation&service&windowMs&toMs   one operation: overview, latency histogram, two speeds, versions
 //   GET  /api/defects?windowMs&service&toMs   errors grouped by where they originated and their message
 //   GET  /api/checks                { checks, nowMs, rule, investigates }: scheduled checks from observe.checks.ts with their latest results
+//   POST /api/checks/run            { name } → { started, reason? }: one run now, outside the timer (same origin only)
 //   GET  /api/regression?service&sinceMinutes   { regression }: the latest version vs the previous one, or null
 //   GET  /api/chat                  { enabled, mode, budget }: budget = investigations the observer may still start on its own
 //   POST /api/chat                  { question, sessionId? } → NDJSON stream of ChatEvent (status, step…, card…, report | error | stopped); closing the request stops the investigation
@@ -30,7 +31,7 @@ import { ChatHistory } from './chat-history.js'
 import { InvestigationBudget, MAX_WAITING } from './budget.js'
 import { gunzipSync } from 'node:zlib'
 import { CHECK_HEADER, type CheckRunner } from '../checks/runner.js'
-import { CHECK_RULE, type CheckRule, type ChecksReport } from '../checks/types.js'
+import { CHECK_RULE, type CheckRule, type CheckRunStart, type ChecksReport } from '../checks/types.js'
 import { decodeOtlpJson } from './decode.js'
 import type { PerformanceReports } from './performance-reports.js'
 import { RunCapture } from './capture.js'
@@ -96,7 +97,7 @@ export interface CollectorOptions {
   /** How many investigations the observer starts on its own per period. Default 5 per 60 min. */
   budget?: InvestigationBudget
   /** Scheduled checks (observe.checks.ts) whose results /api/checks reports; absent → none configured. */
-  checks?: Pick<CheckRunner, 'list'> & Partial<Pick<CheckRunner, 'isCheckTrace'>> & { /** Checks that keep failing, as anomalies; taken on the detector's timer. */ anomalies?: () => Anomaly[]; /** The thresholds behind `anomalies`, for the Checks page. */ rule?: CheckRule }
+  checks?: Pick<CheckRunner, 'list'> & Partial<Pick<CheckRunner, 'isCheckTrace' | 'runNow'>> & { /** Checks that keep failing, as anomalies; taken on the detector's timer. */ anomalies?: () => Anomaly[]; /** The thresholds behind `anomalies`, for the Checks page. */ rule?: CheckRule }
 }
 
 const REPLAY_EVENTS = 200
@@ -384,6 +385,25 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     send(res, 200, { stopped: true })
   }
 
+  /**
+   * "Run now" on the Checks page: { name } starts one run outside the timer. Same-origin only — the API answers with
+   * CORS *, and a page elsewhere must not be able to start browser runs on this host.
+   */
+  async function runCheckNow(req: IncomingMessage, res: ServerResponse) {
+    if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}` && req.headers.origin !== `https://${req.headers.host}`) throw new HttpError(403, 'expected same origin')
+    if (!options.checks?.runNow) throw new HttpError(404, 'no checks are configured')
+    let body: { name?: unknown }
+    try {
+      body = JSON.parse((await readBody(req, 4096)).toString('utf8'))
+    } catch (error) {
+      if (error instanceof HttpError) throw error
+      throw new HttpError(400, 'body is not valid JSON')
+    }
+    if (typeof body?.name !== 'string' || body.name === '') throw new HttpError(400, 'name is required')
+    const start: CheckRunStart = options.checks.runNow(body.name)
+    send(res, start.started ? 202 : start.reason?.startsWith('no check') ? 404 : 409, start)
+  }
+
   async function route(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://collector')
     const q = url.searchParams
@@ -552,6 +572,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     }
     if (req.method === 'POST' && url.pathname === '/api/chat') return chat(req, res)
     if (req.method === 'POST' && url.pathname === '/api/chat/stop') return stopProactive(req, res)
+    if (req.method === 'POST' && url.pathname === '/api/checks/run') return runCheckNow(req, res)
     if (req.method !== 'GET') throw new HttpError(404, 'not found')
 
     if (url.pathname === '/api/chat/events') return events(req, res)

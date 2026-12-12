@@ -1,10 +1,11 @@
 // Runs the checks from observe.checks.ts on their timers and keeps the latest results. Each request carries a trace
 // id of its own (traceparent), so a result links to the trace the app recorded for exactly that request.
 import { randomBytes } from 'node:crypto'
+import { runPlaywrightCheck, spawnPlaywright, type SpawnPlaywright } from './playwright.js'
 import type { Check } from './spec.js'
-import type { CheckResult, CheckStatus } from './types.js'
+import type { CheckResult, CheckRunStart, CheckStatus } from './types.js'
 
-export type { CheckResult, CheckRule, ChecksReport, CheckStatus } from './types.js'
+export type { CheckResult, CheckRule, ChecksReport, CheckRunStart, CheckStatus } from './types.js'
 
 export interface CheckRunnerOptions {
   checks: Check[]
@@ -27,6 +28,12 @@ export interface CheckRunnerOptions {
   /** A run that met the starting app is tried again this soon, whatever the check's interval. Default 5 s. */
   startupRetryMs?: number
   onResult?: (check: Check, result: CheckResult, failures: number) => void
+  /** The app root, where Playwright checks run. Default the current directory. */
+  root?: string
+  /** For Playwright checks: OBSERVE_PLAYWRIGHT_MEMORY / OBSERVE_PLAYWRIGHT_CPU, PATH. Default process.env. */
+  env?: NodeJS.ProcessEnv
+  /** Starts a Playwright run; tests pass a fake. */
+  spawnPlaywright?: SpawnPlaywright
 }
 
 /** Marks the request as the observer's own (the value is the check's name, URL-encoded: header values are ASCII). */
@@ -35,6 +42,8 @@ export const CHECK_HEADER = 'x-observe-check'
 export const MAX_BODY_BYTES = 1_000_000
 /** Trace ids of recent check requests that are remembered, to tell their spans from real traffic. */
 const REMEMBERED_TRACES = 5000
+/** How long the "is the app listening?" request before a Playwright run may take. */
+const APP_PROBE_MS = 5000
 
 const STREAM = /text\/event-stream/i
 
@@ -100,6 +109,17 @@ export class CheckRunner {
   private startedAt: number | null = null
   /** The app itself (a check with a path) has answered since start(). */
   private appAnswered = false
+  /**
+   * One browser at a time, across all Playwright checks: they do not compete for the CPU with each other or stack up
+   * on a small host. stop() leaves it alone: a run of an earlier start(), still being killed, keeps the browser until
+   * it is gone, so a new start() cannot get a second one going beside it.
+   */
+  private browserBusy = false
+  /**
+   * Playwright checks that came due while the browser was busy, in the order they did, each at most once. Skipping
+   * them instead starves all but one: checks start together, so they meet again at every interval.
+   */
+  private browserQueue: { name: string; run: () => void }[] = []
 
   constructor(private readonly options: CheckRunnerOptions) {
     this.checks = options.checks
@@ -131,12 +151,102 @@ export class CheckRunner {
     return result === STARTING ? undefined : result
   }
 
-  private async attempt(check: Check): Promise<CheckResult | undefined | typeof STARTING> {
-    const own = check.url.startsWith('/')
-    const generation = this.generation
+  /** A trace id for one run, remembered so its spans are told from real traffic. */
+  private newTrace(): string {
     const traceId = randomBytes(16).toString('hex')
     this.traces.add(traceId)
     if (this.traces.size > REMEMBERED_TRACES) this.traces.delete(this.traces.values().next().value as string)
+    return traceId
+  }
+
+  /** Keeps a result and reports it, unless the runner was stopped or restarted since the run began. */
+  private record(check: Check, result: CheckResult, generation: number): CheckResult | undefined {
+    if (generation !== this.generation) return undefined
+    const list = this.results.get(check.name) ?? []
+    list.push(result)
+    if (list.length > this.keep) list.splice(0, list.length - this.keep)
+    this.results.set(check.name, list)
+    const failures = result.ok ? 0 : (this.streak.get(check.name) ?? 0) + 1
+    this.streak.set(check.name, failures)
+    try {
+      this.options.onResult?.(check, result, failures)
+    } catch {
+      // A listener's problem must not stop the checks.
+    }
+    return result
+  }
+
+  /**
+   * Is the app listening yet? While it is starting (it has not answered, within the startup grace), a refused
+   * connection says no — a browser run then would fail inside the tests, as a false failure for a whole interval.
+   * Anything else (an answer, or a request still waiting while `next dev` compiles) says yes.
+   */
+  private async appListening(check: Check, signal: AbortSignal, generation: number): Promise<boolean> {
+    if (this.appAnswered || this.startedAt === null || this.elapsed() - this.startedAt >= this.startupGraceMs) return true
+    try {
+      // Marked as ours like every check request, so its spans are not taken for real traffic. Stopped with the run.
+      const response = await this.fetch(this.baseUrl + '/', {
+        method: 'GET', redirect: 'manual', signal: AbortSignal.any([signal, AbortSignal.timeout(APP_PROBE_MS)]),
+        headers: { traceparent: `00-${this.newTrace()}-${randomBytes(8).toString('hex')}-01`, [CHECK_HEADER]: encodeURIComponent(check.name) },
+      })
+      void response.body?.cancel().catch(() => {})
+      // An answer to an earlier start() says nothing about this one.
+      if (generation === this.generation) this.appAnswered = true
+      return true
+    } catch (error) {
+      return (error as { cause?: { code?: string } })?.cause?.code !== 'ECONNREFUSED'
+    }
+  }
+
+  /**
+   * A Playwright check: the app's test file in a child process, one browser at a time. A timer run waits for the app
+   * to listen (STARTING, tried again shortly); one asked for by hand runs at once.
+   */
+  private async attemptPlaywright(check: Check, waitForApp: boolean): Promise<CheckResult | undefined | typeof STARTING> {
+    const generation = this.generation
+    const controller = new AbortController()
+    this.inFlight.add(controller)
+    // The browser is taken before the app is asked: two checks due together must not both get past the question.
+    this.browserBusy = true
+    try {
+      if (waitForApp && !(await this.appListening(check, controller.signal, generation))) return generation === this.generation ? STARTING : undefined
+      // Stopped or restarted while the app was asked: no browser for a runner that is gone.
+      if (generation !== this.generation || controller.signal.aborted) return undefined
+      const traceId = this.newTrace()
+      const atMs = this.now()
+      const started = this.elapsed()
+      try {
+        const outcome = await runPlaywrightCheck({
+          check, root: this.options.root ?? process.cwd(), baseUrl: this.baseUrl, env: this.options.env ?? process.env,
+          spawn: this.options.spawnPlaywright ?? spawnPlaywright, signal: controller.signal,
+          // One trace for the whole run: every request the tests make lands in it, marked as the observer's own.
+          headers: { traceparent: `00-${traceId}-${randomBytes(8).toString('hex')}-01`, [CHECK_HEADER]: encodeURIComponent(check.name) },
+        })
+        return this.record(check, { atMs, durationMs: this.elapsed() - started, traceId, ...outcome }, generation)
+      } catch (error) {
+        // runPlaywrightCheck does not throw on a failed run; this is the runner's own fault, reported as a result.
+        return this.record(check, { atMs, durationMs: this.elapsed() - started, traceId, ok: false, reason: `the run could not start: ${(error as Error)?.message ?? String(error)}` }, generation)
+      }
+    } finally {
+      this.inFlight.delete(controller)
+      this.browserBusy = false
+      // The queue belongs to the current start() (stop() empties it): it goes on whichever start this run was from —
+      // after a restart the new start's checks wait in it for exactly this run to end.
+      this.nextBrowserRun()
+    }
+  }
+
+  /** The browser is free: the first waiting check that still wants it takes it (one already running gives up its place). */
+  private nextBrowserRun(): void {
+    while (!this.browserBusy && this.browserQueue.length > 0) this.browserQueue.shift()!.run()
+  }
+
+  /** `waitForApp`: a timer run of a Playwright check waits for the app to listen; one by hand (run, Run now) does not. */
+  private async attempt(check: Check, waitForApp = false): Promise<CheckResult | undefined | typeof STARTING> {
+    if (check.playwright) return this.attemptPlaywright(check, waitForApp)
+    const own = check.url.startsWith('/')
+    const generation = this.generation
+    const traceId = this.newTrace()
     const atMs = this.now()
     const started = this.elapsed()
     const controller = new AbortController()
@@ -192,19 +302,30 @@ export class CheckRunner {
       clearTimeout(timer)
       this.inFlight.delete(controller)
     }
-    if (generation !== this.generation) return undefined
-    const list = this.results.get(check.name) ?? []
-    list.push(result)
-    if (list.length > this.keep) list.splice(0, list.length - this.keep)
-    this.results.set(check.name, list)
-    const failures = result.ok ? 0 : (this.streak.get(check.name) ?? 0) + 1
-    this.streak.set(check.name, failures)
-    try {
-      this.options.onResult?.(check, result, failures)
-    } catch {
-      // A listener's problem must not stop the checks.
+    return this.record(check, result, generation)
+  }
+
+  /**
+   * A run started by hand ("Run now"), outside the timer. Refused while a run of the same check is going on. A
+   * Playwright check waits its turn while another browser runs (`queued`). The result arrives like any other.
+   */
+  runNow(name: string): CheckRunStart {
+    const check = this.checks.find((c) => c.name === name)
+    if (!check) return { started: false, reason: `no check named "${name}"` }
+    if (this.running.has(name)) return { started: false, reason: 'a run of this check is going on' }
+    if (this.browserQueue.some((q) => q.name === name)) return { started: false, reason: 'it is already waiting for the browser' }
+    const running = this.running
+    const go = () => {
+      if (running.has(name)) return
+      running.add(name)
+      void this.attempt(check).finally(() => running.delete(name))
     }
-    return result
+    if (check.playwright && this.browserBusy) {
+      this.browserQueue.push({ name, run: go })
+      return { started: true, queued: true }
+    }
+    go()
+    return { started: true }
   }
 
   /** Starts the timers. A check whose previous run is still waiting for its answer is skipped, not stacked. */
@@ -219,8 +340,13 @@ export class CheckRunner {
       let retryPending = false
       const tick = () => {
         if (running.has(check.name)) return
+        // Waits for the browser; a check already waiting keeps its one place instead of taking another.
+        if (check.playwright && this.browserBusy) {
+          if (!this.browserQueue.some((q) => q.name === check.name)) this.browserQueue.push({ name: check.name, run: tick })
+          return
+        }
         running.add(check.name)
-        void this.attempt(check)
+        void this.attempt(check, true)
           .then((result) => {
             // The app is not up yet: do not make a check with a long interval wait a whole interval for its first
             // result. One retry at a time — the interval's own ticks must not each start a chain of them.
@@ -255,6 +381,7 @@ export class CheckRunner {
     for (const controller of this.inFlight) controller.abort()
     this.inFlight = new Set()
     this.running = new Set()
+    this.browserQueue = []
     this.startedAt = null
   }
 
@@ -262,7 +389,12 @@ export class CheckRunner {
     return this.checks.map((check) => {
       const history = this.results.get(check.name) ?? []
       const last = history.at(-1)
-      return { name: check.name, method: check.method, url: this.urlOf(check), everySeconds: check.everyMs / 1000, expect: check.expect, failures: this.streak.get(check.name) ?? 0, ...(last ? { last } : {}), history: [...history] }
+      return {
+        name: check.name, method: check.method, url: this.urlOf(check), everySeconds: check.everyMs / 1000, expect: check.expect, failures: this.streak.get(check.name) ?? 0,
+        ...(last ? { last } : {}), history: [...history],
+        ...(check.playwright ? { playwright: check.playwright } : {}), ...(this.running.has(check.name) ? { running: true as const } : {}),
+        ...(this.browserQueue.some((q) => q.name === check.name) ? { queued: true as const } : {}),
+      }
     })
   }
 }
