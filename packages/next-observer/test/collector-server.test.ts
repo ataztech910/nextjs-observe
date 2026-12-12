@@ -87,6 +87,33 @@ describe('collector: ingest from the real OTLP exporter + query API', () => {
     }
   })
 
+  it('tells the traces of its checks from real traffic: names the check, filters by traffic before the limit', async () => {
+    const mine = 'c'.repeat(32)
+    const real = 'd'.repeat(32)
+    const own = await startCollector({
+      port: 0,
+      uiDir: false,
+      checks: { list: () => [], isCheckTrace: (traceId) => traceId === mine, checkOf: (traceId) => (traceId === mine ? 'site tour' : undefined) },
+    })
+    try {
+      // The check's trace is the newer one: with limit=1 an unfiltered list would hold only it.
+      const span = (traceId: string, startMs: number) => ({ traceId, spanId: 'e'.repeat(16), name: 'GET /', kind: 2, startTimeUnixNano: `${startMs}000000`, endTimeUnixNano: `${startMs + 20}000000` })
+      await post(JSON.stringify({ resourceSpans: [{ resource: { attributes: [{ key: 'service.name', value: { stringValue: 'shop' } }] }, scopeSpans: [{ spans: [span(real, 1000), span(mine, 2000)] }] }] }), undefined, own.url)
+      const list = async (query: string) => {
+        const res = await fetch(`${own.url}/api/traces${query}`)
+        return { status: res.status, body: (await res.json()) as { traceId: string; check?: string }[] }
+      }
+      expect((await list('')).body.map((t) => [t.traceId, t.check])).toEqual([[mine, 'site tour'], [real, undefined]])
+      expect((await list('?traffic=real&limit=1')).body.map((t) => t.traceId)).toEqual([real])
+      expect((await list('?traffic=checks')).body.map((t) => t.traceId)).toEqual([mine])
+      expect((await list('?traffic=bots')).status).toBe(400)
+      expect(((await (await fetch(`${own.url}/api/traces/${mine}`)).json()) as { check?: string }).check).toBe('site tour')
+      expect(((await (await fetch(`${own.url}/api/traces/${real}`)).json()) as { check?: string }).check).toBeUndefined()
+    } finally {
+      await own.close()
+    }
+  })
+
   it('lists services with versions', async () => {
     const { body } = await get('/api/services')
     expect(body).toEqual([{ name: 'shop', versions: ['v2'], spanCount: 2, lastSeenMs: expect.any(Number), versionLastSeenMs: { v2: expect.any(Number) } }])

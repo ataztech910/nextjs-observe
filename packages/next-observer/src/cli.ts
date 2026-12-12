@@ -339,6 +339,7 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
       list: () => current.runner?.list() ?? [],
       // The previous runner's requests are still being exported for a few seconds after a reload — not traffic either.
       isCheckTrace: (traceId) => Boolean(current.runner?.isCheckTrace(traceId) || previous?.isCheckTrace(traceId)),
+      checkOf: (traceId) => current.runner?.checkOf(traceId) ?? previous?.checkOf(traceId),
       runNow: (name) => current.runner?.runNow(name) ?? { started: false, reason: `no check named "${name}"` },
       get anomalies() {
         return watch && current.runner ? () => watch.take() : undefined

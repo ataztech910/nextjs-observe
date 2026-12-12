@@ -60,6 +60,8 @@ export interface TraceFilter {
   toMs?: number
   /** Default 50. */
   limit?: number
+  /** Only traces this accepts (e.g. not the observer's own checks). */
+  keep?: (traceId: string) => boolean
 }
 
 export interface TraceSummary {
@@ -73,6 +75,8 @@ export interface TraceSummary {
   errorCount: number
   /** A request in this trace is a route's first one after a server start (StorageAdapter.isColdStart). */
   coldStart?: boolean
+  /** Started by one of the observer's checks (its name): synthetic traffic, not a user. Set by the API. */
+  check?: string
 }
 
 /** A span as /api/traces/:id returns it. */

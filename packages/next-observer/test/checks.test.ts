@@ -258,6 +258,10 @@ describe('CheckRunner against a real HTTP server', () => {
     expect(r.isCheckTrace(ok.traceId)).toBe(true)
     expect(r.isCheckTrace(failed.traceId)).toBe(true)
     expect(r.isCheckTrace('0'.repeat(32))).toBe(false)
+    // And which check each one was.
+    expect(r.checkOf(ok.traceId)).toBe('a')
+    expect(r.checkOf(failed.traceId)).toBe('gone')
+    expect(r.checkOf('0'.repeat(32))).toBeUndefined()
   })
 
   it('does not wait for an event stream to end', async () => {

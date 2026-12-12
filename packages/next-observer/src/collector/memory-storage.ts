@@ -102,6 +102,7 @@ export class MemoryStorage implements StorageAdapter {
   async queryTraces(filter: TraceFilter = {}): Promise<TraceSummary[]> {
     const result: TraceSummary[] = []
     for (const [traceId, spans] of this.byTrace) {
+      if (filter.keep && !filter.keep(traceId)) continue
       if (filter.service && !spans.some((s) => s.service === filter.service)) continue
       if (filter.operation && !spans.some((s) => (filter.exactOperation ? s.name === filter.operation : nameMatches(s.name, filter.operation!)))) continue
       const summary = summarize(traceId, spans)

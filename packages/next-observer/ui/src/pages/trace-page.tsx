@@ -68,6 +68,14 @@ export function TracePage() {
           subtitle={
             <>
               <span className="text-foreground tabular-nums">{formatDuration(layout.durationMs)}</span> · {layout.rows.length} spans · {traceId}
+              {trace.data.check && (
+                <>
+                  {' · '}
+                  <Link to="/checks" className="text-warning underline-offset-2 hover:underline" data-testid="trace-check" title="Synthetic traffic: started by one of the observer's checks">
+                    check run · {trace.data.check}
+                  </Link>
+                </>
+              )}
             </>
           }
         >
