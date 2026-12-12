@@ -22,6 +22,8 @@ export interface TraceSearch {
   operation?: string
   minDurationMs?: number
   hasError?: boolean
+  /** 'real': without the observer's own checks; 'checks': only theirs. */
+  traffic?: 'real' | 'checks'
 }
 
 async function get<T>(path: string): Promise<T> {
@@ -49,7 +51,7 @@ export const api = {
   health: () => get<{ status: string; spans: number }>('/health'),
   services: () => get<ServiceInfo[]>('/api/services'),
   traces: (search: TraceSearch & { exactOperation?: boolean; fromMs?: number; limit?: number }) => get<TraceSummary[]>(`/api/traces${query({ limit: 200, ...search })}`),
-  trace: (traceId: string) => get<{ traceId: string; spans: TraceSpan[] }>(`/api/traces/${traceId}`),
+  trace: (traceId: string) => get<{ traceId: string; spans: TraceSpan[]; check?: string }>(`/api/traces/${traceId}`),
   overview: (windowMs: number, service?: string, toMs?: number) => get<Overview>(`/api/overview${query({ windowMs, service, toMs, endExclusive: toMs === undefined ? undefined : true })}`),
   operation: (operation: string, windowMs: number, service?: string, toMs?: number) => get<OperationDetails>(`/api/operation${query({ operation, windowMs, service, toMs })}`),
   defects: (windowMs: number, service?: string) => get<Defect[]>(`/api/defects${query({ windowMs, service })}`),

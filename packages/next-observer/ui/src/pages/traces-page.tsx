@@ -36,6 +36,16 @@ export function TracesPage() {
             </option>
           ))}
         </select>
+        <select
+          aria-label="Traffic"
+          className="h-9 rounded-md border bg-card px-2 text-sm"
+          value={search.traffic ?? ''}
+          onChange={(e) => setSearch({ traffic: (e.target.value || undefined) as TraceSearch['traffic'] })}
+        >
+          <option value="">All traffic</option>
+          <option value="real">Real traffic</option>
+          <option value="checks">Checks (synthetic)</option>
+        </select>
         <Input
           aria-label="Operation"
           className="w-64"

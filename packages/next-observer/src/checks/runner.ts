@@ -99,7 +99,8 @@ export class CheckRunner {
   private readonly results = new Map<string, CheckResult[]>()
   /** Failed runs in a row per check — counted, not derived from the kept history, which is cut at `keep`. */
   private readonly streak = new Map<string, number>()
-  private readonly traces = new Set<string>()
+  /** Trace id → the check whose request or run started it. */
+  private readonly traces = new Map<string, string>()
   private running = new Set<string>()
   private inFlight = new Set<AbortController>()
   private timers: ReturnType<typeof setTimeout>[] = []
@@ -138,6 +139,11 @@ export class CheckRunner {
     return this.traces.has(traceId)
   }
 
+  /** The check whose request or run started this trace, if one of ours did. */
+  checkOf(traceId: string): string | undefined {
+    return this.traces.get(traceId)
+  }
+
   urlOf(check: Check): string {
     return check.url.startsWith('/') ? `${this.baseUrl}${check.url}` : check.url
   }
@@ -152,10 +158,10 @@ export class CheckRunner {
   }
 
   /** A trace id for one run, remembered so its spans are told from real traffic. */
-  private newTrace(): string {
+  private newTrace(check: Check): string {
     const traceId = randomBytes(16).toString('hex')
-    this.traces.add(traceId)
-    if (this.traces.size > REMEMBERED_TRACES) this.traces.delete(this.traces.values().next().value as string)
+    this.traces.set(traceId, check.name)
+    if (this.traces.size > REMEMBERED_TRACES) this.traces.delete(this.traces.keys().next().value as string)
     return traceId
   }
 
@@ -187,7 +193,7 @@ export class CheckRunner {
       // Marked as ours like every check request, so its spans are not taken for real traffic. Stopped with the run.
       const response = await this.fetch(this.baseUrl + '/', {
         method: 'GET', redirect: 'manual', signal: AbortSignal.any([signal, AbortSignal.timeout(APP_PROBE_MS)]),
-        headers: { traceparent: `00-${this.newTrace()}-${randomBytes(8).toString('hex')}-01`, [CHECK_HEADER]: encodeURIComponent(check.name) },
+        headers: { traceparent: `00-${this.newTrace(check)}-${randomBytes(8).toString('hex')}-01`, [CHECK_HEADER]: encodeURIComponent(check.name) },
       })
       void response.body?.cancel().catch(() => {})
       // An answer to an earlier start() says nothing about this one.
@@ -212,7 +218,7 @@ export class CheckRunner {
       if (waitForApp && !(await this.appListening(check, controller.signal, generation))) return generation === this.generation ? STARTING : undefined
       // Stopped or restarted while the app was asked: no browser for a runner that is gone.
       if (generation !== this.generation || controller.signal.aborted) return undefined
-      const traceId = this.newTrace()
+      const traceId = this.newTrace(check)
       const atMs = this.now()
       const started = this.elapsed()
       try {
@@ -246,7 +252,7 @@ export class CheckRunner {
     if (check.playwright) return this.attemptPlaywright(check, waitForApp)
     const own = check.url.startsWith('/')
     const generation = this.generation
-    const traceId = this.newTrace()
+    const traceId = this.newTrace(check)
     const atMs = this.now()
     const started = this.elapsed()
     const controller = new AbortController()

@@ -97,7 +97,7 @@ export interface CollectorOptions {
   /** How many investigations the observer starts on its own per period. Default 5 per 60 min. */
   budget?: InvestigationBudget
   /** Scheduled checks (observe.checks.ts) whose results /api/checks reports; absent → none configured. */
-  checks?: Pick<CheckRunner, 'list'> & Partial<Pick<CheckRunner, 'isCheckTrace' | 'runNow'>> & { /** Checks that keep failing, as anomalies; taken on the detector's timer. */ anomalies?: () => Anomaly[]; /** The thresholds behind `anomalies`, for the Checks page. */ rule?: CheckRule }
+  checks?: Pick<CheckRunner, 'list'> & Partial<Pick<CheckRunner, 'isCheckTrace' | 'checkOf' | 'runNow'>> & { /** Checks that keep failing, as anomalies; taken on the detector's timer. */ anomalies?: () => Anomaly[]; /** The thresholds behind `anomalies`, for the Checks page. */ rule?: CheckRule }
 }
 
 const REPLAY_EVENTS = 200
@@ -591,20 +591,25 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     }
     if (url.pathname === '/api/services') return send(res, 200, await storage.getServices())
     if (url.pathname === '/api/traces') {
-      return send(
-        res,
-        200,
-        await storage.queryTraces({
-          service: stringParam(q, 'service'),
-          operation: stringParam(q, 'operation'),
-          exactOperation: booleanParam(q, 'exactOperation'),
-          minDurationMs: numberParam(q, 'minDurationMs'),
-          hasError: booleanParam(q, 'hasError'),
-          fromMs: numberParam(q, 'fromMs'),
-          toMs: numberParam(q, 'toMs'),
-          limit: numberParam(q, 'limit'),
-        }),
-      )
+      // 'real': without the observer's own checks; 'checks': only theirs. The filter is applied before the limit.
+      const traffic = stringParam(q, 'traffic')
+      if (traffic !== undefined && traffic !== 'real' && traffic !== 'checks') throw new HttpError(400, 'traffic must be real or checks')
+      const checkOf = (traceId: string) => options.checks?.checkOf?.(traceId)
+      const traces = await storage.queryTraces({
+        keep: traffic === undefined ? undefined : (traceId) => (checkOf(traceId) !== undefined) === (traffic === 'checks'),
+        service: stringParam(q, 'service'),
+        operation: stringParam(q, 'operation'),
+        exactOperation: booleanParam(q, 'exactOperation'),
+        minDurationMs: numberParam(q, 'minDurationMs'),
+        hasError: booleanParam(q, 'hasError'),
+        fromMs: numberParam(q, 'fromMs'),
+        toMs: numberParam(q, 'toMs'),
+        limit: numberParam(q, 'limit'),
+      })
+      return send(res, 200, traces.map((t) => {
+        const check = checkOf(t.traceId)
+        return check === undefined ? t : { ...t, check }
+      }))
     }
     const traceMatch = url.pathname.match(/^\/api\/traces\/([0-9a-f]{32})$/)
     if (traceMatch) {
@@ -613,7 +618,8 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       // The UI marks the cold request: "671 ms" next to "18 ms" needs its explanation right there.
       const ids = new Set(spans.map((s) => s.spanId))
       const completeness = { historyComplete: storage.isHistoryComplete(), missingParentCount: spans.filter((s) => s.parentSpanId && !ids.has(s.parentSpanId)).length }
-      return send(res, 200, { traceId: traceMatch[1], completeness, spans: spans.map((s) => (storage.isColdStart(s) ? { ...s, coldStart: true } : s)) })
+      const check = options.checks?.checkOf?.(traceMatch[1])
+      return send(res, 200, { traceId: traceMatch[1], completeness, ...(check === undefined ? {} : { check }), spans: spans.map((s) => (storage.isColdStart(s) ? { ...s, coldStart: true } : s)) })
     }
     if (url.pathname === '/api/operations') {
       return send(

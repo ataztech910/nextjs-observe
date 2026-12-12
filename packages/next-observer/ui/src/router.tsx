@@ -34,6 +34,7 @@ function validateTraceSearch(search: Record<string, unknown>): TraceSearch {
     operation: text(search.operation),
     minDurationMs: Number.isFinite(minDurationMs) && minDurationMs > 0 ? minDurationMs : undefined,
     hasError: search.hasError === true || search.hasError === 'true' ? true : undefined,
+    traffic: search.traffic === 'real' || search.traffic === 'checks' ? search.traffic : undefined,
   }
 }
 

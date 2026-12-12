@@ -30,6 +30,11 @@ export function TracesTable({ traces, empty }: { traces: TraceSummary[] | undefi
                   {t.rootName}
                 </Link>
                 {t.coldStart && <ColdStartBadge />}
+                {t.check && (
+                  <span className="ml-2 rounded-md bg-warning/15 px-1.5 py-0.5 font-mono text-[11px] text-warning" data-testid="trace-check" title="Started by one of the observer's checks: synthetic traffic, not a user">
+                    check · {t.check}
+                  </span>
+                )}
                 <div className="font-mono text-xs text-muted-foreground">{t.traceId.slice(0, 16)}</div>
               </TableCell>
               <TableCell className="space-x-1">
