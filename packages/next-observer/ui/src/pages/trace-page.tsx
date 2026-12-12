@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { spanLabel } from '../../../src/collector/span-label'
-import { getRouteApi, Link } from '@tanstack/react-router'
+import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { api, type Histogram, type NormalizedSpan, type TraceSpan } from '@/api'
 import { ColdStartBadge } from '@/components/cold-start-badge'
@@ -11,6 +11,8 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Panel } from '@/components/dashboard/panel'
 import { tracePrompt } from '@/lib/agent-prompt'
+import { traceQuestion } from '@/lib/trace-question'
+import { Button } from '@/components/ui/button'
 import { criticalPath, rootSpan, selfTimes, standing, timeByOperation, wrongData } from '@/lib/trace-analysis'
 import { layoutWaterfall, formatDuration } from '@/lib/waterfall'
 
@@ -24,6 +26,7 @@ function serviceColor(service: string, services: string[]): string {
 
 export function TracePage() {
   const { traceId } = traceRoute.useParams()
+  const navigate = useNavigate()
   const trace = useQuery({ queryKey: ['trace', traceId], queryFn: () => api.trace(traceId) })
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
@@ -74,6 +77,18 @@ export function TracePage() {
               return tracePrompt({ traceId, spans: trace.data.spans, usual: h && h.total >= MIN_CALLS_TO_COMPARE ? { p50Ms: h.p50Ms, p95Ms: h.p95Ms, calls: h.total } : undefined })
             }}
           />
+          {/* The same trace to the observer's own agents: the chat opens and sends the question right away. */}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-testid="trace-investigate"
+            title="Ask the observer's AI agents about this trace in the chat"
+            disabled={trace.data.spans.length === 0}
+            onClick={() => void navigate({ to: '/chat', search: { ask: traceQuestion(traceId, trace.data.spans) } })}
+          >
+            Investigate
+          </Button>
         </PageHeader>
       </div>
 
