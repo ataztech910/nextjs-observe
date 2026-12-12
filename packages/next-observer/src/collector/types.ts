@@ -141,11 +141,11 @@ export interface StorageAdapter {
   insertSpans(spans: NormalizedSpan[]): Promise<void>
   /** Optional atomic deduplicating insert; returns only newly accepted spans for detector input. */
   insertSpansOnce?(spans: NormalizedSpan[]): Promise<NormalizedSpan[]>
-  queryTraces(filter: TraceFilter): Promise<TraceSummary[]>
+  queryTraces(filter?: TraceFilter): Promise<TraceSummary[]>
   getTrace(traceId: string): Promise<NormalizedSpan[]>
-  getOperationStats(filter: OperationFilter): Promise<OperationStats[]>
+  getOperationStats(filter?: OperationFilter): Promise<OperationStats[]>
   /** Most recently received first. */
-  querySpans(filter: SpanFilter): Promise<NormalizedSpan[]>
+  querySpans(filter?: SpanFilter): Promise<NormalizedSpan[]>
   getServices(): Promise<ServiceInfo[]>
   count(): Promise<number>
   /**

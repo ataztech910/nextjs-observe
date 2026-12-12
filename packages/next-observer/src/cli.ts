@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { PerformanceReports, RunCapture, MemoryStorage, startCollector, type Collector, type CollectorOptions } from './collector/index.js'
+import { PerformanceReports, RunCapture, MemoryStorage, startCollector, type Collector, type CollectorOptions, type SqliteStorage, type StorageAdapter } from './collector/index.js'
 import { seedDemo, startLiveDemo } from './debug/demo.js'
 import { detectPackageManager, init, installArgs, type InitChange, type PackageManager } from './init.js'
 import { CheckRunner } from './checks/runner.js'
@@ -32,6 +32,8 @@ export const HELP = `Usage:
   next-observer collector [--host <host>] [--port <n>] [--api-key <key>] [--ui-password <password>] [--demo]
       Start only the collector (e.g. on a server). Reads OBSERVE_HOST, OBSERVE_PORT, OBSERVE_API_KEY, OBSERVE_UI_PASSWORD.
       --api-key protects ingest (x-api-key); --ui-password protects the UI, API and chat (browser login).
+      --trace-db <file> (or OBSERVE_TRACE_DB) keeps traces on disk (SQLite), so they outlive a restart; without it they
+      live in memory. --trace-retention-days <n> (or OBSERVE_TRACE_RETENTION_DAYS, default 14) is how long they are kept.
       --semantic-db <file> enables semantic checkpoints: on a loopback collector, or with both --api-key and --ui-password.
       OBSERVE_SEMANTIC_REPLAY_URL sets the local application origin for replay links.
       --capture-dir <dir> (or OBSERVE_CAPTURE_DIR) enables local run archives and run APIs.
@@ -58,6 +60,8 @@ export interface CliArgs {
   uiPassword?: string
   captureDir?: string
   semanticDb?: string
+  traceDb?: string
+  traceRetentionDays?: number
   performanceReportDir?: string
   demo: boolean
   proxy: boolean
@@ -82,6 +86,8 @@ export function parseCliArgs(argv: string[], env: Env, cwd: string): CliArgs {
         'ui-password': { type: 'string' },
         'capture-dir': { type: 'string' },
         'semantic-db': { type: 'string' },
+        'trace-db': { type: 'string' },
+        'trace-retention-days': { type: 'string' },
         'performance-report-dir': { type: 'string' },
         demo: { type: 'boolean' },
         proxy: { type: 'boolean' },
@@ -100,6 +106,11 @@ export function parseCliArgs(argv: string[], env: Env, cwd: string): CliArgs {
   const port = Number(rawPort)
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new CliError(`invalid port "${rawPort}"`)
 
+  const traceDb = values['trace-db'] ?? env.OBSERVE_TRACE_DB
+  const rawRetention = values['trace-retention-days'] ?? env.OBSERVE_TRACE_RETENTION_DAYS
+  const traceRetentionDays = rawRetention === undefined ? undefined : Number(rawRetention)
+  if (traceRetentionDays !== undefined && !(traceRetentionDays > 0)) throw new CliError(`invalid trace retention "${rawRetention}": a positive number of days`)
+
   return {
     command,
     root: resolve(cwd, values.root ?? env.OBSERVE_ROOT ?? '.'),
@@ -110,6 +121,8 @@ export function parseCliArgs(argv: string[], env: Env, cwd: string): CliArgs {
     ...((values['capture-dir'] ?? env.OBSERVE_CAPTURE_DIR) ? { captureDir: resolve(cwd, (values['capture-dir'] ?? env.OBSERVE_CAPTURE_DIR)!) } : {}),
     ...((values['performance-report-dir'] ?? env.OBSERVE_PERFORMANCE_REPORT_DIR) ? { performanceReportDir: resolve(cwd, (values['performance-report-dir'] ?? env.OBSERVE_PERFORMANCE_REPORT_DIR)!) } : {}),
     ...(values['semantic-db'] ? { semanticDb: resolve(cwd, values['semantic-db']) } : {}),
+    ...(traceDb ? { traceDb: resolve(cwd, traceDb) } : {}),
+    ...(traceRetentionDays !== undefined ? { traceRetentionDays } : {}),
     demo: values.demo ?? false,
     proxy: values.proxy ?? false,
     nextArgs,
@@ -259,7 +272,7 @@ function agentsLine(builtIn: SpecialistSpec[], file: string, project: Specialist
   return `  agents     ${file}: ${own.join(', ')}${kept.length ? `; built-in: ${kept.join(', ')}` : ''}`
 }
 
-async function loadChat(storage: MemoryStorage, root: string, deps: CliDeps, fresh = false): Promise<{ chat: CollectorOptions['chat']; line: string; agents: string }> {
+async function loadChat(storage: StorageAdapter, root: string, deps: CliDeps, fresh = false): Promise<{ chat: CollectorOptions['chat']; line: string; agents: string }> {
   const agents = await (deps.loadAgents ?? (() => import('./agents/index.js')))()
   const project = await loadProjectSpecialists(root, agents, fresh)
   const specialists = agents.mergeSpecialists(agents.BUILT_IN_SPECIALISTS, project.specs)
@@ -301,7 +314,18 @@ function watchProjectFiles(root: string, onChange: (kind: 'checks' | 'agents') =
 }
 
 async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collector; chatLine: string; stop: () => Promise<void> }> {
-  const storage = new MemoryStorage()
+  // Loaded only when asked for, like the semantic store: node:sqlite prints an experimental warning when imported.
+  const traces = args.traceDb ? new (await import('./collector/sqlite-storage.js')).SqliteStorage(args.traceDb, { retentionDays: args.traceRetentionDays }) : undefined
+  const storage: StorageAdapter = traces ?? new MemoryStorage()
+  try {
+    return await startWith(storage, args, deps, traces)
+  } catch (error) {
+    traces?.close()
+    throw error
+  }
+}
+
+async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, traces: SqliteStorage | undefined): Promise<{ collector: Collector; chatLine: string; stop: () => Promise<void> }> {
   if (args.demo) await seedDemo(storage)
   const first = await loadChat(storage, args.root, deps)
   const chatLine = first.line
@@ -329,6 +353,7 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
   let previous: CheckRunner | undefined
   if (current.line) lines.push(current.line)
   if (args.demo) lines.push('  demo       "shop" scenario: v1 → v2 regression, inventory errors, catalog N+1, an error new in v2 — live v2 traffic every 2 s')
+  lines.push(traces ? `  traces     ${args.traceDb} · kept ${args.traceRetentionDays ?? 14} days` : '  traces     in memory, lost on restart (--trace-db <file> keeps them)')
   if (args.semanticDb) lines.push('  semantic   enabled · /semantic')
   const line = lines.join('\n')
   const taskWorkflow = args.semanticDb && deps.env.OBSERVE_TASK_WORKER_KEY ? (await import('./tasks/worker.js')).taskWorkflowConfig(deps.env) : undefined
@@ -393,7 +418,7 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
         stopWatching()
         stopDemo?.()
         current.runner?.stop()
-        try { await collector.close() } finally { semantic?.close() }
+        try { await collector.close() } finally { semantic?.close(); traces?.close() }
       },
     }
   } catch (error) {

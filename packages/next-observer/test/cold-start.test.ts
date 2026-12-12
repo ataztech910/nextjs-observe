@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { MemoryStorage, startCollector, type Collector, type NormalizedSpan } from '../src/collector/index.js'
 import { createAgentQueries } from '../src/debug/queries.js'
+import { SqliteStorage } from '../src/collector/sqlite-storage.js'
+import type { StorageAdapter } from '../src/collector/types.js'
+
+const stores: [string, () => StorageAdapter][] = [['memory', () => new MemoryStorage()], ['sqlite', () => new SqliteStorage(':memory:')]]
 
 const NOW = 1_800_000_000_000
 let seq = 0
@@ -26,9 +30,9 @@ function request(name: string, startTimeMs: number, durationMs: number, extra: {
   }
 }
 
-describe('MemoryStorage.isColdStart', () => {
+describe.each(stores)('%s storage: isColdStart', (_name, make) => {
   it('marks the first server span of each route per process instance', async () => {
-    const storage = new MemoryStorage()
+    const storage = make()
     const a1 = request('GET /a', NOW, 500, { instance: 'p1' })
     const a2 = request('GET /a', NOW + 1000, 15, { instance: 'p1' })
     const b1 = request('GET /b', NOW + 2000, 400, { instance: 'p1' })
@@ -38,7 +42,7 @@ describe('MemoryStorage.isColdStart', () => {
   })
 
   it('takes the earliest request when batches arrive out of order', async () => {
-    const storage = new MemoryStorage()
+    const storage = make()
     const later = request('GET /a', NOW + 1000, 15, { instance: 'p1' })
     const earlier = request('GET /a', NOW, 500, { instance: 'p1' })
     await storage.insertSpans([later])
@@ -46,14 +50,25 @@ describe('MemoryStorage.isColdStart', () => {
     expect([storage.isColdStart(earlier), storage.isColdStart(later)]).toEqual([true, false])
   })
 
+  it('marks one span, not every span of the first trace', async () => {
+    const storage = make()
+    const first = request('GET /a', NOW, 500, { instance: 'p1' })
+    // A second request to the route inside the same trace (a redirect followed on the server, say).
+    const again = { ...request('GET /a', NOW + 600, 20, { instance: 'p1' }), traceId: first.traceId }
+    await storage.insertSpans([first, again])
+    expect([storage.isColdStart(first), storage.isColdStart(again)]).toEqual([true, false])
+  })
+
   it('never marks spans without service.instance.id (other OTel sources, old next-observe) or non-server spans', async () => {
-    const storage = new MemoryStorage()
+    const storage = make()
     const noInstance = request('GET /a', NOW, 500)
     const internal = request('chargePayment', NOW, 500, { instance: 'p1', kind: 'internal' })
     await storage.insertSpans([noInstance, internal])
     expect([storage.isColdStart(noInstance), storage.isColdStart(internal)]).toEqual([false, false])
   })
+})
 
+describe('MemoryStorage.isColdStart', () => {
   it('keeps the mark after eviction, so the next request never becomes "cold"', async () => {
     const storage = new MemoryStorage({ maxSpans: 1 })
     const first = request('GET /a', NOW, 500, { instance: 'p1' })
