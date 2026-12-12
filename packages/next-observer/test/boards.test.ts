@@ -1,0 +1,219 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { blockFromCard } from '../src/boards/pin.js'
+import { fetchSource } from '../src/boards/sources.js'
+import { BoardError, makeBlock, place, refreshMs, validBlock, type Block } from '../src/boards/spec.js'
+import { SqliteBoardStore } from '../src/boards/sqlite-store.js'
+import { Boards, KEPT_VERSIONS, MemoryBoardStore, type BoardStore } from '../src/boards/store.js'
+import type { EvidenceCard } from '../src/collector/chat.js'
+import { pinnableCard } from '../src/boards/pin.js'
+import { MemoryStorage } from '../src/collector/memory-storage.js'
+import type { NormalizedSpan } from '../src/collector/types.js'
+
+const NOW = 1_800_000_000_000
+const MIN = 60_000
+let seq = 0
+function span(o: Partial<NormalizedSpan> = {}): NormalizedSpan {
+  seq++
+  return {
+    traceId: seq.toString(16).padStart(32, '0'), spanId: seq.toString(16).padStart(16, '0'), parentSpanId: null,
+    name: 'GET /api/markets', kind: 'server', service: 'shop', serviceVersion: 'v1', scope: null, startTimeMs: NOW - MIN,
+    durationMs: 100, status: 'unset', statusMessage: null, attributes: {}, resource: {}, events: [], ...o,
+  }
+}
+const at = (block: Pick<Block, 'layout'>) => block.layout
+const operation = { kind: 'operation', operation: 'GET /api/markets', window: '1h', metric: 'p95' } as const
+
+describe('board spec', () => {
+  it('gives a block its default view and the first free place, left to right, then the next row', () => {
+    const blocks: Block[] = []
+    for (let i = 0; i < 5; i++) blocks.push(makeBlock({ title: `p95 ${i}`, source: operation }, blocks, `b-${i}`))
+    expect(blocks.map((b) => b.view)).toEqual(['stat', 'stat', 'stat', 'stat', 'stat'])
+    expect(blocks.map(at)).toEqual([
+      { x: 0, y: 0, w: 3, h: 2 }, { x: 3, y: 0, w: 3, h: 2 }, { x: 6, y: 0, w: 3, h: 2 }, { x: 9, y: 0, w: 3, h: 2 }, { x: 0, y: 2, w: 3, h: 2 },
+    ])
+    // A wide block does not squeeze into the gap after the fifth one.
+    expect(place(blocks, { w: 12, h: 3 })).toEqual({ x: 0, y: 4, w: 12, h: 3 })
+    expect(place(blocks, { w: 9, h: 1 })).toEqual({ x: 3, y: 2, w: 9, h: 1 })
+    // Room above a block lower down is free; a tall block that would reach into it is not.
+    const low = [{ layout: { x: 0, y: 5, w: 12, h: 1 } }]
+    expect(place(low, { w: 3, h: 1 })).toEqual({ x: 0, y: 0, w: 3, h: 1 })
+    expect(place(low, { w: 3, h: 6 })).toEqual({ x: 0, y: 6, w: 3, h: 6 })
+    // Nothing free down to the last row: a 400 that says so, not a crash.
+    const full = [{ layout: { x: 0, y: 0, w: 12, h: 24 } }, ...Array.from({ length: 8 }, (_, i) => ({ layout: { x: 0, y: 24 + i * 24, w: 12, h: 24 } }))]
+    expect(() => place(full, { w: 1, h: 1 })).toThrow(expect.objectContaining({ status: 400, message: expect.stringContaining('the board is full') }))
+  })
+
+  it('refuses a view the source cannot be shown as, a block outside the 12 columns, and unknown fields', () => {
+    expect(() => makeBlock({ title: 'x', source: operation, view: 'table' }, [], 'b-1')).toThrow('shown as stat, not table')
+    expect(() => makeBlock({ title: 'x', source: operation, layout: { x: 10, y: 0, w: 3, h: 1 } }, [], 'b-1')).toThrow('12 columns')
+    expect(() => makeBlock({ title: 'x', source: { ...operation, sql: 'DROP TABLE spans' } }, [], 'b-1')).toThrow(BoardError)
+    expect(() => makeBlock({ title: 'x', source: { ...operation, window: '30d' } }, [], 'b-1')).toThrow(BoardError)
+    expect(() => validBlock({ id: 'b-1', title: 'x', source: operation, view: 'stat', layout: { x: 0, y: 0, w: 3, h: 2 }, style: { accent: 'pink' } })).toThrow(BoardError)
+  })
+
+  it('refreshes a short window often and a long one rarely', () => {
+    expect([refreshMs('15m'), refreshMs('1h'), refreshMs('24h'), refreshMs('7d'), refreshMs(undefined)]).toEqual([15_000, 15_000, 60_000, 300_000, 15_000])
+  })
+})
+
+let dir: string | undefined
+afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = undefined })
+const stores: [string, () => BoardStore][] = [
+  ['memory', () => new MemoryBoardStore()],
+  ['sqlite', () => new SqliteBoardStore(':memory:')],
+]
+
+describe.each(stores)('%s board store', (_name, make) => {
+  it('creates, lists newest first, changes and deletes boards', () => {
+    let clock = NOW
+    const boards = new Boards(make(), () => clock++)
+    const first = boards.create({ title: 'Markets' })
+    const second = boards.create({ title: 'Checks', description: 'what the robots see' })
+    expect(boards.list().map((b) => b.title)).toEqual(['Checks', 'Markets'])
+    const { board, added } = boards.change(first.id, { action: 'add', blocks: [{ title: 'p95', source: operation }, { title: 'Note', source: { kind: 'note', text: 'hello' } }] })
+    expect(added).toHaveLength(2)
+    expect(board.version).toBe(2)
+    expect(boards.list()[0]).toMatchObject({ id: first.id, blocks: 2 })
+    const renamed = boards.change(first.id, { action: 'rename', title: 'Market health' }, 2).board
+    expect(renamed).toMatchObject({ title: 'Market health', version: 3 })
+    const moved = boards.change(first.id, { action: 'update', id: added[0], patch: { layout: { x: 6, y: 0, w: 6, h: 3 }, style: { size: 'XL', accent: 'red' } } }).board
+    expect(moved.blocks[0]).toMatchObject({ layout: { x: 6, y: 0, w: 6, h: 3 }, style: { size: 'XL', accent: 'red' } })
+    expect(boards.change(first.id, { action: 'theme', theme: { scale: 'L' } }).board.theme).toEqual({ mode: 'auto', density: 'comfortable', scale: 'L' })
+    expect(boards.change(first.id, { action: 'remove', ids: [added[1]] }).board.blocks.map((b) => b.id)).toEqual([added[0]])
+    expect(boards.store.versions(first.id).map((b) => b.version)).toEqual([6, 5, 4, 3, 2, 1])
+    boards.remove(second.id)
+    expect(() => boards.get(second.id)).toThrow('board not found')
+    expect(boards.store.versions(second.id)).toEqual([])
+  })
+
+  it('refuses a change made on an older version, a block that is not there, and a new id', () => {
+    const boards = new Boards(make())
+    const board = boards.create({ title: 'B' })
+    const { added } = boards.change(board.id, { action: 'add', blocks: [{ title: 'p95', source: operation }] })
+    expect(() => boards.change(board.id, { action: 'rename', title: 'C' }, 1)).toThrow(expect.objectContaining({ status: 409 }))
+    expect(() => boards.change(board.id, { action: 'remove', ids: ['b-nope'] })).toThrow(expect.objectContaining({ status: 404 }))
+    expect(() => boards.change(board.id, { action: 'update', id: added[0], patch: { id: 'b-other' } })).toThrow('keeps its id')
+    expect(() => boards.change(board.id, { action: 'update', id: added[0], patch: { view: 'table' } })).toThrow('shown as stat')
+    expect(() => boards.change(board.id, { action: 'paint', color: 'pink' })).toThrow(expect.objectContaining({ status: 400 }))
+    expect(() => boards.create({ title: '' })).toThrow(expect.objectContaining({ status: 400 }))
+    expect(boards.get(board.id).version).toBe(2)
+  })
+
+  it('holds at most 24 blocks and keeps the last versions only', () => {
+    const boards = new Boards(make())
+    const board = boards.create({ title: 'Full' })
+    boards.change(board.id, { action: 'add', blocks: Array.from({ length: 24 }, (_, i) => ({ title: `n${i}`, source: { kind: 'note', text: 'x' } })) })
+    expect(() => boards.change(board.id, { action: 'add', blocks: [{ title: 'one more', source: { kind: 'note', text: 'x' } }] })).toThrow('at most 24')
+    for (let i = 0; i < KEPT_VERSIONS + 5; i++) boards.change(board.id, { action: 'rename', title: `Full ${i}` })
+    const versions = boards.store.versions(board.id)
+    expect(versions).toHaveLength(KEPT_VERSIONS)
+    expect(versions[0].version).toBe(KEPT_VERSIONS + 7)
+  })
+})
+
+describe('SqliteBoardStore', () => {
+  it('keeps boards and their versions across a restart', () => {
+    dir = mkdtempSync(join(tmpdir(), 'observer-boards-'))
+    const path = join(dir, 'traces.sqlite')
+    const first = new SqliteBoardStore(path)
+    const boards = new Boards(first)
+    const board = boards.create({ title: 'Kept' })
+    boards.change(board.id, { action: 'add', blocks: [{ title: 'p95', source: operation }] })
+    first.close()
+    const again = new Boards(new SqliteBoardStore(path))
+    expect(again.get(board.id)).toMatchObject({ title: 'Kept', version: 2, blocks: [{ title: 'p95', view: 'stat' }] })
+    expect(again.store.versions(board.id).map((b) => b.version)).toEqual([2, 1])
+    again.store.close?.()
+  })
+})
+
+describe('block sources', () => {
+  async function seeded() {
+    const storage = new MemoryStorage()
+    await storage.insertSpans([
+      // the last hour: 10 calls, p95 1000, 2 errors
+      ...Array.from({ length: 10 }, (_, i) => span({ durationMs: (i + 1) * 100, status: i < 2 ? 'error' : 'unset', startTimeMs: NOW - 30 * MIN, statusMessage: i < 2 ? 'db timeout' : null })),
+      // the hour before: 4 calls, all 50 ms
+      ...Array.from({ length: 4 }, () => span({ durationMs: 50, startTimeMs: NOW - 90 * MIN })),
+      // a neighbour whose name contains the block's operation must not count
+      span({ name: 'GET /api/markets/[slug]', durationMs: 9000, startTimeMs: NOW - 10 * MIN }),
+      span({ name: 'POST /api/checkout', service: 'payments', durationMs: 20, startTimeMs: NOW - 5 * MIN, status: 'error', statusMessage: 'card declined' }),
+      span({ name: 'GET /old', service: 'legacy', startTimeMs: NOW - 10 * MIN }),
+    ])
+    return storage
+  }
+  const ctx = (storage: MemoryStorage, extra = {}) => ({ storage, now: () => NOW, ...extra })
+
+  it('gives one operation’s number for the window and the window before it, without operations that only share the name', async () => {
+    const storage = await seeded()
+    expect(await fetchSource(operation, ctx(storage))).toEqual({ kind: 'operation', metric: 'p95', unit: 'ms', value: 1000, previous: 50, count: 10 })
+    expect(await fetchSource({ ...operation, metric: 'errorRate' }, ctx(storage))).toMatchObject({ unit: 'ratio', value: 0.2, previous: 0 })
+    expect(await fetchSource({ ...operation, metric: 'count', window: '15m' }, ctx(storage))).toMatchObject({ unit: 'count', value: null, count: 0 })
+  })
+
+  it('lists operations by what is asked, errors of the block’s own operation, and traces by traffic', async () => {
+    const storage = await seeded()
+    const ops = await fetchSource({ kind: 'operations', window: '1h', sort: 'p95', limit: 2 }, ctx(storage))
+    expect(ops.kind === 'operations' && ops.rows.map((r) => r.operation)).toEqual(['GET /api/markets/[slug]', 'GET /api/markets'])
+    const errors = await fetchSource({ kind: 'errors', operation: 'POST /api/checkout', window: '1h', limit: 10 }, ctx(storage))
+    expect(errors).toMatchObject({ kind: 'errors', rows: [{ operation: 'POST /api/checkout', errors: 1, message: 'card declined' }] })
+    // Nothing failing under this name: an empty block, not other operations' errors.
+    expect(await fetchSource({ kind: 'errors', operation: 'GET /old', window: '1h', limit: 10 }, ctx(storage))).toEqual({ kind: 'errors', rows: [] })
+    const checkTrace = (await storage.queryTraces({ service: 'legacy' }))[0].traceId
+    const checkOf = (traceId: string) => (traceId === checkTrace ? 'home page' : undefined)
+    const synthetic = await fetchSource({ kind: 'traces', window: '1h', traffic: 'checks', limit: 10 }, ctx(storage, { checkOf }))
+    expect(synthetic).toMatchObject({ kind: 'traces', rows: [{ traceId: checkTrace, check: 'home page' }] })
+    const real = await fetchSource({ kind: 'traces', window: '1h', traffic: 'real', limit: 50 }, ctx(storage, { checkOf }))
+    expect(real.kind === 'traces' && real.rows.some((r) => r.traceId === checkTrace)).toBe(false)
+  })
+
+  it('reports checks, silent services and notes', async () => {
+    const storage = await seeded()
+    await storage.insertSpans([span({ service: 'quiet', startTimeMs: NOW - 30_000 })])
+    const checks = () => [
+      { name: 'home', method: 'GET', url: '/', everySeconds: 60, expect: {}, failures: 0, history: [{ atMs: NOW - 1000, ok: true, durationMs: 5 }], last: { atMs: NOW - 1000, ok: true, durationMs: 5 } },
+      { name: 'login', method: 'GET', url: '/login', everySeconds: 60, expect: {}, failures: 2, history: [{ atMs: NOW - 2000, ok: false, durationMs: 5 }, { atMs: NOW - 1000, ok: false, durationMs: 5 }], last: { atMs: NOW - 1000, ok: false, durationMs: 5 }, running: true as const },
+      { name: 'never', method: 'GET', url: '/x', everySeconds: 60, expect: {}, failures: 0, history: [] },
+    ]
+    expect(await fetchSource({ kind: 'checks', names: ['login', 'never'] }, ctx(storage, { checks }))).toEqual({
+      kind: 'checks', rows: [
+        { name: 'login', ok: false, failures: 2, running: true, lastAtMs: NOW - 1000, history: [false, false] },
+        { name: 'never', ok: null, failures: 0, running: false, lastAtMs: null, history: [] },
+      ],
+    })
+    const services = await fetchSource({ kind: 'services' }, ctx(storage))
+    expect(services.kind === 'services' && services.rows.map((s) => [s.name, s.silent])).toEqual([['legacy', true], ['payments', true], ['quiet', false], ['shop', true]])
+    expect(await fetchSource({ kind: 'note', text: 'Deploys on Fridays' }, ctx(storage))).toEqual({ kind: 'note', text: 'Deploys on Fridays' })
+  })
+})
+
+describe('pin to board', () => {
+  const version = { version: 'v1', count: 1, p50Ms: 1, p95Ms: 1, errorRate: 0 }
+  const cards: EvidenceCard[] = [
+    { kind: 'regression', service: 'shop', operation: 'GET /a', from: version, to: { ...version, version: 'v2' }, p95Ratio: 3, errorRateDelta: 0 },
+    { kind: 'errors', service: 'shop', operation: 'GET /a', errorRate: 0.3, errors: 3, message: 'boom', traceIds: [] },
+    { kind: 'n-plus-one', traceId: 'a'.repeat(32), parent: 'GET /a', operation: 'db.query', count: 12, totalMs: 340.4 },
+    { kind: 'hotspot', traceId: 'b'.repeat(32), operation: 'render', selfMs: 900, traceMs: 1000, codeFile: 'app/page.tsx' },
+    { kind: 'silent', service: 'shop', lastSpanSecondsAgo: 300 },
+    { kind: 'wrong-data', service: 'shop', operation: 'GET /a', versions: [] },
+    { kind: 'traces', label: 'Slow checkouts', traces: [] },
+  ]
+
+  it('turns every kind of card into a valid live block', () => {
+    const blocks = cards.map((card, i) => makeBlock(blockFromCard(pinnableCard.parse(card)), [], `b-${i}`))
+    expect(blocks.map((b) => `${b.source.kind}/${b.view}`)).toEqual(['versions/table', 'errors/list', 'note/text', 'note/text', 'services/status', 'versions/table', 'traces/table'])
+    expect(blocks[1].source).toEqual({ kind: 'errors', service: 'shop', operation: 'GET /a', window: '24h', limit: 10 })
+    expect(blocks[2].source).toMatchObject({ kind: 'note', text: expect.stringContaining(`/traces/${'a'.repeat(32)}`) })
+  })
+
+  it('cuts a long title to fit, and refuses names longer than a block may hold', () => {
+    const long = 'GET /api/' + 'x'.repeat(191)
+    const block = makeBlock(blockFromCard(pinnableCard.parse({ kind: 'errors', service: 'shop', operation: long })), [], 'b-1')
+    expect(block.title).toHaveLength(200)
+    expect(block.title.endsWith('…')).toBe(true)
+    expect(pinnableCard.safeParse({ kind: 'errors', service: 'shop', operation: 'x'.repeat(201) }).success).toBe(false)
+  })
+})

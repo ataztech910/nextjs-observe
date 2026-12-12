@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest'
+import { makeBlock, type Block } from '../src/boards/spec.js'
+import { delta, effectiveSize, formatValue, gridPlace, noteBlock, noteParts, operationBlock, PRESETS } from '../ui/src/lib/boards.js'
+
+const stat = (unit: 'ms' | 'ratio' | 'count', value: number | null, previous: number | null) => ({ kind: 'operation' as const, metric: 'p95' as const, unit, value, previous, count: 1 })
+
+describe('a block, as the board shows it', () => {
+  it('formats durations, rates and counts, and a missing number as a dash', () => {
+    expect([formatValue('ms', 1250), formatValue('ratio', 0.1234), formatValue('count', 12345), formatValue('ms', null)]).toEqual(['1.25s', '12.3%', '12,345', '—'])
+  })
+
+  it('calls slower and more errors worse, faster better, and gives a count no verdict', () => {
+    expect(delta(stat('ms', 300, 200))).toEqual({ text: '+50%', worse: true })
+    expect(delta(stat('ms', 100, 200))).toEqual({ text: '-50%', worse: false })
+    expect(delta(stat('ratio', 0.15, 0.05))).toEqual({ text: '+10 pp', worse: true })
+    expect(delta(stat('ratio', 0.05, 0.05))).toEqual({ text: '±0 pp', worse: null })
+    expect(delta(stat('count', 300, 200))).toEqual({ text: '+50%', worse: null })
+    expect(delta(stat('ms', 300, null))).toBeNull()
+    expect(delta(stat('ms', 300, 0))).toBeNull()
+    expect(delta(stat('ms', null, 200))).toBeNull()
+  })
+
+  it('shifts a block’s size by the board’s scale, within S…XL', () => {
+    const block = (size?: 'S' | 'M' | 'L' | 'XL') => ({ style: size ? { size } : undefined }) as Pick<Block, 'style'>
+    expect([effectiveSize(block(), 'M'), effectiveSize(block(), 'L'), effectiveSize(block('XL'), 'XL'), effectiveSize(block('S'), 'S'), effectiveSize(block('L'), 'S')]).toEqual(['M', 'L', 'XL', 'S', 'M'])
+  })
+
+  it('places a block on the 12-column grid by its layout', () => {
+    expect(gridPlace({ x: 3, y: 2, w: 6, h: 4 })).toEqual({ '--col': '4 / span 6', '--row': '3 / span 4' })
+  })
+
+  it('links the trace a pinned finding names, and only a trace path', () => {
+    const id = 'e3'.repeat(16)
+    expect(noteParts(`render took 900 of 1000 ms — /traces/${id}`)).toEqual([{ text: 'render took 900 of 1000 ms — ' }, { traceId: id }])
+    expect(noteParts('see /traces/abc and https://evil.example/traces/x')).toEqual([{ text: 'see /traces/abc and https://evil.example/traces/x' }])
+  })
+
+  it('offers only blocks the observer accepts', () => {
+    for (const { block } of PRESETS) expect(() => makeBlock(block, [], 'b-1')).not.toThrow()
+    expect(makeBlock(operationBlock('GET /api/markets', 'errorRate'), [], 'b-1')).toMatchObject({ title: 'Error rate · GET /api/markets', view: 'stat' })
+    expect(makeBlock(noteBlock('Deploys on Fridays'), [], 'b-1')).toMatchObject({ view: 'text', source: { kind: 'note', text: 'Deploys on Fridays' } })
+  })
+})

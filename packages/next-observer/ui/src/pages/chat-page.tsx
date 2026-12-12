@@ -5,6 +5,7 @@ import { api, type ChatEvent } from '@/api'
 import { AnomalyView } from '@/components/chat/anomaly-view'
 import { CopyPrompt } from '@/components/copy-prompt'
 import { EvidenceCardView } from '@/components/chat/evidence-cards'
+import { PinToBoard } from '@/components/boards/pin-to-board'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -197,7 +198,10 @@ function TurnView({ turn, onStop }: { turn: Turn; onStop: () => void }) {
             {cards.length > 0 && (
               <div className="grid gap-2 sm:grid-cols-2" data-testid="chat-cards">
                 {cards.map((card, i) => (
-                  <EvidenceCardView key={i} card={card} />
+                  <div key={i} className="space-y-1">
+                    <EvidenceCardView card={card} />
+                    <PinToBoard card={card} />
+                  </div>
                 ))}
               </div>
             )}

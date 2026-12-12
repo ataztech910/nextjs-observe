@@ -84,6 +84,13 @@ and filtered apart (**Traffic**), and what the observer's own check runs record 
 
 ![A semantic session: the pages a visitor opened, in order, with replay](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/semantic.png)
 
+**Boards** — live pages of blocks: a number for one operation with its change against the window before, the slowest
+operations, errors, versions side by side, recent traces, checks, services, notes. Every block keeps its question and
+asks it again on its own (every 15 s for the last hour, less often for a day or a week). **Pin to board** under any
+card an investigation finds turns it into such a block; **Add block** offers the common ones. With `--trace-db` boards
+are kept in the same file and outlive a restart. Building and styling boards from the chat, a draggable grid, sharing
+and alerts follow (docs/specs/boards.md).
+
 **One operation up close** — its latency distribution, and a note when the calls fall into two clearly separate speeds
 (a fast and a slow path, or the version before and after a deployment).
 
