@@ -5,7 +5,7 @@ import { api, type CheckRule, type CheckStatus, type PlaywrightTestResult } from
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { agoWords, checkQuestion, checkState, everyWords, expectWords, finishedAtMs, passedWords, sortChecks, summaryWords, traceWorthOpening, type CheckState } from '@/lib/checks'
+import { agoWords, checkBadge, checkQuestion, everyWords, expectWords, finishedAtMs, passedWords, sortChecks, summaryWords, traceWorthOpening, type CheckBadge } from '@/lib/checks'
 
 const REFRESH_MS = 2000
 
@@ -25,9 +25,11 @@ function testsWords(tests: PlaywrightTestResult[]): string {
 }
 
 // Red only for what is down now; a check that fails now and then is amber, like slow spans elsewhere.
-const TONE: Record<CheckState, { label: string; badge: string }> = {
+const TONE: Record<CheckBadge, { label: string; badge: string }> = {
   failing: { label: 'failing', badge: 'bg-destructive/15 text-destructive' },
   unreliable: { label: 'unreliable', badge: 'bg-warning/15 text-warning' },
+  // Its latest run failed, once: amber like "unreliable" — not red (one failure is not an incident), not "passing".
+  'failed-once': { label: 'failed once', badge: 'bg-warning/15 text-warning' },
   passing: { label: 'passing', badge: 'bg-signal/15 text-signal' },
   waiting: { label: 'waiting', badge: 'bg-muted text-muted-foreground' },
 }
@@ -83,7 +85,7 @@ export function ChecksPage() {
 
 function CheckCard({ check: c, all, rule, clock }: { check: CheckStatus; all: CheckStatus[]; rule: CheckRule | undefined; clock: { nowMs: number; receivedAtMs: number } }) {
   const navigate = useNavigate()
-  const state = checkState(c, rule)
+  const state = checkBadge(c, rule)
   const tone = TONE[state]
   const peak = Math.max(1, ...c.history.map((r) => r.durationMs))
   const trace = traceWorthOpening(c, rule)
