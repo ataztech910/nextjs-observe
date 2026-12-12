@@ -44,6 +44,11 @@ export class SemanticStore {
         app TEXT NOT NULL, session TEXT NOT NULL, browser TEXT NOT NULL,
         PRIMARY KEY (app, session)
       );
+      -- Sessions that were not a person. 'automated': the browser said it is driven by automation (navigator.webdriver).
+      CREATE TABLE IF NOT EXISTS semantic_session_sources (
+        app TEXT NOT NULL, session TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('automated')),
+        PRIMARY KEY (app, session)
+      );
     `)
     this.jobs = new SemanticTaskJobs(this.db)
     this.product = new SemanticFeedbackStore(this.db, (app, session, id) => this.read(app, session, id))
@@ -51,8 +56,8 @@ export class SemanticStore {
 
   close() { this.db.close() }
 
-  append(raw: string, browser?: string): SemanticCheckpoint {
-    if (browser !== undefined && !/^[0-9a-f]{64}$/.test(browser)) throw new CaptureError(400, 'invalid browser identifier')
+  /** A checkpoint validated as `append` would, without storing it. */
+  parse(raw: string): SemanticCheckpoint {
     if (Buffer.byteLength(raw) > MAX_CHECKPOINT_BYTES) throw new CaptureError(413, 'semantic checkpoint exceeds 64 KiB')
     let input: unknown
     try { input = JSON.parse(raw) } catch { throw new CaptureError(400, 'invalid semantic JSON') }
@@ -72,6 +77,13 @@ export class SemanticStore {
         parent = ancestor.parentId
       }
     }
+    return value
+  }
+
+  /** `automated`: the browser that recorded it is driven by automation — the session is kept, marked as not a person. */
+  append(raw: string, browser?: string, automated = false): SemanticCheckpoint {
+    if (browser !== undefined && !/^[0-9a-f]{64}$/.test(browser)) throw new CaptureError(400, 'invalid browser identifier')
+    const value = this.parse(raw)
 
     this.db.exec('BEGIN IMMEDIATE')
     try {
@@ -89,6 +101,10 @@ export class SemanticStore {
       if (browser !== undefined) {
         this.db.prepare(`INSERT INTO semantic_session_browsers VALUES (?, ?, ?)
           ON CONFLICT (app, session) DO NOTHING`).run(value.app, value.sessionId, browser)
+      }
+      if (automated) {
+        this.db.prepare(`INSERT INTO semantic_session_sources VALUES (?, ?, 'automated')
+          ON CONFLICT (app, session) DO NOTHING`).run(value.app, value.sessionId)
       }
       this.db.exec('COMMIT')
       return value
@@ -166,8 +182,9 @@ export class SemanticStore {
       FROM semantic_checkpoints GROUP BY app, session ORDER BY updatedAt DESC, app, session LIMIT 50 OFFSET ?`).all(offset) as unknown as SemanticSession[]
   }
 
-  sessionIndex({ offset, app, session, since, query }: {
-    offset: number; app?: string; session?: string; since?: number; query?: string
+  /** `traffic`: 'people' — sessions without a source mark; 'automated' — the ones an automated browser recorded. */
+  sessionIndex({ offset, app, session, since, query, traffic }: {
+    offset: number; app?: string; session?: string; since?: number; query?: string; traffic?: 'people' | 'automated'
   }): { sessions: SemanticSessionSummary[]; nextOffset: number | null } {
     const term = query?.toLowerCase() || null
     const rows = this.db.prepare(`
@@ -176,6 +193,8 @@ export class SemanticStore {
           min(source.timestamp) AS startedAt, max(source.timestamp) AS updatedAt
         FROM semantic_checkpoints source
         WHERE (? IS NULL OR source.app = ?) AND (? IS NULL OR source.session = ?)
+          AND (? IS NULL OR (? = 'automated') = EXISTS (SELECT 1 FROM semantic_session_sources origin
+            WHERE origin.app = source.app AND origin.session = source.session))
         GROUP BY source.app, source.session
         HAVING max(source.timestamp) >= ? AND (
           ? IS NULL OR semantic_contains(source.session, ?) OR EXISTS (
@@ -196,9 +215,11 @@ export class SemanticStore {
         (SELECT id FROM semantic_checkpoints
           WHERE app = recent.app AND session = recent.session ORDER BY seq DESC LIMIT 1) AS latestCheckpointId,
         (SELECT count(*) FROM semantic_feedback WHERE json_extract(body, '$.app') = recent.app
-          AND json_extract(body, '$.sessionId') = recent.session) AS feedbackCount
-      FROM recent ORDER BY recent.updatedAt DESC, recent.app, recent.session
-    `).all(app ?? null, app ?? null, session ?? null, session ?? null, since ?? 0, term, term, term, term, offset)
+          AND json_extract(body, '$.sessionId') = recent.session) AS feedbackCount,
+        origin.kind AS source
+      FROM recent LEFT JOIN semantic_session_sources origin ON origin.app = recent.app AND origin.session = recent.session
+      ORDER BY recent.updatedAt DESC, recent.app, recent.session
+    `).all(app ?? null, app ?? null, session ?? null, session ?? null, traffic ?? null, traffic ?? null, since ?? 0, term, term, term, term, offset)
     const sessions = rows.slice(0, 50) as unknown as SemanticSessionSummary[]
     return { sessions, nextOffset: rows.length > sessions.length ? offset + sessions.length : null }
   }
