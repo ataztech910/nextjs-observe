@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { PerformanceReports, RunCapture, MemoryStorage, startCollector, type Collector, type CollectorOptions, type SqliteStorage, type StorageAdapter } from './collector/index.js'
 import { seedDemo, startLiveDemo } from './debug/demo.js'
+import { Boards, MemoryBoardStore, type BoardStore } from './boards/store.js'
 import { detectPackageManager, init, installArgs, type InitChange, type PackageManager } from './init.js'
 import { CheckRunner } from './checks/runner.js'
 import { CheckWatch } from './checks/watch.js'
@@ -316,16 +317,19 @@ function watchProjectFiles(root: string, onChange: (kind: 'checks' | 'agents') =
 async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collector; chatLine: string; stop: () => Promise<void> }> {
   // Loaded only when asked for, like the semantic store: node:sqlite prints an experimental warning when imported.
   const traces = args.traceDb ? new (await import('./collector/sqlite-storage.js')).SqliteStorage(args.traceDb, { retentionDays: args.traceRetentionDays }) : undefined
+  // Boards live in the same file: a board is small configuration, retention does not touch it.
+  const boardStore = args.traceDb ? new (await import('./boards/sqlite-store.js')).SqliteBoardStore(args.traceDb) : undefined
   const storage: StorageAdapter = traces ?? new MemoryStorage()
   try {
-    return await startWith(storage, args, deps, traces)
+    return await startWith(storage, args, deps, traces, boardStore)
   } catch (error) {
     traces?.close()
+    boardStore?.close()
     throw error
   }
 }
 
-async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, traces: SqliteStorage | undefined): Promise<{ collector: Collector; chatLine: string; stop: () => Promise<void> }> {
+async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, traces: SqliteStorage | undefined, boardStore: BoardStore | undefined): Promise<{ collector: Collector; chatLine: string; stop: () => Promise<void> }> {
   if (args.demo) await seedDemo(storage)
   const first = await loadChat(storage, args.root, deps)
   const chatLine = first.line
@@ -354,6 +358,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
   if (current.line) lines.push(current.line)
   if (args.demo) lines.push('  demo       "shop" scenario: v1 → v2 regression, inventory errors, catalog N+1, an error new in v2 — live v2 traffic every 2 s')
   lines.push(traces ? `  traces     ${args.traceDb} · kept ${args.traceRetentionDays ?? 14} days` : '  traces     in memory, lost on restart (--trace-db <file> keeps them)')
+  lines.push(boardStore ? '  boards     /boards · kept with the traces' : '  boards     /boards · in memory, lost on restart (--trace-db <file> keeps them)')
   if (args.semanticDb) lines.push('  semantic   enabled · /semantic')
   const line = lines.join('\n')
   const taskWorkflow = args.semanticDb && deps.env.OBSERVE_TASK_WORKER_KEY ? (await import('./tasks/worker.js')).taskWorkflowConfig(deps.env) : undefined
@@ -374,7 +379,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
     const capture = args.captureDir ? new RunCapture(args.captureDir) : undefined
     if (args.performanceReportDir && !capture) throw new CliError('--performance-report-dir requires --capture-dir')
     const performanceReports = args.performanceReportDir && capture ? new PerformanceReports(args.performanceReportDir, capture) : undefined
-    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, storage, chat, detector, budget, checks, ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
+    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, storage, chat, detector, budget, checks, boards: new Boards(boardStore ?? new MemoryBoardStore()), ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
     current.runner?.start()
     const stopDemo = args.demo ? startLiveDemo({ storage, detector }) : undefined
 
@@ -418,7 +423,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
         stopWatching()
         stopDemo?.()
         current.runner?.stop()
-        try { await collector.close() } finally { semantic?.close(); traces?.close() }
+        try { await collector.close() } finally { semantic?.close(); traces?.close(); boardStore?.close?.() }
       },
     }
   } catch (error) {

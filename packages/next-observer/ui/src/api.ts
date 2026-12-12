@@ -11,9 +11,15 @@ import type { Histogram, OperationDetails, Speed } from '../../src/collector/ope
 import type { Overview, RouteRow } from '../../src/collector/overview'
 import type { Regression } from '../../src/debug/regression'
 import type { NormalizedSpan, OperationStats, ServiceInfo, TraceSpan, TraceSummary } from '../../src/collector/types'
+import type { Block, Board, NewBlock, View } from '../../src/boards/spec'
+import type { BlockData } from '../../src/boards/sources'
 
 export type { StoredTurn }
 export type { Anomaly, CheckResult, CheckRule, CheckRunStart, ChecksReport, CheckStatus, PlaywrightTestResult, Defect, Histogram, OperationDetails, Speed, Overview, Regression, RouteRow, ChatEvent, EvidenceCard, ProactiveEvent, VersionStats, NormalizedSpan, OperationStats, ServiceInfo, TraceSpan, TraceSummary }
+
+export type { Block, BlockData, Board, NewBlock, View }
+export interface BoardSummary { id: string; title: string; description?: string; blocks: number; updatedAt: number }
+export interface BlockAnswer { data: BlockData; fetchedAtMs: number; refreshMs: number }
 
 export type ChatInfo = { enabled: true; mode: 'mock' | 'real' } | { enabled: false; reason: string }
 
@@ -30,6 +36,14 @@ async function get<T>(path: string): Promise<T> {
   const res = await fetch(path)
   if (!res.ok) throw new Error(`${path} → ${res.status}`)
   return res.json() as Promise<T>
+}
+
+/** A change: the observer says what was wrong in `error` (a block that does not fit, a board changed meanwhile). */
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const answer = (await res.json().catch(() => null)) as (T & { error?: string }) | null
+  if (!res.ok) throw new Error(answer?.error ?? `${path} → ${res.status}`)
+  return answer as T
 }
 
 function query(params: Record<string, string | number | boolean | undefined>): string {
@@ -63,6 +77,15 @@ export const api = {
       () => ({ started: false, reason: 'the observer is not reachable' }),
     ),
   regression: () => get<{ regression: Regression | null }>('/api/regression'),
+  boards: () => get<BoardSummary[]>('/api/boards'),
+  board: (id: string) => get<Board>(`/api/boards/${id}`),
+  createBoard: (title: string) => post<Board>('/api/boards', { title }),
+  /** One change, made on `version`: refused when somebody saved the board in between. */
+  changeBoard: (id: string, version: number, change: Record<string, unknown>) => post<{ board: Board; added: string[] }>(`/api/boards/${id}`, { ...change, version }),
+  deleteBoard: (id: string) => post<{ deleted: string }>(`/api/boards/${id}`, { action: 'delete' }),
+  blockData: (boardId: string, blockId: string) => get<BlockAnswer>(`/api/boards/${boardId}/blocks/${blockId}`),
+  /** A chat card onto a board: an existing one, or a new one with this title. */
+  pin: (card: EvidenceCard, target: { boardId: string } | { title: string }) => post<{ board: Board; blockId: string }>('/api/boards/pin', { card, ...target }),
   chatInfo: () => get<ChatInfo>('/api/chat'),
 
   /**

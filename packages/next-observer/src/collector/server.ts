@@ -18,6 +18,7 @@
 //   POST /api/chat/stop             { turnId } → stops an investigation the observer started on its own
 //   GET  /api/chat/history          { seq, turns }: every chat turn so far — questions asked and the observer's own investigations
 //   GET  /api/chat/events           SSE: proactive turns (detector anomaly → investigation), recent ones replayed on connect
+//   GET|POST /api/boards…           boards: live pages of blocks (see src/boards/routes.ts)
 //   GET  /*                         the UI (dist/ui) with SPA fallback
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
@@ -26,6 +27,9 @@ import { fileURLToPath } from 'node:url'
 import { questionFor, type Anomaly, type AnomalyDetector } from '../debug/detector.js'
 import { createAgentQueries } from '../debug/queries.js'
 import { findRegression } from '../debug/regression.js'
+import { createBoardRoutes } from '../boards/routes.js'
+import { BoardError } from '../boards/spec.js'
+import { Boards, MemoryBoardStore } from '../boards/store.js'
 import type { ChatEvent, ChatHandler, ProactiveEvent } from './chat.js'
 import { ChatHistory } from './chat-history.js'
 import { InvestigationBudget, MAX_WAITING } from './budget.js'
@@ -96,6 +100,8 @@ export interface CollectorOptions {
   detectorIntervalMs?: number
   /** How many investigations the observer starts on its own per period. Default 5 per 60 min. */
   budget?: InvestigationBudget
+  /** Boards (src/boards). Default: kept in memory. */
+  boards?: Boards
   /** Scheduled checks (observe.checks.ts) whose results /api/checks reports; absent → none configured. */
   checks?: Pick<CheckRunner, 'list'> & Partial<Pick<CheckRunner, 'isCheckTrace' | 'checkOf' | 'runNow'>> & { /** Checks that keep failing, as anomalies; taken on the detector's timer. */ anomalies?: () => Anomaly[]; /** The thresholds behind `anomalies`, for the Checks page. */ rule?: CheckRule }
 }
@@ -221,6 +227,13 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const storage = options.storage ?? new MemoryStorage()
   const metricStorage = options.metricStorage === false ? undefined : options.metricStorage ?? new MemoryMetricStorage()
   const maxBodyBytes = options.maxBodyBytes ?? 10 * 1024 * 1024
+  const boardRoutes = createBoardRoutes({
+    boards: options.boards ?? new Boards(new MemoryBoardStore()),
+    storage,
+    now: Date.now,
+    checks: () => options.checks?.list() ?? [],
+    checkOf: (traceId) => options.checks?.checkOf?.(traceId),
+  })
 
   async function ingest(req: IncomingMessage, res: ServerResponse, signal: 'traces' | 'metrics') {
     if (options.apiKey && req.headers['x-api-key'] !== options.apiKey) throw new HttpError(401, 'invalid x-api-key')
@@ -597,6 +610,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       }
       throw new HttpError(404, 'not found')
     }
+    if (await boardRoutes(req, res, url.pathname)) return
     if (req.method === 'POST' && url.pathname === '/api/chat') return chat(req, res)
     if (req.method === 'POST' && url.pathname === '/api/chat/stop') return stopProactive(req, res)
     if (req.method === 'POST' && url.pathname === '/api/checks/run') return runCheckNow(req, res)
@@ -729,9 +743,10 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const server: Server = createServer((req, res) => {
     route(req, res).catch((error: unknown) => {
       if (res.headersSent) return
-      const status = error instanceof HttpError || error instanceof CaptureError ? error.status : error instanceof OtlpValidationError ? 400 : 500
-      const message = error instanceof HttpError || error instanceof CaptureError || error instanceof OtlpValidationError ? error.message : 'internal error'
-      if (!(error instanceof HttpError) && !(error instanceof CaptureError) && !(error instanceof OtlpValidationError)) console.error('[next-observer collector]', error)
+      const known = error instanceof HttpError || error instanceof CaptureError || error instanceof BoardError
+      const status = known ? error.status : error instanceof OtlpValidationError ? 400 : 500
+      const message = known || error instanceof OtlpValidationError ? error.message : 'internal error'
+      if (!known && !(error instanceof OtlpValidationError)) console.error('[next-observer collector]', error)
       if (req.method === 'POST' && /^\/v1\/(traces|metrics)$/.test(new URL(req.url ?? '/', 'http://collector').pathname)) {
         const failure = otlpErrorStatus(status, message)
         if (/^application\/(x-)?protobuf(?:;|$)/i.test(req.headers['content-type'] ?? '')) {
