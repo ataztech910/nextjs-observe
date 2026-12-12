@@ -32,7 +32,7 @@ export const HELP = `Usage:
   next-observer collector [--host <host>] [--port <n>] [--api-key <key>] [--ui-password <password>] [--demo]
       Start only the collector (e.g. on a server). Reads OBSERVE_HOST, OBSERVE_PORT, OBSERVE_API_KEY, OBSERVE_UI_PASSWORD.
       --api-key protects ingest (x-api-key); --ui-password protects the UI, API and chat (browser login).
-      --semantic-db <file> enables semantic checkpoints on a loopback collector.
+      --semantic-db <file> enables semantic checkpoints: on a loopback collector, or with both --api-key and --ui-password.
       OBSERVE_SEMANTIC_REPLAY_URL sets the local application origin for replay links.
       --capture-dir <dir> (or OBSERVE_CAPTURE_DIR) enables local run archives and run APIs.
       --performance-report-dir <dir> (or OBSERVE_PERFORMANCE_REPORT_DIR) reads external analysis reports; requires capture.

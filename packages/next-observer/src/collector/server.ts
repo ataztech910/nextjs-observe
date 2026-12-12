@@ -202,9 +202,20 @@ function parseSemanticJson(raw: string): unknown {
   catch { throw new HttpError(400, 'invalid semantic JSON') }
 }
 
+/**
+ * What the app's own server reaches with the ingest key (its proxy for the page's recorder): record a checkpoint, read
+ * one session back for replay, leave feedback. Listing sessions, tasks and the rest stays behind the UI password.
+ */
+function appSemanticRoute(method: string | undefined, path: string): boolean {
+  if (method === 'POST') return path === '/api/semantic/sessions' || /^\/api\/semantic\/feedback(?:\/[A-Za-z0-9._-]{1,100})?$/.test(path)
+  return method === 'GET' && /^\/api\/semantic\/sessions\/[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}(?:\/.*)?$/.test(path)
+}
+
 export async function startCollector(options: CollectorOptions = {}): Promise<Collector> {
-  if (options.semantic && !['127.0.0.1', '::1'].includes(options.host ?? '127.0.0.1')) {
-    throw new Error('semantic recording requires a loopback collector')
+  // Semantic sessions are what real visitors did. Off this machine they are written only with the ingest key and read
+  // only with the UI password — both must be set.
+  if (options.semantic && !['127.0.0.1', '::1'].includes(options.host ?? '127.0.0.1') && !(options.apiKey && options.uiPassword)) {
+    throw new Error('semantic recording on a non-loopback host needs both an ingest key (--api-key) and a UI password (--ui-password)')
   }
   const replayOrigin = semanticReplayOrigin(options.semanticReplayUrl)
   const storage = options.storage ?? new MemoryStorage()
@@ -410,16 +421,26 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (req.method === 'OPTIONS' && !url.pathname.startsWith('/api/semantic/')) return void res.writeHead(204, CORS).end()
     if (req.method === 'POST' && url.pathname === '/v1/traces') return ingest(req, res, 'traces')
     if (req.method === 'POST' && url.pathname === '/v1/metrics') return ingest(req, res, 'metrics')
-    if (options.uiPassword && url.pathname !== '/health' && !passwordMatches(req.headers.authorization, options.uiPassword)) {
+    // The app's server, with the ingest key, on the few semantic routes its recorder needs (see appSemanticRoute).
+    // It acts for one visitor: x-observe-session is that visitor's session (the app takes it from the visitor's cookie),
+    // and every key-authenticated read and write below is held to it.
+    const appSession = typeof req.headers['x-observe-session'] === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(req.headers['x-observe-session']) ? req.headers['x-observe-session'] : undefined
+    const fromApp = Boolean(options.apiKey) && req.headers['x-api-key'] === options.apiKey && appSession !== undefined && appSemanticRoute(req.method, url.pathname)
+    const ownSession = (session: unknown) => {
+      if (fromApp && session !== appSession) throw new HttpError(403, "not this visitor's session")
+    }
+    if (options.uiPassword && url.pathname !== '/health' && !fromApp && !passwordMatches(req.headers.authorization, options.uiPassword)) {
       // The browser shows its own login dialog and then sends the password with every request of the page.
       return void res
         .writeHead(401, { 'www-authenticate': 'Basic realm="next-observer", charset="UTF-8"', 'content-type': 'text/plain; charset=utf-8' })
         .end('next-observer: password required')
     }
     if (url.pathname.startsWith('/api/semantic/')) {
-      // The local API is available only through the loopback host and same-origin browser requests.
-      if (!/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/.test(req.headers.host ?? '')) throw new HttpError(403, 'expected loopback host')
-      if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) throw new HttpError(403, 'expected same origin')
+      // Locally: only through the loopback host. On a server (key and password set): the UI with its password, the
+      // app's server with the key. Browser requests from another origin never.
+      const protectedServer = Boolean(options.apiKey && options.uiPassword)
+      if (!fromApp && !protectedServer && !/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/.test(req.headers.host ?? '')) throw new HttpError(403, 'expected loopback host')
+      if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}` && req.headers.origin !== `https://${req.headers.host}`) throw new HttpError(403, 'expected same origin')
       if (!options.semantic) throw new HttpError(404, 'semantic recording is disabled')
     }
     const workflowRoute = /^\/api\/semantic\/tasks\/([a-f0-9]{32})\/workflow$/.exec(url.pathname)
@@ -488,7 +509,11 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       }
       if (req.method === 'POST' && !format) {
         const input = parseSemanticJson(await semanticBody(req, Math.min(20 * 1024, maxBodyBytes)))
-        if (resource === 'feedback') return sendSemantic(res, id ? 200 : 201, id ? product.change(id, input) : product.create(input))
+        if (resource === 'feedback') {
+          // For the app: feedback on its own visitor's session only — left by them, answered and confirmed by them.
+          ownSession(id ? product.feedbackItem(id).sessionId : (input as { sessionId?: unknown } | null)?.sessionId)
+          return sendSemantic(res, id ? 200 : 201, id ? product.change(id, input) : product.create(input))
+        }
         return sendSemantic(res, id ? 200 : 201, id ? product.editTask(id, input) : product.consolidate(input))
       }
       throw new HttpError(404, 'semantic route not found')
@@ -518,10 +543,12 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         // Recorded during one of the observer's own checks (the app forwards the check's header): synthetic traffic,
         // not kept — the run's trace already shows what the server did. Validated and answered as if it were stored,
         // so the recorder in the page carries on.
+        if (fromApp) ownSession(options.semantic.parse(raw).sessionId)
         if (req.headers[CHECK_HEADER] !== undefined) return sendSemantic(res, 202, options.semantic.parse(raw))
         return sendSemantic(res, 201, options.semantic.append(raw, browser, req.headers['x-observe-automated'] === '1'))
       }
       if (req.method === 'GET') {
+        ownSession(session)
         if (app && session && action?.startsWith('state/')) return sendSemantic(res, 200, options.semantic.stateAt(app, session, action.slice('state/'.length)))
         if (app && session && action?.startsWith('checkpoints/')) return sendSemantic(res, 200, options.semantic.read(app, session, action.slice('checkpoints/'.length)))
         if (app && session && action === 'latest') return sendSemantic(res, 200, options.semantic.read(app, session))
