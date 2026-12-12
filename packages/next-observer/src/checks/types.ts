@@ -18,6 +18,27 @@ export interface CheckResult {
    * trace shows where it got stuck.
    */
   unreachable?: true
+  /** A Playwright check: each test of the run, in the order Playwright reports them. */
+  tests?: PlaywrightTestResult[]
+  /**
+   * A Playwright check: the resource limits the browser ran under ("MemoryMax=1G CPUQuota=100%"), or "none". Runs
+   * under different limits are not comparable: a throttled browser is slow on its own (incident: a browser at 50% CPU
+   * made a healthy site look slow).
+   */
+  limits?: string
+  /** A Playwright check: files Playwright left for a failed test (screenshots, traces), relative to the app root. */
+  artifacts?: string[]
+}
+
+export interface PlaywrightTestResult {
+  /** "file › describe › test", as Playwright prints it. */
+  title: string
+  status: 'passed' | 'failed' | 'timedOut' | 'skipped' | 'interrupted'
+  durationMs: number
+  /** Retried and passed later. */
+  flaky?: true
+  /** The first line or few of the error, without colour codes. */
+  error?: string
 }
 
 /**
@@ -56,4 +77,19 @@ export interface CheckStatus {
   last?: CheckResult
   /** Oldest first. */
   history: CheckResult[]
+  /** A Playwright check: its test file and filters. */
+  playwright?: Check['playwright']
+  /** A run is going on now (a Playwright run takes minutes). */
+  running?: true
+  /** A Playwright check waiting for the browser, which another check is using. */
+  queued?: true
+}
+
+/** What POST /api/checks/run answers: whether a run of the check was started (or will start once the browser is free). */
+export interface CheckRunStart {
+  started: boolean
+  /** Started, but waits for the browser, which another check is using. */
+  queued?: true
+  /** Why not, in words. */
+  reason?: string
 }

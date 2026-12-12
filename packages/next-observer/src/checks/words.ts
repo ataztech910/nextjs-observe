@@ -30,8 +30,13 @@ export interface CheckFailure {
   origin?: string
 }
 
+/** The `method` of a Playwright check (see spec.ts). */
+const PLAYWRIGHT = 'PLAYWRIGHT'
+
 /** Where to look after a failed run: its trace, when there can be one. */
-export function whereToLook(f: Pick<CheckFailure, 'answered' | 'unreachable' | 'traceId'>): string {
+export function whereToLook(f: Pick<CheckFailure, 'answered' | 'unreachable' | 'traceId'> & { method?: string }): string {
+  // A Playwright run is many requests under one trace, and a failed test is not a request that went unanswered.
+  if (f.method === PLAYWRIGHT) return `Every request the tests made to the app is in trace ${f.traceId}: open it, find the failed or slow requests behind the failed test and name the span and its code file. If the trace is empty, the app does not send these requests' spans — say so instead of guessing.`
   // A request that reached nobody left no trace: sending the agents after one would have them report "trace not found".
   if (f.unreachable) return 'The request reached nobody, so there is no trace of it — check whether the service is receiving any traffic at all.'
   if (f.answered) return `The app recorded the last failing request as trace ${f.traceId}: open it, name the span that failed or took the time and its code file.`
@@ -40,7 +45,8 @@ export function whereToLook(f: Pick<CheckFailure, 'answered' | 'unreachable' | '
 
 export function checkFailureQuestion(f: CheckFailure): string {
   const how = f.rule === 'in_row' ? `failed ${f.count} ${f.count === 1 ? 'time' : 'times'} in a row` : `failed ${f.count} of its last ${f.runs} runs`
-  const question = `the scheduled check "${f.name}" (${f.method} ${f.url}) ${how}. Last failure: ${f.reason}. ${whereToLook(f)}`
+  const what = f.method === PLAYWRIGHT ? `Playwright check "${f.name}" (test file ${f.url})` : `check "${f.name}" (${f.method} ${f.url})`
+  const question = `the scheduled ${what} ${how}. Last failure: ${f.reason}. ${whereToLook(f)}`
   const also = f.alsoUnreachable ?? []
   if (also.length === 0) return question
   const others = also.length === 1 ? `Another check gets no connection either (${also[0]})` : `${also.length} other checks get no connection either (${also.join(', ')})`
