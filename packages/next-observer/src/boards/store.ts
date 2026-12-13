@@ -4,6 +4,18 @@ import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { BoardError, DEFAULT_THEME, makeBlock, themeSchema, validBlock, validBoard, type Board, type Block } from './spec.js'
 
+/** One line of a board's chat: what the person asked, or what the builder answered (with the board version it left). */
+export interface BoardMessage {
+  role: 'user' | 'assistant'
+  text: string
+  atMs: number
+  /** The board's version after this message — an answer that changed the board names the version it made. */
+  version?: number
+}
+
+/** Chat lines kept per board; older ones go. */
+export const KEPT_MESSAGES = 200
+
 export interface BoardStore {
   /** Newest change first. */
   list(): Board[]
@@ -13,6 +25,9 @@ export interface BoardStore {
   remove(id: string): boolean
   /** Stored versions of a board, newest first. */
   versions(id: string): Board[]
+  /** The board's chat, oldest first. */
+  messages(id: string): BoardMessage[]
+  addMessage(id: string, message: BoardMessage): void
   close?(): void
 }
 
@@ -22,6 +37,7 @@ export const KEPT_VERSIONS = 100
 export class MemoryBoardStore implements BoardStore {
   private readonly boards = new Map<string, Board>()
   private readonly history = new Map<string, Board[]>()
+  private readonly chats = new Map<string, BoardMessage[]>()
 
   list(): Board[] {
     return [...this.boards.values()].sort((a, b) => b.updatedAt - a.updatedAt)
@@ -36,10 +52,17 @@ export class MemoryBoardStore implements BoardStore {
   }
   remove(id: string): boolean {
     this.history.delete(id)
+    this.chats.delete(id)
     return this.boards.delete(id)
   }
   versions(id: string): Board[] {
     return this.history.get(id) ?? []
+  }
+  messages(id: string): BoardMessage[] {
+    return this.chats.get(id) ?? []
+  }
+  addMessage(id: string, message: BoardMessage): void {
+    this.chats.set(id, [...(this.chats.get(id) ?? []), message].slice(-KEPT_MESSAGES))
   }
 }
 
@@ -64,7 +87,13 @@ export type BoardAction = z.infer<typeof boardAction>
 
 /** Board operations on top of a store: validation, ids, places and versions. */
 export class Boards {
-  constructor(readonly store: BoardStore, private readonly now: () => number = Date.now) {}
+  readonly store: BoardStore
+  private readonly now: () => number
+
+  constructor(store: BoardStore, now: () => number = Date.now) {
+    this.store = store
+    this.now = now
+  }
 
   list() {
     return this.store.list().map(({ id, title, description, blocks, updatedAt }) => ({ id, title, ...(description ? { description } : {}), blocks: blocks.length, updatedAt }))

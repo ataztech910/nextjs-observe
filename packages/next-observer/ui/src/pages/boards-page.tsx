@@ -1,56 +1,49 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { useState, type FormEvent } from 'react'
 import { api } from '@/api'
-import { PageHeader } from '@/components/page-header'
-import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
+import { PromptBox, Suggestions } from '@/components/boards/prompt-box'
+import { SUGGESTIONS, titleFrom } from '@/lib/boards'
 
+/** Start with what you want to watch: the board is made from the sentence, then refined in its own chat. */
 export function BoardsPage() {
   const boards = useQuery({ queryKey: ['boards'], queryFn: api.boards })
-  const queryClient = useQueryClient()
+  const builder = useQuery({ queryKey: ['board-builder'], queryFn: api.boardBuilder, staleTime: Infinity })
   const navigate = useNavigate()
-  const [title, setTitle] = useState('')
-  const create = useMutation({
-    mutationFn: (name: string) => api.createBoard(name),
-    onSuccess: async (board) => {
-      await queryClient.invalidateQueries({ queryKey: ['boards'] })
-      await navigate({ to: '/boards/$boardId', params: { boardId: board.id } })
-    },
+  const start = useMutation({
+    mutationFn: (prompt: string) => api.createBoard(titleFrom(prompt)),
+    onSuccess: (board, prompt) => navigate({ to: '/boards/$boardId', params: { boardId: board.id }, search: { ask: prompt } }),
   })
-
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    if (title.trim()) create.mutate(title.trim())
-  }
+  const enabled = builder.data?.enabled === true
 
   return (
-    <div className="space-y-5">
-      <PageHeader title="Boards" count={boards.data?.length} subtitle="Live pages of blocks you put together — from the chat or by hand." />
-      <form className="flex max-w-xl flex-wrap gap-2" onSubmit={submit}>
-        <Input aria-label="New board title" placeholder="New board, e.g. Market health" value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)} className="min-w-48 flex-1" />
-        <Button type="submit" disabled={!title.trim() || create.isPending}>Create board</Button>
-      </form>
-      {create.error && <p role="alert" className="text-sm text-destructive">{create.error.message}</p>}
+    <div className="space-y-10">
+      <section className="mx-auto max-w-2xl space-y-4 pt-6 text-center">
+        <h1 className="text-3xl font-semibold tracking-tight">What do you want to watch?</h1>
+        <p className="text-sm text-muted-foreground">Say it in a sentence. A live board is put together from your traces, checks and services — then change it by saying what to change.</p>
+        <div className="text-left">
+          <PromptBox large autoFocus busy={start.isPending} onSend={(text) => start.mutate(text)}
+            placeholder="e.g. checkout latency and its errors, the checks, and what changed with the last deploy"
+            status={start.error ? <span className="text-destructive">{start.error.message}</span> : !enabled && builder.data ? builder.data.reason : undefined} />
+        </div>
+        <div className="flex justify-center"><Suggestions items={SUGGESTIONS} disabled={start.isPending} onPick={(text) => start.mutate(text)} /></div>
+      </section>
+
       {boards.error && <p role="alert" className="text-sm text-destructive">{boards.error.message}</p>}
-      {boards.data?.length === 0 && (
-        <Card className="max-w-xl gap-1 px-4 py-4">
-          <h2 className="font-medium">No boards yet</h2>
-          <p className="text-sm text-muted-foreground">Create one above, or open <Link to="/chat" className="underline underline-offset-4">Chat</Link> and use <span className="font-medium">Pin to board</span> under any card an investigation finds: it becomes a block that keeps updating.</p>
-        </Card>
+      {(boards.data?.length ?? 0) > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-sm font-medium text-muted-foreground">Your boards</h2>
+          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {boards.data!.map((board) => (
+              <li key={board.id}>
+                <Link to="/boards/$boardId" params={{ boardId: board.id }} className="block rounded-xl border bg-card px-4 py-3 hover:bg-accent" data-testid="board-link">
+                  <span className="block truncate font-medium">{board.title}</span>
+                  <span className="mt-1 block font-mono text-xs text-muted-foreground">{board.blocks} block{board.blocks === 1 ? '' : 's'} · changed {new Date(board.updatedAt).toLocaleString()}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
-      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {boards.data?.map((board) => (
-          <li key={board.id}>
-            <Link to="/boards/$boardId" params={{ boardId: board.id }} className="block rounded-xl border bg-card px-4 py-3 hover:bg-accent" data-testid="board-link">
-              <span className="block truncate font-medium">{board.title}</span>
-              {board.description && <span className="block truncate text-sm text-muted-foreground">{board.description}</span>}
-              <span className="mt-1 block font-mono text-xs text-muted-foreground">{board.blocks} block{board.blocks === 1 ? '' : 's'} · changed {new Date(board.updatedAt).toLocaleString()}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import type { Block, Board, NewBlock } from '../../../src/boards/spec.js'
+import type { Block, Board } from '../../../src/boards/spec.js'
 import type { BlockData as SourceData } from '../../../src/boards/sources.js'
 import { formatDuration } from './waterfall.js'
 
@@ -59,20 +59,32 @@ export const ACCENT: Record<NonNullable<NonNullable<Block['style']>['accent']>, 
 
 export const ROW_HEIGHT = { compact: '3.25rem', comfortable: '4.25rem' } as const
 
-/** Ready-made blocks for "Add block": the common questions, with the defaults a person would pick. */
-export const PRESETS: { label: string; block: NewBlock }[] = [
-  { label: 'Checks', block: { title: 'Checks', source: { kind: 'checks' } } },
-  { label: 'Services', block: { title: 'Services', source: { kind: 'services' } } },
-  { label: 'Slowest operations · 1 h', block: { title: 'Slowest operations · 1 h', source: { kind: 'operations', window: '1h', sort: 'p95', limit: 10 } } },
-  { label: 'Errors · 24 h', block: { title: 'Errors · 24 h', source: { kind: 'errors', window: '24h', limit: 10 } } },
-  { label: 'Failed requests · 1 h', block: { title: 'Failed requests · 1 h', source: { kind: 'traces', window: '1h', hasError: true, traffic: 'real', limit: 10 } } },
-  { label: 'Deploys: version against version', block: { title: 'Versions', source: { kind: 'versions' } } },
+/** What people usually start a board with — shown under the prompt, one click sends it. */
+export const SUGGESTIONS = [
+  'App health: checks, services and errors in the last 24 hours',
+  'What changed with the last deploy?',
+  'The slowest pages and API routes in the last hour',
+  'Requests that failed for real users today',
 ]
 
-/** "p95 of GET /api/markets, last hour" as a block — the one preset that needs the operation's name. */
-export function operationBlock(operation: string, metric: 'p95' | 'errorRate' | 'count'): NewBlock {
-  const label = { p95: 'p95', errorRate: 'Error rate', count: 'Calls' }[metric]
-  return { title: `${label} · ${operation}`, source: { kind: 'operation', operation, window: '1h', metric } }
+/** While the builder works: what it is doing, in words. */
+export function stepWords(tool: string): string {
+  return ({
+    list_sources: 'Reading what can be shown…',
+    preview_source: 'Looking at the data…',
+    add_blocks: 'Adding blocks…',
+    update_blocks: 'Changing blocks…',
+    remove_blocks: 'Removing blocks…',
+    set_board: 'Restyling the board…',
+  } as Record<string, string>)[tool] ?? 'Working…'
+}
+
+/** A board title from the first request: its first line, cut at a word near 60 characters. */
+export function titleFrom(prompt: string): string {
+  const line = prompt.trim().split('\n')[0]
+  if (line.length <= 60) return line
+  const cut = line.slice(0, 60)
+  return `${cut.slice(0, cut.lastIndexOf(' ') > 30 ? cut.lastIndexOf(' ') : 60)}…`
 }
 
 /** A note split into text and trace paths (/traces/<id>, as a pinned finding writes it), which the board links. */
@@ -83,7 +95,4 @@ export function noteParts(text: string): ({ text: string } | { traceId: string }
   })
 }
 
-export function noteBlock(text: string): NewBlock {
-  return { title: 'Note', source: { kind: 'note', text } }
-}
 

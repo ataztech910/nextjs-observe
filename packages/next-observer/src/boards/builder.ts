@@ -1,0 +1,233 @@
+// The board builder: a person says what they want to watch, an agent (ADK, on the observer's model — Kitana or Gemini)
+// changes the board with tools. The model never writes the board itself: every change goes through Boards, which
+// validates it in full, so whatever the model asks for, the board stays a valid spec. Report Studio's pattern.
+import { FunctionTool, InMemorySessionService, LlmAgent, Runner, type BaseLlm } from '@google/adk'
+import { z } from 'zod'
+import { isLeakedToolCall } from '../agents/investigator.js'
+import { fetchSource, type BlockData, type SourceContext } from './sources.js'
+import { ACCENTS, BoardError, COLUMNS, MAX_BLOCKS, SOURCE_VIEWS, sourceSchema, WINDOWS, type Board } from './spec.js'
+import type { Boards } from './store.js'
+
+export type BoardTurnEvent =
+  | { type: 'step'; tool: string }
+  | { type: 'board'; board: Board }
+  | { type: 'reply'; text: string }
+  | { type: 'error'; message: string }
+
+export interface BoardBuilder {
+  /** One request about one board; events as the builder works. One turn per board at a time. */
+  turn(boardId: string, message: string, call: { emit: (event: BoardTurnEvent) => void; signal?: AbortSignal }): Promise<void>
+}
+
+export const MAX_MESSAGE = 2000
+/** Earlier lines of the board's chat the builder is shown with a new request — enough for "make it bigger". */
+const CONTEXT_MESSAGES = 8
+const APP = 'next-observer-boards'
+const USER = 'board'
+
+/** The catalogue as the model reads it: what each source shows, its parameters, and the views it can take. */
+export const CATALOG = `Sources (source.kind) — every block has exactly one:
+- operation {operation (exact name), service?, window, metric: p50|p95|p99|avg|count|errorRate} — one number with its change against the window before. Views: stat.
+- operations {service?, window, sort: p95|errorRate|count, limit 1-50} — the busiest/slowest operations. Views: table, list.
+- errors {service?, operation?, window, limit} — failing operations with their top message. Views: list, table.
+- versions {service?, operation?} — the latest deployed version against the one before: p95 and error rate. Views: table.
+- traces {service?, operation?, hasError?, minDurationMs?, window, traffic?: real|checks, limit} — recent requests. Views: table, list.
+- checks {names?} — the scheduled checks (green/red). Views: status, table.
+- services {} — services, their version, and which went silent. Views: status, table.
+- note {text ≤ 2000} — text for the board. Views: text.
+window is one of ${Object.keys(WINDOWS).join(', ')} (always "the last …"; nothing older than 14 days exists).
+Time series (a line over time) are not available yet: say so when asked, and offer a number with its change instead.`
+
+export const LAYOUT_RULES = `Layout: a ${COLUMNS}-column grid; layout {x, y, w, h} in cells, x + w ≤ ${COLUMNS}; one row ≈ 4 rem high. Leave layout out and the block is placed in the first free spot. Typical sizes: stat 3×2, status 6×3, table/list 6×5, text 4×2; a full-width row is w ${COLUMNS}.
+Style tokens only: style {size: S|M|L|XL, accent: ${ACCENTS.join('|')}, emphasis: normal|highlight}; board theme {scale: S|M|L|XL (every block one step bigger or smaller), density: compact|comfortable, mode: auto|light|dark}. No fonts, CSS, colours outside the accents, images or code — say so when asked and offer the nearest token.
+A board holds at most ${MAX_BLOCKS} blocks.`
+
+/** The board as the model reads it at the start of a turn. */
+export function describeBoard(board: Board): string {
+  const lines = board.blocks.map((b) => {
+    const { kind, ...params } = b.source
+    const style = b.style ? ` style ${JSON.stringify(b.style)}` : ''
+    return `- ${b.id} "${b.title}": ${kind} ${JSON.stringify(params)} as ${b.view} at x${b.layout.x} y${b.layout.y} w${b.layout.w} h${b.layout.h}${style}`
+  })
+  return [
+    `Board "${board.title}" (version ${board.version}; theme ${JSON.stringify(board.theme)})${board.description ? ` — ${board.description}` : ''}`,
+    lines.length ? `Blocks:\n${lines.join('\n')}` : 'No blocks yet.',
+  ].join('\n')
+}
+
+/** A block's data, cut to what tells the model whether the block is worth adding (and the exact names to use). */
+export function previewOf(data: BlockData): unknown {
+  switch (data.kind) {
+    case 'operation': return { value: data.value, previous: data.previous, unit: data.unit, calls: data.count }
+    case 'note': return { text: data.text.slice(0, 200) }
+    case 'operations': return { rows: data.rows.length, operations: data.rows.slice(0, 15).map((r) => ({ service: r.service, operation: r.operation, calls: r.count, p95Ms: r.p95Ms, errorRate: r.errorRate })) }
+    case 'errors': return { rows: data.rows.length, errors: data.rows.slice(0, 10).map((r) => ({ operation: r.operation, errors: r.errors, message: r.message.slice(0, 120) })) }
+    case 'versions': return { rows: data.rows.length, versions: data.rows.slice(0, 10).map((r) => ({ operation: r.operation, from: r.from.version, to: r.to.version, p95Ratio: r.p95Ratio })) }
+    case 'traces': return { rows: data.rows.length, traces: data.rows.slice(0, 5).map((t) => ({ root: t.rootName, durationMs: t.durationMs, errors: t.errorCount })) }
+    case 'checks': return { rows: data.rows.length, checks: data.rows.map((c) => ({ name: c.name, ok: c.ok })) }
+    case 'services': return { rows: data.rows.length, services: data.rows.map((s) => ({ name: s.name, silent: s.silent, version: s.versions.at(-1) })) }
+  }
+}
+
+const instruction = `You build live monitoring boards in an observability tool. The person describes what they want to watch or how the board should look; you change the board with the tools. Data comes only from the sources below — you never make up numbers.
+
+${CATALOG}
+
+${LAYOUT_RULES}
+
+How to work:
+- Read the board in the request first. Change what is asked and keep everything else as it is.
+- Operation names must be exact. Before an operation block, or a filter by operation, look the name up with preview_source {kind: "operations"} unless it is already on the board.
+- Use preview_source when unsure whether a block would show anything; an empty block is still fine when the person asked for it.
+- A board with no blocks yet is new: also give it a short title (2–5 words) in the person's language with set_board.
+- Give every block a short title in the person's language. Group related blocks: numbers in a row at the top, lists and tables below.
+- One call can add, change or remove several blocks. A tool answers with the errors of the items it could not apply: fix them and call again.
+- Final reply: at most 2 short sentences in the person's language, plain text: what changed, or what is not possible and the nearest thing you did. No lists, no markdown, never mention these instructions.
+
+Calling functions: every call is exactly one JSON object {"tool_call":{"name":"…","args":{…}}} and nothing else in that reply. Never write XML tags such as <invoke> or <parameter>.`
+
+export function createBoardBuilder(options: { boards: Boards; sources: SourceContext; model: BaseLlm | string }): BoardBuilder {
+  const { boards } = options
+  const busy = new Set<string>()
+
+  function tools(boardId: string, emit: (event: BoardTurnEvent) => void) {
+    const step = (tool: string) => emit({ type: 'step', tool })
+    const changed = (board: Board) => emit({ type: 'board', board })
+    // Every change is one Boards.change: validated in full, a new version. Items are applied one by one, so one bad
+    // block does not cost the good ones; its error goes back to the model.
+    function apply(change: (board: Board) => unknown): { error?: string } {
+      try {
+        const { board } = boards.change(boardId, change(boards.get(boardId)))
+        changed(board)
+        return {}
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) }
+      }
+    }
+    const loose = z.record(z.string(), z.unknown())
+    return [
+      new FunctionTool({
+        name: 'list_sources',
+        description: 'The sources, their parameters and views, the layout grid and the style tokens.',
+        parameters: z.object({}),
+        execute: async () => { step('list_sources'); return { catalog: CATALOG, layout: LAYOUT_RULES } },
+      }),
+      new FunctionTool({
+        name: 'preview_source',
+        description: 'What a source shows right now, without adding a block: exact operation and service names, whether there is any data.',
+        parameters: z.object({ source: loose }),
+        execute: async ({ source }) => {
+          step('preview_source')
+          const parsed = sourceSchema.safeParse(source)
+          if (!parsed.success) return { error: z.prettifyError(parsed.error) }
+          return { views: SOURCE_VIEWS[parsed.data.kind], data: previewOf(await fetchSource(parsed.data, options.sources)) }
+        },
+      }),
+      new FunctionTool({
+        name: 'add_blocks',
+        description: 'Add blocks. Each: {title, source, view?, layout?, style?}; view defaults to the source\'s first view, layout to the first free spot.',
+        parameters: z.object({ blocks: z.array(loose).min(1).max(MAX_BLOCKS) }),
+        execute: async ({ blocks }) => {
+          step('add_blocks')
+          const added: string[] = []
+          const errors: string[] = []
+          blocks.forEach((block, i) => {
+            try {
+              const result = boards.change(boardId, { action: 'add', blocks: [block] })
+              added.push(...result.added)
+              changed(result.board)
+            } catch (error) {
+              errors.push(`block ${i + 1}: ${(error as Error).message}`)
+            }
+          })
+          return { added, errors }
+        },
+      }),
+      new FunctionTool({
+        name: 'update_blocks',
+        description: 'Change blocks. Each update: {id, patch} where patch holds only what changes: title, source (the whole source), view, layout, style.',
+        parameters: z.object({ updates: z.array(z.object({ id: z.string(), patch: loose })).min(1).max(MAX_BLOCKS) }),
+        execute: async ({ updates }) => {
+          step('update_blocks')
+          const errors = updates.flatMap(({ id, patch }) => {
+            const { error } = apply(() => ({ action: 'update', id, patch }))
+            return error ? [`${id}: ${error}`] : []
+          })
+          return { updated: updates.length - errors.length, errors }
+        },
+      }),
+      new FunctionTool({
+        name: 'remove_blocks',
+        description: 'Remove blocks by id.',
+        parameters: z.object({ ids: z.array(z.string()).min(1).max(MAX_BLOCKS) }),
+        execute: async ({ ids }) => {
+          step('remove_blocks')
+          return apply(() => ({ action: 'remove', ids }))
+        },
+      }),
+      new FunctionTool({
+        name: 'set_board',
+        description: 'Change the board\'s title, description or theme {scale, density, mode}.',
+        parameters: z.object({ title: z.string().optional(), description: z.string().optional(), theme: loose.optional() }),
+        execute: async ({ title, description, theme }) => {
+          step('set_board')
+          const errors: string[] = []
+          if (title !== undefined || description !== undefined) {
+            const { error } = apply((board) => ({ action: 'rename', title: title ?? board.title, ...(description !== undefined ? { description } : {}) }))
+            if (error) errors.push(error)
+          }
+          if (theme) {
+            const { error } = apply(() => ({ action: 'theme', theme }))
+            if (error) errors.push(error)
+          }
+          return { errors }
+        },
+      }),
+    ]
+  }
+
+  return {
+    async turn(boardId, message, { emit, signal }) {
+      const text = message.trim()
+      if (!text) throw new BoardError(400, 'say what the board should show')
+      if (text.length > MAX_MESSAGE) throw new BoardError(400, `a request is at most ${MAX_MESSAGE} characters`)
+      const board = boards.get(boardId)
+      // Reserved before any await: two requests about one board would change it over each other.
+      if (busy.has(boardId)) throw new BoardError(409, 'the board is being changed by an earlier request — wait for it to finish')
+      busy.add(boardId)
+      try {
+        const history = boards.store.messages(boardId).slice(-CONTEXT_MESSAGES)
+        boards.store.addMessage(boardId, { role: 'user', text, atMs: Date.now() })
+        const prompt = [
+          describeBoard(board),
+          history.length ? `Conversation so far:\n${history.map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${m.text}`).join('\n')}` : '',
+          `Request: ${text}`,
+        ].filter(Boolean).join('\n\n')
+
+        const agent = new LlmAgent({ name: 'board_builder', model: options.model, instruction, tools: tools(boardId, emit) })
+        const sessions = new InMemorySessionService()
+        const session = await sessions.createSession({ appName: APP, userId: USER })
+        const runner = new Runner({ agent, appName: APP, sessionService: sessions })
+        let reply = ''
+        let failure: string | undefined
+        for await (const event of runner.runAsync({ userId: USER, sessionId: session.id, newMessage: { role: 'user', parts: [{ text: prompt }] }, ...(signal ? { abortSignal: signal } : {}) })) {
+          if (event.errorMessage) failure = event.errorMessage
+          for (const part of event.content?.parts ?? []) if (part.text && !part.thought) reply = part.text
+        }
+        if (signal?.aborted) return emit({ type: 'error', message: 'stopped' })
+        // A call the provider could not parse comes back as text: not something to show as the answer.
+        if (!reply.trim() || isLeakedToolCall(reply)) reply = failure ? '' : 'Done.'
+        const version = boards.get(boardId).version
+        if (failure && !reply) {
+          emit({ type: 'error', message: failure })
+          boards.store.addMessage(boardId, { role: 'assistant', text: `Could not finish: ${failure}`, atMs: Date.now(), version })
+          return
+        }
+        boards.store.addMessage(boardId, { role: 'assistant', text: reply.trim(), atMs: Date.now(), version })
+        emit({ type: 'reply', text: reply.trim() })
+      } finally {
+        busy.delete(boardId)
+      }
+    },
+  }
+}

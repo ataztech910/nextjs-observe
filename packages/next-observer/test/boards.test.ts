@@ -6,7 +6,7 @@ import { blockFromCard } from '../src/boards/pin.js'
 import { fetchSource } from '../src/boards/sources.js'
 import { BoardError, makeBlock, place, refreshMs, validBlock, type Block } from '../src/boards/spec.js'
 import { SqliteBoardStore } from '../src/boards/sqlite-store.js'
-import { Boards, KEPT_VERSIONS, MemoryBoardStore, type BoardStore } from '../src/boards/store.js'
+import { Boards, KEPT_MESSAGES, KEPT_VERSIONS, MemoryBoardStore, type BoardStore } from '../src/boards/store.js'
 import type { EvidenceCard } from '../src/collector/chat.js'
 import { pinnableCard } from '../src/boards/pin.js'
 import { MemoryStorage } from '../src/collector/memory-storage.js'
@@ -100,6 +100,21 @@ describe.each(stores)('%s board store', (_name, make) => {
     expect(() => boards.change(board.id, { action: 'paint', color: 'pink' })).toThrow(expect.objectContaining({ status: 400 }))
     expect(() => boards.create({ title: '' })).toThrow(expect.objectContaining({ status: 400 }))
     expect(boards.get(board.id).version).toBe(2)
+  })
+
+  it('keeps the chat of a board in order, the latest lines only, and forgets it with the board', () => {
+    const boards = new Boards(make())
+    const board = boards.create({ title: 'Talk' })
+    const other = boards.create({ title: 'Other' })
+    for (let i = 0; i < KEPT_MESSAGES + 3; i++) boards.store.addMessage(board.id, { role: i % 2 ? 'assistant' : 'user', text: `line ${i}`, atMs: i, ...(i % 2 ? { version: i } : {}) })
+    boards.store.addMessage(other.id, { role: 'user', text: 'elsewhere', atMs: 0 })
+    const lines = boards.store.messages(board.id)
+    expect(lines).toHaveLength(KEPT_MESSAGES)
+    expect(lines[0]).toEqual({ role: 'assistant', text: 'line 3', atMs: 3, version: 3 })
+    expect(lines.at(-1)!.text).toBe(`line ${KEPT_MESSAGES + 2}`)
+    boards.remove(board.id)
+    expect(boards.store.messages(board.id)).toEqual([])
+    expect(boards.store.messages(other.id)).toHaveLength(1)
   })
 
   it('holds at most 24 blocks and keeps the last versions only', () => {

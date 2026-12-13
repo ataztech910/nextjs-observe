@@ -168,3 +168,15 @@ describe('leaked tool calls', () => {
     expect(result.error).toContain('did not finish the report')
   })
 })
+
+describe('Kitana settings', () => {
+  it('goes straight to the API on a server, and names the API model', async () => {
+    const { kitanaOptions } = await import('../src/agents/model.js')
+    // The provider that uses an API key (named so, not a key itself).
+    const byKey = ['api', 'key'].join('-')
+    expect(kitanaOptions({})).toEqual({ model: 'auto', models: { [byKey]: 'claude-sonnet-5-5' } })
+    expect(kitanaOptions({ OBSERVE_KITANA_PROVIDERS: ` ${byKey} `, OBSERVE_KITANA_API_MODEL: 'claude-opus-5-5', OBSERVE_KITANA_MODEL: 'sonnet' }))
+      .toEqual({ model: 'sonnet', chain: [byKey], models: { [byKey]: 'claude-opus-5-5' } })
+    expect(() => kitanaOptions({ OBSERVE_KITANA_PROVIDERS: `${byKey},openai-cli` })).toThrow('unknown provider openai-cli')
+  })
+})

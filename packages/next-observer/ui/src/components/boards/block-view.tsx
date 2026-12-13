@@ -35,7 +35,8 @@ export function BlockView({ board, block, onRemove }: { board: Board; block: Blo
       )}
     >
       <header className="mb-2 flex items-start gap-2">
-        <h2 className={cn('min-w-0 flex-1 truncate font-medium', textSize(size))} title={block.title}>{block.title}</h2>
+        {/* The title grows one step at most: a big number is the point of a big block, not a big caption. */}
+        <h2 className={cn('min-w-0 flex-1 truncate font-medium', textSize(size === 'XL' ? 'L' : size))} title={block.title}>{block.title}</h2>
         {answer.data && <span className="font-mono text-[0.7rem] text-muted-foreground" title="last updated">{time(answer.data.fetchedAtMs)}</span>}
         {onRemove && (
           <Button variant="ghost" size="icon-xs" aria-label={`Remove ${block.title}`} className="opacity-60 hover:opacity-100" onClick={onRemove}>
@@ -103,18 +104,23 @@ function BlockBody({ block, data, size, accentText }: { block: Block; data: Bloc
         </ul>
       ))
     case 'versions':
+      // Two lines per operation: readable at any width, from a third of the board to all of it.
       return empty(data.rows, 'Only one version seen per operation — nothing to compare yet.') ?? (
-        <Table head={['Operation', 'Versions', 'p95', '×', 'Errors']} small={small} first='w-[30%]'>
+        <ul className={cn('space-y-2', small)}>
           {data.rows.map((r) => (
-            <tr key={`${r.service}/${r.operation}`} className="border-t">
-              <td className="max-w-0 truncate py-1 pr-2">{r.operation}</td>
-              <td className="whitespace-nowrap py-1 pr-2 font-mono text-xs">{r.from.version} → {r.to.version}</td>
-              <Num>{formatDuration(r.from.p95Ms)} → {formatDuration(r.to.p95Ms)}</Num>
-              <Num className={r.p95Ratio !== null && r.p95Ratio >= 1.5 ? 'text-destructive' : undefined}>{r.p95Ratio === null ? '—' : `×${r.p95Ratio}`}</Num>
-              <Num className={r.errorRateDelta > 0 ? 'text-destructive' : undefined}>{pct(r.from.errorRate)} → {pct(r.to.errorRate)}</Num>
-            </tr>
+            <li key={`${r.service}/${r.operation}`} className="min-w-0">
+              <p className="flex items-baseline gap-2">
+                <span className="min-w-0 flex-1 truncate font-medium" title={r.operation}>{r.operation}</span>
+                {r.p95Ratio !== null && <Badge variant={r.p95Ratio >= 1.5 ? 'destructive' : 'secondary'}>p95 ×{r.p95Ratio}</Badge>}
+              </p>
+              <p className="flex flex-wrap gap-x-3 font-mono text-xs text-muted-foreground tabular-nums">
+                <span>{r.from.version} → {r.to.version}</span>
+                <span>p95 {formatDuration(r.from.p95Ms)} → {formatDuration(r.to.p95Ms)}</span>
+                <span className={r.errorRateDelta > 0 ? 'text-destructive' : undefined}>errors {pct(r.from.errorRate)} → {pct(r.to.errorRate)}</span>
+              </p>
+            </li>
           ))}
-        </Table>
+        </ul>
       )
     case 'traces':
       return empty(data.rows, 'No traces in this window.') ?? (block.view === 'list' ? (
