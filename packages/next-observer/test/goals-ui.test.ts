@@ -1,0 +1,26 @@
+import { describe, expect, it } from 'vitest'
+import { blankCondition, conditionWords, conversionChange, goalWords, percent } from '../ui/src/lib/goals.js'
+
+describe('goals, as the Goals page shows them', () => {
+  it('says what reaches a goal in words', () => {
+    expect(conditionWords({ on: 'event', op: 'equals', value: 'market.open-venue', payload: { field: 'venue', equals: 'kalshi' } })).toBe('event is market.open-venue (venue = kalshi)')
+    expect(conditionWords({ on: 'route', op: 'starts', value: '/markets/' })).toBe('page starts with /markets/')
+    expect(conditionWords({ on: 'route', op: 'regex', value: '^/movers$' })).toBe('page matches /^/movers$/')
+    expect(goalWords({ kind: 'any', conditions: [{ on: 'event', op: 'contains', value: 'watch' }, { on: 'route', op: 'equals', value: '/movers' }] })).toBe('event contains watch or page is /movers')
+    expect(goalWords({ kind: 'depth', depth: 4 })).toBe('4 pages or more in a visit')
+  })
+
+  it('shows a rate as a percentage, the change in points (more is better), and a dash for no visits', () => {
+    expect([percent(0.3333), percent(1), percent(0), percent(null)]).toEqual(['33.3%', '100%', '0%', '—'])
+    expect(conversionChange(0.12, 0.07)).toEqual({ text: '+5 pp', better: true })
+    expect(conversionChange(0.07, 0.12)).toEqual({ text: '-5 pp', better: false })
+    expect(conversionChange(0.1, 0.1)).toEqual({ text: '±0 pp', better: null })
+    expect(conversionChange(0.1, null)).toBeNull()
+  })
+
+  it('starts a page goal with a page condition and an event goal with an event one', () => {
+    expect(blankCondition('page')).toEqual({ on: 'route', op: 'equals', value: '' })
+    expect(blankCondition('event')).toEqual({ on: 'event', op: 'equals', value: '' })
+    expect(blankCondition('any')).toEqual({ on: 'event', op: 'equals', value: '' })
+  })
+})

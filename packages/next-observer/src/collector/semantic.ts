@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { checkpoint, type SemanticCheckpoint, type SemanticSession, type SemanticSummary, type SemanticSessionSummary, type SemanticActivity, type SemanticTurn } from './semantic-types.js'
 import { SemanticTaskJobs } from './semantic-task-jobs.js'
 import { SemanticFeedbackStore } from './semantic-feedback.js'
+import { SemanticGoals } from './semantic-goals.js'
 import type { RecordedTraffic, RecordedVisits, RecordedVisitsBucket } from './overview.js'
 import { CaptureError } from './run-manifest.js'
 
@@ -26,6 +27,8 @@ export class SemanticStore {
   private readonly db: DatabaseSync
   readonly product: SemanticFeedbackStore
   readonly jobs: SemanticTaskJobs
+  /** Goals over the recorded sessions (product analytics). */
+  readonly goals: SemanticGoals
 
   constructor(path: string) {
     this.db = new DatabaseSync(path)
@@ -51,6 +54,7 @@ export class SemanticStore {
       );
     `)
     this.jobs = new SemanticTaskJobs(this.db)
+    this.goals = new SemanticGoals(this.db)
     this.product = new SemanticFeedbackStore(this.db, (app, session, id) => this.read(app, session, id))
   }
 

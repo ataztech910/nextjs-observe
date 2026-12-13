@@ -111,6 +111,9 @@ const semanticRoute = createRoute({
 const BoardsPage = lazyRouteComponent(() => import('@/pages/boards-page'), 'BoardsPage')
 const BoardPage = lazyRouteComponent(() => import('@/pages/board-page'), 'BoardPage')
 
+const GoalsPage = lazyRouteComponent(() => import('@/pages/goals-page'), 'GoalsPage')
+const goalsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/goals', component: GoalsPage })
+
 const boardsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/boards', component: BoardsPage })
 const boardRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -133,7 +136,7 @@ const tasksRoute = createRoute({
   component: () => <TasksPage taskId={tasksRoute.useSearch().task} />,
 })
 
-export const router = createRouter({ routeTree: rootRoute.addChildren([indexRoute, performanceRoute, errorsRoute, checksRoute, tracesRoute, traceRoute, operationRoute, chatRoute, boardsRoute, boardRoute, semanticRoute, tasksRoute]) })
+export const router = createRouter({ routeTree: rootRoute.addChildren([indexRoute, performanceRoute, errorsRoute, checksRoute, tracesRoute, traceRoute, operationRoute, chatRoute, boardsRoute, boardRoute, goalsRoute, semanticRoute, tasksRoute]) })
 
 declare module '@tanstack/react-router' {
   interface Register {

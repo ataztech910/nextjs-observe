@@ -19,6 +19,9 @@
 //   GET  /api/chat/history          { seq, turns }: every chat turn so far — questions asked and the observer's own investigations
 //   GET  /api/chat/events           SSE: proactive turns (detector anomaly → investigation), recent ones replayed on connect
 //   GET|POST /api/boards…           boards: live pages of blocks (see src/boards/routes.ts)
+//   GET  /api/analytics/goals?app    goals of an application;  POST /api/analytics/goals  create;  POST /api/analytics/goals/:id  { action: update|archive|restore|delete, goal? }
+//   GET  /api/analytics/conversions?app&fromMs&toMs   the Conversions report (needs --semantic-db)
+//   GET  /api/analytics/catalog?app&fromMs&toMs       routes and action types the application records, for choosing goals
 //   GET  /*                         the UI (dist/ui) with SPA fallback
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
@@ -429,6 +432,44 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     send(res, start.started ? 202 : start.reason?.startsWith('no check') ? 404 : 409, start)
   }
 
+  /**
+   * Product analytics: goals over the recorded sessions (src/collector/semantic-goals.ts). Behind the UI password like the
+   * rest of /api; changes are same-origin only.
+   */
+  async function analytics(req: IncomingMessage, res: ServerResponse, pathname: string, q: URLSearchParams) {
+    if (!options.semantic) throw new HttpError(404, 'product analytics counts recorded sessions: start the observer with --semantic-db')
+    const goals = options.semantic.goals
+    if (req.method === 'POST') {
+      if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}` && req.headers.origin !== `https://${req.headers.host}`) throw new HttpError(403, 'expected same origin')
+      const body = parseSemanticJson(await semanticBody(req, 32 * 1024)) as Record<string, unknown> | null
+      if (pathname === '/api/analytics/goals') return sendSemantic(res, 201, goals.create(body))
+      const one = /^\/api\/analytics\/goals\/([0-9a-f]{16})$/.exec(pathname)
+      if (!one || !body) throw new HttpError(404, 'not found')
+      if (body.action === 'update') return sendSemantic(res, 200, goals.update(one[1], body.goal))
+      if (body.action === 'archive' || body.action === 'restore') return sendSemantic(res, 200, goals.archive(one[1], body.action === 'archive'))
+      if (body.action === 'delete') {
+        goals.remove(one[1])
+        return sendSemantic(res, 200, { deleted: one[1] })
+      }
+      throw new HttpError(400, 'action is update, archive, restore or delete')
+    }
+    if (req.method !== 'GET') throw new HttpError(404, 'not found')
+    if (pathname === '/api/analytics/apps') return sendSemantic(res, 200, options.semantic.recordedApplications())
+    const app = stringParam(q, 'app')
+    if (pathname === '/api/analytics/goals') return sendSemantic(res, 200, goals.list(app, booleanParam(q, 'archived') ?? false))
+    if (!app) throw new HttpError(400, 'app is required')
+    const toMs = numberParam(q, 'toMs') ?? Date.now()
+    const fromMs = numberParam(q, 'fromMs') ?? toMs - DAY_MS
+    if (!Number.isSafeInteger(fromMs) || !Number.isSafeInteger(toMs) || fromMs >= toMs || toMs - fromMs > 400 * DAY_MS) throw new HttpError(400, 'fromMs and toMs: a period of at most 400 days')
+    if (pathname === '/api/analytics/catalog') return sendSemantic(res, 200, goals.catalog(app, fromMs, toMs))
+    if (pathname === '/api/analytics/conversions') {
+      // Hours for up to two days, days beyond: a chart of 24–48 bars, or one per day.
+      const bucketMs = toMs - fromMs <= 2 * DAY_MS ? 3_600_000 : DAY_MS
+      return sendSemantic(res, 200, { app, fromMs, toMs, bucketMs, goals: goals.conversions(app, fromMs, toMs, bucketMs) })
+    }
+    throw new HttpError(404, 'not found')
+  }
+
   async function route(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://collector')
     const q = url.searchParams
@@ -612,6 +653,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       throw new HttpError(404, 'not found')
     }
     if (await boardRoutes(req, res, url.pathname)) return
+    if (url.pathname.startsWith('/api/analytics/')) return analytics(req, res, url.pathname, q)
     if (req.method === 'POST' && url.pathname === '/api/chat') return chat(req, res)
     if (req.method === 'POST' && url.pathname === '/api/chat/stop') return stopProactive(req, res)
     if (req.method === 'POST' && url.pathname === '/api/checks/run') return runCheckNow(req, res)

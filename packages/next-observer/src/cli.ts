@@ -375,6 +375,11 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
   const line = lines.join('\n')
   const taskWorkflow = args.semanticDb && deps.env.OBSERVE_TASK_WORKER_KEY ? (await import('./tasks/worker.js')).taskWorkflowConfig(deps.env) : undefined
   const semantic = args.semanticDb ? new (await import('./collector/semantic.js')).SemanticStore(args.semanticDb) : undefined
+  // --demo with Semantic: a week of shop visits and three goals, so Goals has something to count.
+  if (args.demo && semantic) {
+    const seeded = (await import('./debug/demo-sessions.js')).seedDemoSessions(semantic)
+    if (seeded) deps.log(`  demo       ${seeded} shop visits over 7 days in Semantic, with goals — /goals`)
+  }
   try {
     // Read through `current` on every call, so the collector follows reloads of observe.checks.*.
     const checks: CollectorOptions['checks'] = {

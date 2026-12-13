@@ -14,12 +14,16 @@ import type { NormalizedSpan, OperationStats, ServiceInfo, TraceSpan, TraceSumma
 import type { Block, Board, NewBlock, View } from '../../src/boards/spec'
 import type { BlockData } from '../../src/boards/sources'
 import type { BoardMessage, HomeMode } from '../../src/boards/store'
+import type { Goal, GoalInput, GoalResult } from '../../src/collector/semantic-goals'
 import type { BoardTurnEvent } from '../../src/boards/builder'
 
 export type { StoredTurn }
 export type { Anomaly, CheckResult, CheckRule, CheckRunStart, ChecksReport, CheckStatus, PlaywrightTestResult, Defect, Histogram, OperationDetails, Speed, Overview, Regression, RouteRow, ChatEvent, EvidenceCard, ProactiveEvent, VersionStats, NormalizedSpan, OperationStats, ServiceInfo, TraceSpan, TraceSummary }
 
 export type { HomeMode }
+export type { Goal, GoalInput, GoalResult }
+export interface ConversionsReport { app: string; fromMs: number; toMs: number; bucketMs: number; goals: GoalResult[] }
+export interface GoalCatalog { routes: { route: string; views: number; sessions: number }[]; events: { type: string; count: number; sessions: number; fields: string[] }[] }
 export type { Block, BlockData, Board, BoardMessage, BoardTurnEvent, NewBlock, View }
 export interface BoardSummary { id: string; title: string; description?: string; blocks: number; updatedAt: number }
 export interface BlockAnswer { data: BlockData; fetchedAtMs: number; refreshMs: number }
@@ -93,6 +97,13 @@ export const api = {
   /** The board on the Overview tab and how it sits next to the standard overview; board null: the overview alone. */
   homeBoard: () => get<{ board: Board | null; mode?: HomeMode }>('/api/boards/home'),
   setHomeBoard: (boardId: string | null, mode?: HomeMode) => post<{ board: Board | null; mode?: HomeMode }>('/api/boards/home', { boardId, ...(mode ? { mode } : {}) }),
+  /** Applications with recorded sessions: product analytics counts their goals. */
+  analyticsApps: () => get<string[]>('/api/analytics/apps'),
+  goals: (app: string) => get<Goal[]>(`/api/analytics/goals${query({ app })}`),
+  conversions: (app: string, fromMs: number, toMs: number) => get<ConversionsReport>(`/api/analytics/conversions${query({ app, fromMs, toMs })}`),
+  goalCatalog: (app: string, fromMs: number, toMs: number) => get<GoalCatalog>(`/api/analytics/catalog${query({ app, fromMs, toMs })}`),
+  createGoal: (goal: GoalInput) => post<Goal>('/api/analytics/goals', goal),
+  changeGoal: (id: string, action: 'update' | 'archive' | 'restore' | 'delete', goal?: GoalInput) => post<Goal>(`/api/analytics/goals/${id}`, { action, ...(goal ? { goal } : {}) }),
   boardMessages: (id: string) => get<BoardMessage[]>(`/api/boards/${id}/messages`),
   pin: (card: EvidenceCard, target: { boardId: string } | { title: string }) => post<{ board: Board; blockId: string }>('/api/boards/pin', { card, ...target }),
   chatInfo: () => get<ChatInfo>('/api/chat'),
