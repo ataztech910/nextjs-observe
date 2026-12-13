@@ -5,6 +5,8 @@
 //   GET  /api/boards/:id                      board
 //   POST /api/boards/:id                      { action, version?, … } → { board, added } (rename | add | update | remove | theme), or { action: 'delete' }
 //   GET  /api/boards/:id/blocks/:blockId      { data, fetchedAtMs, refreshMs }: the block's source, fetched now (or a moment ago)
+//   GET  /api/boards/home                     { board, mode }: the board on the Overview tab and its layout, or { board: null }
+//   POST /api/boards/home                     { boardId | null, mode? } → the same
 //   GET  /api/boards/builder                  { enabled }: whether boards can be built by chat (a model is configured)
 //   GET  /api/boards/:id/messages             the board's chat, oldest first
 //   POST /api/boards/:id/chat                 { message } → NDJSON of BoardTurnEvent (step…, board…, reply | error); closing the request stops it
@@ -105,6 +107,16 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
       if (req.method === 'POST') {
         const body = await json(req)
         return reply(res, 201, boards.create({ title: body.title, description: body.description }))
+      }
+    }
+    if (pathname === '/api/boards/home') {
+      const answer = () => boards.home() ?? { board: null }
+      if (req.method === 'GET') return reply(res, 200, answer())
+      if (req.method === 'POST') {
+        const { boardId, mode } = await json(req)
+        if (boardId !== null && typeof boardId !== 'string') throw new BoardError(400, 'boardId must be a board id or null')
+        boards.setHome(boardId ?? undefined, mode)
+        return reply(res, 200, answer())
       }
     }
     if (pathname === '/api/boards/builder' && req.method === 'GET') {

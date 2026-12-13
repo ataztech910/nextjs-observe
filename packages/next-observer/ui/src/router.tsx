@@ -5,7 +5,7 @@ import { ChatPage } from '@/pages/chat-page'
 import { ChecksPage } from '@/pages/checks-page'
 import { parseWindow, type WindowKey } from '@/components/window-picker'
 import { parseFixedPeriod, parseOverviewWindow, type FixedPeriod, type OverviewWindow } from '@/lib/overview-period'
-import { DashboardPage } from '@/pages/dashboard-page'
+import { HomePage } from '@/pages/home-page'
 import { ErrorsPage } from '@/pages/errors-page'
 import { OperationPage } from '@/pages/operation-page'
 import { TracePage } from '@/pages/trace-page'
@@ -17,12 +17,14 @@ const rootRoute = createRootRoute({ component: ObserverShell })
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
-  validateSearch: (search: Record<string, unknown>): Partial<FixedPeriod> & { window?: OverviewWindow; service?: string } => ({
+  // `view`: which tab is open when a board shares the Overview tab as tabs.
+  validateSearch: (search: Record<string, unknown>): Partial<FixedPeriod> & { window?: OverviewWindow; service?: string; view?: 'overview' | 'board' } => ({
+    view: search.view === 'overview' || search.view === 'board' ? search.view : undefined,
     window: parseOverviewWindow(search.window),
     service: typeof search.service === 'string' && search.service.trim() ? search.service.trim() : undefined,
     ...parseFixedPeriod(search.fromMs, search.toMs),
   }),
-  component: DashboardPage,
+  component: HomePage,
 })
 
 // Filters live in the URL: shareable, back-button friendly, and agents can link to a ready-made search.

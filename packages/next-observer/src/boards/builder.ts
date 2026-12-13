@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { isLeakedToolCall } from '../agents/investigator.js'
 import { fetchSource, type BlockData, type SourceContext } from './sources.js'
 import { ACCENTS, BoardError, COLUMNS, MAX_BLOCKS, SOURCE_VIEWS, sourceSchema, WINDOWS, type Board } from './spec.js'
-import type { Boards } from './store.js'
+import { HOME_MODES, type Boards } from './store.js'
 
 export type BoardTurnEvent =
   | { type: 'step'; tool: string }
@@ -79,6 +79,7 @@ How to work:
 - Read the board in the request first. Change what is asked and keep everything else as it is.
 - Operation names must be exact. Before an operation block, or a filter by operation, look the name up with preview_source {kind: "operations"} unless it is already on the board.
 - Use preview_source when unsure whether a block would show anything; an empty block is still fine when the person asked for it.
+- "Put it on the main screen / Overview / главный экран" means set_home {on: true}: the board joins the standard overview on the Overview tab. "As tabs", "one after the other", "collapse the overview / the board" choose its mode. Taking it off means {on: false}.
 - A board with no blocks yet is new: also give it a short title (2–5 words) in the person's language with set_board.
 - Give every block a short title in the person's language. Group related blocks: numbers in a row at the top, lists and tables below.
 - One call can add, change or remove several blocks. A tool answers with the errors of the items it could not apply: fix them and call again.
@@ -163,6 +164,19 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
         execute: async ({ ids }) => {
           step('remove_blocks')
           return apply(() => ({ action: 'remove', ids }))
+        },
+      }),
+      new FunctionTool({
+        name: 'set_home',
+        description: 'Show this board on the Overview tab next to the standard overview (on: true), or take it off (on: false). mode: tabs (two tabs), stack (one after the other), overview-collapsed, board-collapsed; leave it out to keep the current one.',
+        parameters: z.object({ on: z.boolean(), mode: z.enum(HOME_MODES).optional() }),
+        execute: async ({ on, mode }) => {
+          step('set_home')
+          const current = boards.store.home()
+          if (on) boards.setHome(boardId, mode)
+          else if (current?.boardId === boardId) boards.setHome(undefined)
+          const now = boards.store.home()
+          return { overview: now ? (now.boardId === boardId ? `this board, ${now.mode}` : 'another board (unchanged)') : 'the standard overview alone' }
         },
       }),
       new FunctionTool({

@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { Block } from '../src/boards/spec.js'
-import { delta, effectiveSize, formatValue, gridPlace, noteParts, stepWords, SUGGESTIONS, titleFrom } from '../ui/src/lib/boards.js'
+import { delta, effectiveSize, formatMs, formatValue, gridPlace, noteParts, stepWords, SUGGESTIONS, titleFrom } from '../ui/src/lib/boards.js'
 
 const stat = (unit: 'ms' | 'ratio' | 'count', value: number | null, previous: number | null) => ({ kind: 'operation' as const, metric: 'p95' as const, unit, value, previous, count: 1 })
 
 describe('a block, as the board shows it', () => {
   it('formats durations, rates and counts, and a missing number as a dash', () => {
     expect([formatValue('ms', 1250), formatValue('ratio', 0.1234), formatValue('count', 12345), formatValue('ms', null)]).toEqual(['1.25s', '12.3%', '12,345', '—'])
+  })
+
+  it('keeps long durations short: minutes and hours instead of thousands of seconds', () => {
+    expect([formatMs(4.2), formatMs(950), formatMs(59_000), formatMs(1_005_230), formatMs(4_574_900)]).toEqual(['4.20ms', '950ms', '59.00s', '16.8 min', '1.3 h'])
+    expect(formatValue('ms', 1_005_230)).toBe('16.8 min')
   })
 
   it('calls slower and more errors worse, faster better, and gives a count no verdict', () => {

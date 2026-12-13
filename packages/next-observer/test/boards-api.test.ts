@@ -86,6 +86,20 @@ describe('boards API', () => {
     expect((await call(`/api/boards/${board.id}`)).status).toBe(404)
   })
 
+  it('puts a board on the Overview tab with a layout and takes it back', async () => {
+    await start()
+    const board = await (await call('/api/boards', { body: { title: 'Home' } })).json() as { id: string }
+    expect(await (await call('/api/boards/home')).json()).toEqual({ board: null })
+    expect(await (await call('/api/boards/home', { body: { boardId: board.id } })).json()).toMatchObject({ board: { id: board.id, title: 'Home' }, mode: 'stack' })
+    expect(await (await call('/api/boards/home', { body: { boardId: board.id, mode: 'tabs' } })).json()).toMatchObject({ mode: 'tabs' })
+    expect((await call('/api/boards/home', { body: { boardId: board.id, mode: 'sideways' } })).status).toBe(400)
+    expect(await (await call('/api/boards/home')).json()).toMatchObject({ board: { id: board.id } })
+    expect((await call('/api/boards/home', { body: { boardId: null }, headers: { origin: 'https://evil.example' } })).status).toBe(403)
+    expect((await call('/api/boards/home', { body: { boardId: 7 } })).status).toBe(400)
+    expect((await call('/api/boards/home', { body: { boardId: 'aaaaaaaaaaaa' } })).status).toBe(404)
+    expect(await (await call('/api/boards/home', { body: { boardId: null } })).json()).toEqual({ board: null })
+  })
+
   it('stays behind the UI password', async () => {
     await start({ uiPassword: 'secret' })
     expect((await call('/api/boards')).status).toBe(401)

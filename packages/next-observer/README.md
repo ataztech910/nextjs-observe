@@ -90,7 +90,9 @@ own. Then change it the same way, in the board's chat: "make the numbers bigger"
 errors of /api/markets for a week". The board builder is an agent on the observer's model (`OBSERVE_AI=real`: Kitana or
 Gemini) whose tools can only make valid blocks: sources from the observer's own data, a 12-column grid, size and
 accent tokens — no CSS, no code. **Pin to board** under any card an investigation finds turns that card into a block too.
-With `--trace-db` boards and their chats are kept in the same file.
+**Add to Overview** puts a board on the Overview tab next to the standard overview: as two tabs, one after the other,
+or with either of them collapsed (or say so in the board's chat). With `--trace-db` boards, their chats and this choice
+are kept in the same file.
 
 **One operation up close** — its latency distribution, and a note when the calls fall into two clearly separate speeds
 (a fast and a slow path, or the version before and after a deployment).
