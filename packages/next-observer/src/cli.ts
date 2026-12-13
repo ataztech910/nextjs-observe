@@ -314,6 +314,15 @@ function watchProjectFiles(root: string, onChange: (kind: 'checks' | 'agents') =
   }
 }
 
+/** The agents' model, with the same per-call deadline and retries as the chat's. */
+async function boardModelFor(deps: CliDeps) {
+  const [{ LLMRegistry }, { getModel }, { ResilientLlm }] = await Promise.all([import('@google/adk'), import('./agents/model.js'), import('./agents/resilient-llm.js')])
+  const chosen = await getModel(deps.env)
+  return new ResilientLlm(typeof chosen === 'string' ? LLMRegistry.newLlm(chosen) : chosen, {
+    onRetry: ({ attempt, attempts, reason }) => deps.log(`[next-observer] board model call: ${reason} — trying again (${attempt}/${attempts})`),
+  })
+}
+
 async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collector; chatLine: string; stop: () => Promise<void> }> {
   // Loaded only when asked for, like the semantic store: node:sqlite prints an experimental warning when imported.
   const traces = args.traceDb ? new (await import('./collector/sqlite-storage.js')).SqliteStorage(args.traceDb, { retentionDays: args.traceRetentionDays }) : undefined
@@ -359,6 +368,9 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
   if (args.demo) lines.push('  demo       "shop" scenario: v1 → v2 regression, inventory errors, catalog N+1, an error new in v2 — live v2 traffic every 2 s')
   lines.push(traces ? `  traces     ${args.traceDb} · kept ${args.traceRetentionDays ?? 14} days` : '  traces     in memory, lost on restart (--trace-db <file> keeps them)')
   lines.push(boardStore ? '  boards     /boards · kept with the traces' : '  boards     /boards · in memory, lost on restart (--trace-db <file> keeps them)')
+  // Building boards by chat runs on the same model as the agents; with the mock model boards are made by hand.
+  const boardModel = first.chat?.mode === 'real' ? await boardModelFor(deps) : undefined
+  if (!boardModel) lines.push('             building boards by chat needs a model (OBSERVE_AI=real)')
   if (args.semanticDb) lines.push('  semantic   enabled · /semantic')
   const line = lines.join('\n')
   const taskWorkflow = args.semanticDb && deps.env.OBSERVE_TASK_WORKER_KEY ? (await import('./tasks/worker.js')).taskWorkflowConfig(deps.env) : undefined
@@ -379,7 +391,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
     const capture = args.captureDir ? new RunCapture(args.captureDir) : undefined
     if (args.performanceReportDir && !capture) throw new CliError('--performance-report-dir requires --capture-dir')
     const performanceReports = args.performanceReportDir && capture ? new PerformanceReports(args.performanceReportDir, capture) : undefined
-    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, storage, chat, detector, budget, checks, boards: new Boards(boardStore ?? new MemoryBoardStore()), ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
+    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, storage, chat, detector, budget, checks, boards: new Boards(boardStore ?? new MemoryBoardStore()), ...(boardModel ? { boardModel } : {}), ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
     current.runner?.start()
     const stopDemo = args.demo ? startLiveDemo({ storage, detector }) : undefined
 

@@ -13,11 +13,13 @@ import type { Regression } from '../../src/debug/regression'
 import type { NormalizedSpan, OperationStats, ServiceInfo, TraceSpan, TraceSummary } from '../../src/collector/types'
 import type { Block, Board, NewBlock, View } from '../../src/boards/spec'
 import type { BlockData } from '../../src/boards/sources'
+import type { BoardMessage } from '../../src/boards/store'
+import type { BoardTurnEvent } from '../../src/boards/builder'
 
 export type { StoredTurn }
 export type { Anomaly, CheckResult, CheckRule, CheckRunStart, ChecksReport, CheckStatus, PlaywrightTestResult, Defect, Histogram, OperationDetails, Speed, Overview, Regression, RouteRow, ChatEvent, EvidenceCard, ProactiveEvent, VersionStats, NormalizedSpan, OperationStats, ServiceInfo, TraceSpan, TraceSummary }
 
-export type { Block, BlockData, Board, NewBlock, View }
+export type { Block, BlockData, Board, BoardMessage, BoardTurnEvent, NewBlock, View }
 export interface BoardSummary { id: string; title: string; description?: string; blocks: number; updatedAt: number }
 export interface BlockAnswer { data: BlockData; fetchedAtMs: number; refreshMs: number }
 
@@ -85,6 +87,9 @@ export const api = {
   deleteBoard: (id: string) => post<{ deleted: string }>(`/api/boards/${id}`, { action: 'delete' }),
   blockData: (boardId: string, blockId: string) => get<BlockAnswer>(`/api/boards/${boardId}/blocks/${blockId}`),
   /** A chat card onto a board: an existing one, or a new one with this title. */
+  /** Whether boards can be built by chat: the observer has a model. */
+  boardBuilder: () => get<{ enabled: boolean; reason?: string }>('/api/boards/builder'),
+  boardMessages: (id: string) => get<BoardMessage[]>(`/api/boards/${id}/messages`),
   pin: (card: EvidenceCard, target: { boardId: string } | { title: string }) => post<{ board: Board; blockId: string }>('/api/boards/pin', { card, ...target }),
   chatInfo: () => get<ChatInfo>('/api/chat'),
 
@@ -104,6 +109,26 @@ export const api = {
   chatHistory: () => get<{ seq: number; turns: StoredTurn[] }>('/api/chat/history'),
 
   /** `turnId` names the turn on the observer's side too, so its copy in the history is recognised after a reload. */
+  /** One request to the board builder: onEvent for every step, every change of the board and the answer. Aborting stops it. */
+  async boardChat(id: string, message: string, onEvent: (event: BoardTurnEvent) => void, signal?: AbortSignal): Promise<void> {
+    const res = await fetch(`/api/boards/${id}/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message }), signal })
+    if (!res.ok || !res.body) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string }
+      onEvent({ type: 'error', message: body.error ?? `the observer answered ${res.status}` })
+      return
+    }
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      buffer += decoder.decode(chunk.value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''
+      for (const line of lines) if (line.trim()) onEvent(JSON.parse(line) as BoardTurnEvent)
+    }
+    if (buffer.trim()) onEvent(JSON.parse(buffer) as BoardTurnEvent)
+  },
+
   async ask(question: string, sessionId: string | undefined, onEvent: (event: ChatEvent) => void, signal?: AbortSignal, turnId?: string): Promise<void> {
     const res = await fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ question, sessionId, turnId }), signal })
     if (!res.ok || !res.body) {

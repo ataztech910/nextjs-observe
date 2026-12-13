@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { makeBlock, type Block } from '../src/boards/spec.js'
-import { delta, effectiveSize, formatValue, gridPlace, noteBlock, noteParts, operationBlock, PRESETS } from '../ui/src/lib/boards.js'
+import type { Block } from '../src/boards/spec.js'
+import { delta, effectiveSize, formatValue, gridPlace, noteParts, stepWords, SUGGESTIONS, titleFrom } from '../ui/src/lib/boards.js'
 
 const stat = (unit: 'ms' | 'ratio' | 'count', value: number | null, previous: number | null) => ({ kind: 'operation' as const, metric: 'p95' as const, unit, value, previous, count: 1 })
 
@@ -35,9 +35,15 @@ describe('a block, as the board shows it', () => {
     expect(noteParts('see /traces/abc and https://evil.example/traces/x')).toEqual([{ text: 'see /traces/abc and https://evil.example/traces/x' }])
   })
 
-  it('offers only blocks the observer accepts', () => {
-    for (const { block } of PRESETS) expect(() => makeBlock(block, [], 'b-1')).not.toThrow()
-    expect(makeBlock(operationBlock('GET /api/markets', 'errorRate'), [], 'b-1')).toMatchObject({ title: 'Error rate · GET /api/markets', view: 'stat' })
-    expect(makeBlock(noteBlock('Deploys on Fridays'), [], 'b-1')).toMatchObject({ view: 'text', source: { kind: 'note', text: 'Deploys on Fridays' } })
+  it('names a new board after its first request, cut at a word', () => {
+    expect(titleFrom('Checkout latency\nand more')).toBe('Checkout latency')
+    const long = titleFrom('The slowest pages and API routes in the last hour, with their errors and versions')
+    expect(long).toBe('The slowest pages and API routes in the last hour, with…')
+    expect(titleFrom('x'.repeat(80))).toBe('x'.repeat(60) + '…')
+  })
+
+  it('says in words what the builder is doing, and offers short starting points', () => {
+    expect([stepWords('add_blocks'), stepWords('preview_source'), stepWords('something_new')]).toEqual(['Adding blocks…', 'Looking at the data…', 'Working…'])
+    for (const s of SUGGESTIONS) expect(s.length).toBeLessThanOrEqual(80)
   })
 })

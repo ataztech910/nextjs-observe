@@ -113,7 +113,11 @@ const boardsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/board
 const boardRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/boards/$boardId',
-  component: () => <BoardPage boardId={boardRoute.useParams().boardId} />,
+  // `ask`: the sentence a new board was started with, sent to its chat once.
+  validateSearch: (search: Record<string, unknown>): { ask?: string } => ({
+    ask: typeof search.ask === 'string' && search.ask.trim() ? search.ask.trim().slice(0, 2000) : undefined,
+  }),
+  component: () => <BoardPage boardId={boardRoute.useParams().boardId} ask={boardRoute.useSearch().ask} />,
 })
 
 const TasksPage = lazyRouteComponent(() => import('@/pages/tasks-page'), 'TasksPage')

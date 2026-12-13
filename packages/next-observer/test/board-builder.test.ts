@@ -1,0 +1,170 @@
+import { BaseLlm, type BaseLlmConnection, type LlmRequest, type LlmResponse } from '@google/adk'
+import { afterEach, describe, expect, it } from 'vitest'
+import { createBoardBuilder, describeBoard, type BoardTurnEvent } from '../src/boards/builder.js'
+import { Boards, MemoryBoardStore } from '../src/boards/store.js'
+import { MemoryStorage, startCollector, type Collector, type NormalizedSpan } from '../src/collector/index.js'
+
+type Step = { call: string; args: Record<string, unknown> } | { text: string } | 'hang'
+
+/** A model that follows a script: each request gets the next step — a function call or the final text. */
+class ScriptedLlm extends BaseLlm {
+  readonly requests: LlmRequest[] = []
+  private next = 0
+  constructor(private readonly steps: Step[]) {
+    super({ model: 'scripted' })
+  }
+  async *generateContentAsync(request: LlmRequest, _stream?: boolean, signal?: AbortSignal): AsyncGenerator<LlmResponse, void> {
+    this.requests.push(request)
+    const step = this.steps[this.next++] ?? { text: '(no script)' }
+    if (step === 'hang') await new Promise((_, reject) => signal?.addEventListener('abort', () => reject(new Error('aborted'))))
+    else if ('call' in step) yield { content: { role: 'model', parts: [{ functionCall: { name: step.call, args: step.args } }] }, turnComplete: true }
+    else yield { content: { role: 'model', parts: [{ text: step.text }] }, turnComplete: true }
+  }
+  async connect(): Promise<BaseLlmConnection> {
+    throw new Error('no live')
+  }
+  /** What the tools answered, in order. */
+  responses(): unknown[] {
+    return this.requests.at(-1)!.contents.flatMap((c) => c.parts ?? []).filter((p) => p.functionResponse).map((p) => p.functionResponse!.response)
+  }
+  prompt(index = 0): string {
+    return this.requests[index].contents.flatMap((c) => c.parts ?? []).find((p) => p.text)?.text ?? ''
+  }
+}
+
+let seq = 0
+function span(o: Partial<NormalizedSpan> = {}): NormalizedSpan {
+  seq++
+  return {
+    traceId: seq.toString(16).padStart(32, '0'), spanId: seq.toString(16).padStart(16, '0'), parentSpanId: null,
+    name: 'POST /api/checkout', kind: 'server', service: 'shop', serviceVersion: 'v1', scope: null, startTimeMs: Date.now() - 60_000,
+    durationMs: 250, status: 'unset', statusMessage: null, attributes: {}, resource: {}, events: [], ...o,
+  }
+}
+
+async function setup(steps: Step[]) {
+  const storage = new MemoryStorage()
+  await storage.insertSpans([span(), span({ durationMs: 900 })])
+  const boards = new Boards(new MemoryBoardStore())
+  const board = boards.create({ title: 'Checkout' })
+  const llm = new ScriptedLlm(steps)
+  const builder = createBoardBuilder({ boards, sources: { storage, now: Date.now }, model: llm })
+  const events: BoardTurnEvent[] = []
+  return { boards, board, llm, builder, events, emit: (e: BoardTurnEvent) => events.push(e) }
+}
+
+const p95 = { title: 'p95 checkout', source: { kind: 'operation', operation: 'POST /api/checkout', window: '1h', metric: 'p95' } }
+
+describe('board builder', () => {
+  it('looks up names, adds what is valid, reports what is not, and answers', async () => {
+    const t = await setup([
+      { call: 'preview_source', args: { source: { kind: 'operations', window: '1h' } } },
+      { call: 'preview_source', args: { source: { kind: 'operations', window: '1y' } } },
+      { call: 'add_blocks', args: { blocks: [p95, { title: 'Bad', source: { kind: 'operation', operation: 'x', window: '30d', metric: 'p95' } }] } },
+      { text: 'Added the checkout p95.' },
+    ])
+    await t.builder.turn(t.board.id, 'show me checkout latency', { emit: t.emit })
+    // The preview gave the model the exact names; the bad block came back as an error, the good one is on the board.
+    const [preview, refused, added] = t.llm.responses() as [{ data: { operations: { operation: string }[] } }, { error: string }, { added: string[]; errors: string[] }]
+    expect(refused.error).toContain('window')
+    expect(preview.data.operations.map((o) => o.operation)).toEqual(['POST /api/checkout'])
+    expect(added.added).toHaveLength(1)
+    expect(added.errors).toEqual([expect.stringMatching(/^block 2: /)])
+    const board = t.boards.get(t.board.id)
+    expect(board.blocks).toMatchObject([{ title: 'p95 checkout', view: 'stat', source: { kind: 'operation' } }])
+    expect(t.events.map((e) => e.type)).toEqual(['step', 'step', 'step', 'board', 'reply'])
+    expect(t.events.at(-1)).toEqual({ type: 'reply', text: 'Added the checkout p95.' })
+    expect(t.boards.store.messages(t.board.id)).toMatchObject([
+      { role: 'user', text: 'show me checkout latency' },
+      { role: 'assistant', text: 'Added the checkout p95.', version: 2 },
+    ])
+  })
+
+  it('changes, restyles and removes blocks, and the board theme', async () => {
+    const t = await setup([])
+    const { added: [a, b] } = t.boards.change(t.board.id, { action: 'add', blocks: [p95, { title: 'Note', source: { kind: 'note', text: 'hi' } }] })
+    const llm = new ScriptedLlm([
+      { call: 'update_blocks', args: { updates: [{ id: a, patch: { style: { size: 'XL', accent: 'red' }, layout: { x: 0, y: 0, w: 12, h: 3 } } }, { id: 'b-none', patch: { title: 'x' } }] } },
+      { call: 'remove_blocks', args: { ids: [b] } },
+      { call: 'set_board', args: { title: 'Checkout health', theme: { scale: 'L', density: 'compact' } } },
+      { text: 'Made the p95 big and red.' },
+    ])
+    const builder = createBoardBuilder({ boards: t.boards, sources: { storage: new MemoryStorage(), now: Date.now }, model: llm })
+    await builder.turn(t.board.id, 'make p95 huge and red across the top, drop the note', { emit: t.emit })
+    const board = t.boards.get(t.board.id)
+    expect(board).toMatchObject({ title: 'Checkout health', theme: { scale: 'L', density: 'compact' } })
+    expect(board.blocks).toMatchObject([{ id: a, style: { size: 'XL', accent: 'red' }, layout: { x: 0, y: 0, w: 12, h: 3 } }])
+    const [updated] = llm.responses() as [{ updated: number; errors: string[] }]
+    expect(updated).toEqual({ updated: 1, errors: [expect.stringContaining('b-none')] })
+  })
+
+  it('shows the model the board and the conversation so far', async () => {
+    const t = await setup([{ text: 'Nothing to change.' }, { text: 'Still nothing.' }])
+    t.boards.change(t.board.id, { action: 'add', blocks: [p95] })
+    await t.builder.turn(t.board.id, 'what is on it?', { emit: t.emit })
+    await t.builder.turn(t.board.id, 'and now?', { emit: t.emit })
+    expect(t.llm.prompt(0)).toContain(describeBoard(t.boards.get(t.board.id)))
+    expect(t.llm.prompt(0)).toContain('Request: what is on it?')
+    expect(t.llm.prompt(1)).toContain('Conversation so far:\nPerson: what is on it?\nYou: Nothing to change.')
+  })
+
+  it('takes one request per board at a time, and refuses an empty or endless one', async () => {
+    const t = await setup(['hang'])
+    const stop = new AbortController()
+    const first = t.builder.turn(t.board.id, 'build it', { emit: t.emit, signal: stop.signal })
+    await expect(t.builder.turn(t.board.id, 'again', { emit: t.emit })).rejects.toMatchObject({ status: 409 })
+    stop.abort()
+    await first
+    expect(t.events.at(-1)).toEqual({ type: 'error', message: 'stopped' })
+    await expect(t.builder.turn(t.board.id, '   ', { emit: t.emit })).rejects.toMatchObject({ status: 400 })
+    await expect(t.builder.turn(t.board.id, 'x'.repeat(2001), { emit: t.emit })).rejects.toMatchObject({ status: 400 })
+    await expect(t.builder.turn('aaaaaaaaaaaa', 'hi', { emit: t.emit })).rejects.toMatchObject({ status: 404 })
+  })
+
+  it('does not show a call the provider could not parse as the answer', async () => {
+    const t = await setup([{ text: '{"tool_call":{"name":"add_blocks","args":{' }])
+    await t.builder.turn(t.board.id, 'add something', { emit: t.emit })
+    expect(t.events.at(-1)).toEqual({ type: 'reply', text: 'Done.' })
+  })
+})
+
+describe('board chat API', () => {
+  let collector: Collector | undefined
+  afterEach(async () => { await collector?.close(); collector = undefined })
+
+  it('streams the turn: steps, the board as it changes, then the answer; keeps the chat', async () => {
+    const llm = new ScriptedLlm([{ call: 'add_blocks', args: { blocks: [{ title: 'Services', source: { kind: 'services' } }] } }, { text: 'Added services.' }])
+    collector = await startCollector({ port: 0, uiDir: false, boardModel: llm })
+    expect(await (await fetch(`${collector.url}/api/boards/builder`)).json()).toEqual({ enabled: true })
+    const board = await (await fetch(`${collector.url}/api/boards`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'B' }) })).json() as { id: string }
+    const res = await fetch(`${collector.url}/api/boards/${board.id}/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'add services' }) })
+    expect(res.headers.get('content-type')).toBe('application/x-ndjson')
+    const events = (await res.text()).trim().split('\n').map((line) => JSON.parse(line) as BoardTurnEvent)
+    expect(events.map((e) => e.type)).toEqual(['step', 'board', 'reply'])
+    expect(events[1]).toMatchObject({ type: 'board', board: { blocks: [{ title: 'Services' }] } })
+    expect(await (await fetch(`${collector.url}/api/boards/${board.id}/messages`)).json()).toMatchObject([{ role: 'user' }, { role: 'assistant', text: 'Added services.' }])
+    const foreign = await fetch(`${collector.url}/api/boards/${board.id}/chat`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://evil.example' }, body: JSON.stringify({ message: 'x' }) })
+    expect(foreign.status).toBe(403)
+  })
+
+  it('answers 409 to a second request while the first is still changing the board', async () => {
+    collector = await startCollector({ port: 0, uiDir: false, boardModel: new ScriptedLlm(['hang']) })
+    const board = await (await fetch(`${collector.url}/api/boards`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'B' }) })).json() as { id: string }
+    const stop = new AbortController()
+    const first = fetch(`${collector.url}/api/boards/${board.id}/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'build it' }), signal: stop.signal }).catch(() => undefined)
+    await new Promise((r) => setTimeout(r, 100))
+    const second = await fetch(`${collector.url}/api/boards/${board.id}/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'again' }) })
+    expect(second.status).toBe(409)
+    expect(((await second.json()) as { error: string }).error).toContain('earlier request')
+    stop.abort()
+    await first
+  })
+
+  it('says chat needs a model when there is none', async () => {
+    collector = await startCollector({ port: 0, uiDir: false })
+    expect(await (await fetch(`${collector.url}/api/boards/builder`)).json()).toMatchObject({ enabled: false, reason: expect.stringContaining('OBSERVE_AI=real') })
+    const board = await (await fetch(`${collector.url}/api/boards`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'B' }) })).json() as { id: string }
+    const res = await fetch(`${collector.url}/api/boards/${board.id}/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'x' }) })
+    expect(res.status).toBe(503)
+  })
+})

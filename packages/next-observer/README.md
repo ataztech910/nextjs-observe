@@ -84,12 +84,13 @@ and filtered apart (**Traffic**), and what the observer's own check runs record 
 
 ![A semantic session: the pages a visitor opened, in order, with replay](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/semantic.png)
 
-**Boards** — live pages of blocks: a number for one operation with its change against the window before, the slowest
-operations, errors, versions side by side, recent traces, checks, services, notes. Every block keeps its question and
-asks it again on its own (every 15 s for the last hour, less often for a day or a week). **Pin to board** under any
-card an investigation finds turns it into such a block; **Add block** offers the common ones. With `--trace-db` boards
-are kept in the same file and outlive a restart. Building and styling boards from the chat, a draggable grid, sharing
-and alerts follow (docs/specs/boards.md).
+**Boards** — say what you want to watch, get a live board. "Checkout p95 and its errors for the last hour, what changed
+with the last deploy, and the services" becomes numbers, lists and tiles that keep asking their question again on their
+own. Then change it the same way, in the board's chat: "make the numbers bigger", "put the services on top", "add
+errors of /api/markets for a week". The board builder is an agent on the observer's model (`OBSERVE_AI=real`: Kitana or
+Gemini) whose tools can only make valid blocks: sources from the observer's own data, a 12-column grid, size and
+accent tokens — no CSS, no code. **Pin to board** under any card an investigation finds turns that card into a block too.
+With `--trace-db` boards and their chats are kept in the same file.
 
 **One operation up close** — its latency distribution, and a note when the calls fall into two clearly separate speeds
 (a fast and a slow path, or the version before and after a deployment).
@@ -378,6 +379,8 @@ investigated. Questions you ask are not counted. `GET /api/chat` shows how much 
 | `OBSERVE_AUTO_INVESTIGATIONS` | `5/60m` | investigations the agents start on their own per period: `5`, `5/30m`, `5/2h`; `0` = only when asked |
 | `OBSERVE_APP_URL` | `http://localhost:3000` | where the checks from `observe.checks.ts` are sent |
 | `OBSERVE_PLAYWRIGHT_MEMORY`, `OBSERVE_PLAYWRIGHT_CPU` | — | memory and CPU limits for a Playwright check run (Linux with `systemd-run`): `1G`, `512M`; `100%` |
+| `OBSERVE_KITANA_PROVIDERS` | `claude,codex,ollama,api-key` | the order Kitana tries; on a server without the CLIs `api-key` (with `ANTHROPIC_API_KEY`) |
+| `OBSERVE_KITANA_API_MODEL` | `claude-sonnet-5-5` | the model Kitana asks for through the API key |
 | `OBSERVE_MODEL_TIMEOUT_MS` | `90000` | how long one model call may take before it is started again |
 | `OBSERVE_API_KEY` | — | require `x-api-key` on ingest (`/v1/traces`) |
 | `OBSERVE_CAPTURE_DIR` | — | opt-in local run capture directory (`--capture-dir`) |

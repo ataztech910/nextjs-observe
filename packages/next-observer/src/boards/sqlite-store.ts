@@ -1,7 +1,7 @@
 // Boards in the --trace-db file, next to the traces: a board is small configuration, retention does not touch it.
 // Its own connection to the file (WAL lets it share with the trace store). Loaded only with --trace-db.
 import { DatabaseSync } from 'node:sqlite'
-import { KEPT_VERSIONS, type BoardStore } from './store.js'
+import { KEPT_MESSAGES, KEPT_VERSIONS, type BoardMessage, type BoardStore } from './store.js'
 import type { Board } from './spec.js'
 
 export class SqliteBoardStore implements BoardStore {
@@ -14,6 +14,8 @@ export class SqliteBoardStore implements BoardStore {
       PRAGMA busy_timeout = 2000;
       CREATE TABLE IF NOT EXISTS boards (id TEXT PRIMARY KEY, updated_at REAL NOT NULL, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS board_versions (id TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (id, version));
+      CREATE TABLE IF NOT EXISTS board_messages (seq INTEGER PRIMARY KEY, id TEXT NOT NULL, body TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS board_messages_board ON board_messages(id, seq);
     `)
   }
 
@@ -47,10 +49,20 @@ export class SqliteBoardStore implements BoardStore {
 
   remove(id: string): boolean {
     this.db.prepare(`DELETE FROM board_versions WHERE id = ?`).run(id)
+    this.db.prepare(`DELETE FROM board_messages WHERE id = ?`).run(id)
     return Number(this.db.prepare(`DELETE FROM boards WHERE id = ?`).run(id).changes) > 0
   }
 
   versions(id: string): Board[] {
     return this.db.prepare(`SELECT body FROM board_versions WHERE id = ? ORDER BY version DESC`).all(id).map((row) => JSON.parse(row.body as string) as Board)
+  }
+
+  messages(id: string): BoardMessage[] {
+    return this.db.prepare(`SELECT body FROM board_messages WHERE id = ? ORDER BY seq`).all(id).map((row) => JSON.parse(row.body as string) as BoardMessage)
+  }
+
+  addMessage(id: string, message: BoardMessage): void {
+    this.db.prepare(`INSERT INTO board_messages (id, body) VALUES (?, ?)`).run(id, JSON.stringify(message))
+    this.db.prepare(`DELETE FROM board_messages WHERE id = ? AND seq NOT IN (SELECT seq FROM board_messages WHERE id = ? ORDER BY seq DESC LIMIT ?)`).run(id, id, KEPT_MESSAGES)
   }
 }

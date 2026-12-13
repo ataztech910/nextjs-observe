@@ -58,6 +58,7 @@ import { DAY_MS, MAX_OVERVIEW_WINDOW_MS } from './overview-window.js'
 import type { SemanticStore } from './semantic.js'
 import { serveUi } from './static.js'
 import type { NormalizedSpan, StorageAdapter } from './types.js'
+import type { BaseLlm } from '@google/adk'
 
 
 const OVERVIEW_DEFAULT_WINDOW_MS = 15 * 60_000
@@ -102,6 +103,8 @@ export interface CollectorOptions {
   budget?: InvestigationBudget
   /** Boards (src/boards). Default: kept in memory. */
   boards?: Boards
+  /** The model that builds boards from what a person writes; absent → boards are built by hand and pinned from the chat. */
+  boardModel?: BaseLlm | string
   /** Scheduled checks (observe.checks.ts) whose results /api/checks reports; absent → none configured. */
   checks?: Pick<CheckRunner, 'list'> & Partial<Pick<CheckRunner, 'isCheckTrace' | 'checkOf' | 'runNow'>> & { /** Checks that keep failing, as anomalies; taken on the detector's timer. */ anomalies?: () => Anomaly[]; /** The thresholds behind `anomalies`, for the Checks page. */ rule?: CheckRule }
 }
@@ -227,13 +230,11 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const storage = options.storage ?? new MemoryStorage()
   const metricStorage = options.metricStorage === false ? undefined : options.metricStorage ?? new MemoryMetricStorage()
   const maxBodyBytes = options.maxBodyBytes ?? 10 * 1024 * 1024
-  const boardRoutes = createBoardRoutes({
-    boards: options.boards ?? new Boards(new MemoryBoardStore()),
-    storage,
-    now: Date.now,
-    checks: () => options.checks?.list() ?? [],
-    checkOf: (traceId) => options.checks?.checkOf?.(traceId),
-  })
+  const boards = options.boards ?? new Boards(new MemoryBoardStore())
+  const sources = { storage, now: Date.now, checks: () => options.checks?.list() ?? [], checkOf: (traceId: string) => options.checks?.checkOf?.(traceId) }
+  // The builder pulls in the agent framework: loaded only when there is a model to run it.
+  const builder = options.boardModel ? (await import('../boards/builder.js')).createBoardBuilder({ boards, sources, model: options.boardModel }) : undefined
+  const boardRoutes = createBoardRoutes({ boards, ...sources, builder })
 
   async function ingest(req: IncomingMessage, res: ServerResponse, signal: 'traces' | 'metrics') {
     if (options.apiKey && req.headers['x-api-key'] !== options.apiKey) throw new HttpError(401, 'invalid x-api-key')

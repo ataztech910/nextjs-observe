@@ -1,7 +1,8 @@
 // Picks the model for all agents from env:
 //   OBSERVE_AI=mock (default) → MockLlm: no network, no tokens — for developing tools, UI and the chat pipeline
 //   OBSERVE_AI=real           → Gemini when GEMINI_API_KEY is set (model name from GEMINI_MODEL, never hardcoded),
-//                               otherwise Kitana (Claude / Codex CLI, Ollama or API key — see @kitana-sdk/adk)
+//                               otherwise Kitana (Claude / Codex CLI, Ollama or API key — see @kitana-sdk/adk;
+//                               OBSERVE_KITANA_PROVIDERS / OBSERVE_KITANA_API_MODEL, see kitanaOptions)
 import type { BaseLlm } from '@google/adk'
 import { MockLlm } from './mock-llm.js'
 
@@ -22,5 +23,23 @@ export async function getModel(env: Env = process.env): Promise<BaseLlm | string
   }
   // Optional peer dependency: only needed when running real agents without a Gemini key.
   const { KitanaLlm } = await import('@kitana-sdk/adk')
-  return new KitanaLlm({ model: env.OBSERVE_KITANA_MODEL ?? 'auto' })
+  return new KitanaLlm(kitanaOptions(env) as ConstructorParameters<typeof KitanaLlm>[0])
+}
+
+const PROVIDERS = ['claude', 'codex', 'ollama', 'api-key']
+
+/**
+ * Kitana's settings from env. On a server there is no Claude/Codex CLI: OBSERVE_KITANA_PROVIDERS=api-key goes straight to
+ * the API (ANTHROPIC_API_KEY) instead of failing through the CLIs on every call; OBSERVE_KITANA_API_MODEL names the API
+ * model (Kitana's own default for it is an older one).
+ */
+export function kitanaOptions(env: Env): { model: string; chain?: string[]; models?: Record<string, string> } {
+  const chain = env.OBSERVE_KITANA_PROVIDERS?.split(',').map((p) => p.trim()).filter(Boolean)
+  const unknown = chain?.filter((p) => !PROVIDERS.includes(p)) ?? []
+  if (unknown.length) throw new Error(`OBSERVE_KITANA_PROVIDERS: unknown provider ${unknown.join(', ')} (use ${PROVIDERS.join(', ')})`)
+  return {
+    model: env.OBSERVE_KITANA_MODEL ?? 'auto',
+    ...(chain?.length ? { chain } : {}),
+    models: { 'api-key': env.OBSERVE_KITANA_API_MODEL ?? 'claude-sonnet-5-5' },
+  }
 }

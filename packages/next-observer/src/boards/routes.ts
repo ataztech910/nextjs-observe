@@ -5,9 +5,13 @@
 //   GET  /api/boards/:id                      board
 //   POST /api/boards/:id                      { action, version?, … } → { board, added } (rename | add | update | remove | theme), or { action: 'delete' }
 //   GET  /api/boards/:id/blocks/:blockId      { data, fetchedAtMs, refreshMs }: the block's source, fetched now (or a moment ago)
+//   GET  /api/boards/builder                  { enabled }: whether boards can be built by chat (a model is configured)
+//   GET  /api/boards/:id/messages             the board's chat, oldest first
+//   POST /api/boards/:id/chat                 { message } → NDJSON of BoardTurnEvent (step…, board…, reply | error); closing the request stops it
 //   POST /api/boards/pin                      { card, boardId? | title? } → { board, blockId }: an evidence card from the chat becomes a live block
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { z } from 'zod'
+import type { BoardBuilder, BoardTurnEvent } from './builder.js'
 import { blockFromCard, pinnableCard } from './pin.js'
 import { fetchSource, type BlockData, type SourceContext } from './sources.js'
 import { BoardError, makeBlock, refreshMs, type Source } from './spec.js'
@@ -17,6 +21,8 @@ const MAX_BODY = 64 * 1024
 
 export interface BoardRoutesOptions extends SourceContext {
   boards: Boards
+  /** Builds boards from what a person writes; absent without a model (OBSERVE_AI=mock). */
+  builder?: BoardBuilder
 }
 
 /** Sends the answer; true tells the collector the request was handled. */
@@ -65,6 +71,31 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
     return { data, fetchedAtMs: nowMs }
   }
 
+  /**
+   * One chat turn, streamed: the board changes on the screen while the builder works. Errors found before anything was
+   * sent (no model, no board, busy, bad request) are ordinary HTTP errors; later ones are the last line of the stream.
+   */
+  async function chat(req: IncomingMessage, res: ServerResponse, id: string): Promise<true> {
+    if (!options.builder) throw new BoardError(503, 'Building boards by chat needs a model: start the observer with OBSERVE_AI=real.')
+    const body = await json(req)
+    if (typeof body.message !== 'string') throw new BoardError(400, 'message is required')
+    const stop = new AbortController()
+    res.on('close', () => { if (!res.writableEnded) stop.abort() })
+    const emit = (event: BoardTurnEvent) => {
+      if (!res.headersSent) res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' })
+      if (!res.writableEnded) res.write(JSON.stringify(event) + '\n')
+    }
+    try {
+      await options.builder.turn(id, body.message, { emit, signal: stop.signal })
+    } catch (error) {
+      if (!res.headersSent) throw error
+      emit({ type: 'error', message: error instanceof Error ? error.message : String(error) })
+    }
+    if (!res.headersSent) res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' })
+    res.end()
+    return true
+  }
+
   return async function handle(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean> {
     if (pathname !== '/api/boards' && !pathname.startsWith('/api/boards/')) return false
     if (req.method === 'POST') sameOrigin(req)
@@ -76,6 +107,9 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
         return reply(res, 201, boards.create({ title: body.title, description: body.description }))
       }
     }
+    if (pathname === '/api/boards/builder' && req.method === 'GET') {
+      return reply(res, 200, options.builder ? { enabled: true } : { enabled: false, reason: 'Building boards by chat needs a model: start the observer with OBSERVE_AI=real.' })
+    }
     if (pathname === '/api/boards/pin' && req.method === 'POST') {
       const body = await json(req)
       const card = pinnableCard.safeParse(body.card)
@@ -86,6 +120,16 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
       const id = typeof body.boardId === 'string' ? body.boardId : boards.create({ title: typeof body.title === 'string' && body.title.trim() ? body.title : 'Pinned from chat' }).id
       const { board, added } = boards.change(id, { action: 'add', blocks: [block] })
       return reply(res, 201, { board, blockId: added[0] })
+    }
+    const talk = /^\/api\/boards\/([a-z0-9]{12})\/(messages|chat)$/.exec(pathname)
+    if (talk) {
+      const [, id, what] = talk
+      if (what === 'messages' && req.method === 'GET') {
+        boards.get(id)
+        return reply(res, 200, boards.store.messages(id))
+      }
+      if (what === 'chat' && req.method === 'POST') return chat(req, res, id)
+      throw new BoardError(404, 'not found')
     }
     const match = /^\/api\/boards\/([a-z0-9]{12})(?:\/blocks\/([a-z0-9-]{1,40}))?$/.exec(pathname)
     if (!match) throw new BoardError(404, 'not found')
