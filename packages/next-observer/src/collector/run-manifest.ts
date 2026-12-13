@@ -3,7 +3,11 @@ import type { RunManifest } from './run-types.js'
 export type { RunManifest, RunMetadata, CaptureRecord } from './run-types.js'
 
 export class CaptureError extends Error {
-  constructor(readonly status: number, message: string) { super(message) }
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
 }
 export const RUN_SCHEMA = 'next-observe/run/v1' as const
 export const RUN_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/

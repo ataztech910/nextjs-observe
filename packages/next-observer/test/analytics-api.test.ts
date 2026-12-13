@@ -1,0 +1,80 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { startCollector, type Collector } from '../src/collector/index.js'
+import { SemanticStore } from '../src/collector/semantic.js'
+
+let collector: Collector | undefined
+let semantic: SemanticStore | undefined
+afterEach(async () => {
+  await collector?.close()
+  semantic?.close()
+  collector = undefined
+  semantic = undefined
+})
+
+const NOW = Date.now()
+function record(s: SemanticStore, session: string, routes: string[], action?: string) {
+  const steps = [...routes.map((route) => ({ route })), ...(action ? [{ route: routes.at(-1)!, action }] : [])]
+  steps.forEach((step, i) => s.append(JSON.stringify({
+    schema: 'next-observer/semantic-checkpoint@1', app: 'shop', sessionId: session, id: `${session}-${i + 1}`,
+    previousId: i ? `${session}-${i}` : null, sequence: i + 1, timestamp: NOW - 60_000 + i * 2000,
+    reason: i === 0 ? 'initial' : 'action' in step ? 'action' : 'navigation',
+    state: { route: step.route, components: [] }, ...('action' in step ? { action: { type: step.action } } : {}),
+  })))
+}
+
+async function start(extra: Parameters<typeof startCollector>[0] = {}) {
+  semantic = new SemanticStore(':memory:')
+  record(semantic, 'a', ['/', '/markets/btc'], 'market.open-venue')
+  record(semantic, 'b', ['/'])
+  collector = await startCollector({ port: 0, uiDir: false, semantic, ...extra })
+  return collector
+}
+const call = (path: string, init: { body?: unknown; headers?: Record<string, string> } = {}) => fetch(`${collector!.url}${path}`, {
+  method: init.body === undefined ? 'GET' : 'POST',
+  headers: { ...(init.body === undefined ? {} : { 'content-type': 'application/json' }), ...init.headers },
+  ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+})
+
+describe('product analytics API', () => {
+  it('creates a goal and reports its conversion; lists what the application records', async () => {
+    await start()
+    const created = await call('/api/analytics/goals', { body: { app: 'shop', kind: 'event', name: 'Opened a venue', conditions: [{ on: 'event', op: 'equals', value: 'market.open-venue' }] } })
+    expect(created.status).toBe(201)
+    const goal = await created.json() as { id: string }
+    const report = await (await call('/api/analytics/conversions?app=shop')).json() as { bucketMs: number; goals: { goalId: string; sessions: number; convertedSessions: number; conversion: number }[] }
+    expect(report.bucketMs).toBe(3_600_000)
+    expect(report.goals).toMatchObject([{ goalId: goal.id, sessions: 2, convertedSessions: 1, conversion: 0.5 }])
+    const catalog = await (await call('/api/analytics/catalog?app=shop')).json() as { routes: { route: string }[]; events: { type: string }[] }
+    expect(catalog.routes.map((r) => r.route)).toEqual(['/', '/markets/btc'])
+    expect(catalog.events.map((e) => e.type)).toEqual(['market.open-venue'])
+    expect(await (await call('/api/analytics/apps')).json()).toEqual(['shop'])
+  })
+
+  it('updates, archives, restores and deletes a goal', async () => {
+    await start()
+    const goal = await (await call('/api/analytics/goals', { body: { app: 'shop', kind: 'depth', name: 'Two pages', depth: 2 } })).json() as { id: string }
+    const updated = await (await call(`/api/analytics/goals/${goal.id}`, { body: { action: 'update', goal: { app: 'shop', kind: 'depth', name: 'Three pages', depth: 3 } } })).json()
+    expect(updated).toMatchObject({ name: 'Three pages', version: 2 })
+    await call(`/api/analytics/goals/${goal.id}`, { body: { action: 'archive' } })
+    expect(await (await call('/api/analytics/goals?app=shop')).json()).toEqual([])
+    expect(await (await call('/api/analytics/goals?app=shop&archived=true')).json()).toHaveLength(1)
+    await call(`/api/analytics/goals/${goal.id}`, { body: { action: 'restore' } })
+    expect(await (await call('/api/analytics/goals?app=shop')).json()).toHaveLength(1)
+    expect((await call(`/api/analytics/goals/${goal.id}`, { body: { action: 'delete' } })).status).toBe(200)
+    expect((await call(`/api/analytics/goals/${goal.id}`, { body: { action: 'archive' } })).status).toBe(404)
+  })
+
+  it('refuses another origin, bad goals and bad periods; needs Semantic; stays behind the UI password', async () => {
+    await start()
+    expect((await call('/api/analytics/goals', { body: { app: 'shop', kind: 'depth', name: 'x', depth: 2 }, headers: { origin: 'https://evil.example' } })).status).toBe(403)
+    expect((await call('/api/analytics/goals', { body: { app: 'shop', kind: 'depth', name: 'x', depth: 1 } })).status).toBe(400)
+    expect((await call('/api/analytics/conversions?app=shop&fromMs=10&toMs=5')).status).toBe(400)
+    expect((await call('/api/analytics/conversions')).status).toBe(400)
+    await collector!.close()
+    collector = await startCollector({ port: 0, uiDir: false })
+    expect((await call('/api/analytics/goals')).status).toBe(404)
+    await collector.close()
+    collector = await startCollector({ port: 0, uiDir: false, semantic, uiPassword: 'secret' })
+    expect((await call('/api/analytics/goals')).status).toBe(401)
+  })
+})

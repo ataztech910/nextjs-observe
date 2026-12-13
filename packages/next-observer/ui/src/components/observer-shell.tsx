@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, Outlet } from '@tanstack/react-router'
 import { useState } from 'react'
-import { Activity, ClipboardList, Gauge, Layers3, LayoutDashboard, LayoutGrid, ListChecks, Menu, MessageSquare, TriangleAlert, X } from 'lucide-react'
+import { Activity, ClipboardList, Gauge, Layers3, LayoutDashboard, LayoutGrid, ListChecks, Menu, MessageSquare, Target, TriangleAlert, X } from 'lucide-react'
 import { LiveIndicator } from './live-indicator'
 import { ObserverOffline } from './observer-offline'
 import { RegressionBanner } from './regression-banner'
@@ -15,6 +15,7 @@ const destinations = [
   { to: '/traces', label: 'Traces', icon: Activity },
   { to: '/chat', label: 'Chat', icon: MessageSquare },
   { to: '/boards', label: 'Boards', icon: LayoutGrid },
+  { to: '/goals', label: 'Goals', icon: Target },
   { to: '/performance', label: 'Performance', icon: Gauge },
   { to: '/semantic', label: 'Semantic', icon: Layers3 },
   { to: '/tasks', label: 'Tasks', icon: ClipboardList },

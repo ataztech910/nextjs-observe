@@ -1,0 +1,48 @@
+import type { Goal, GoalCondition, GoalInput } from '../../../src/collector/semantic-goals.js'
+
+export const PERIODS = [
+  { key: '24h', label: '24 h', ms: 86_400_000 },
+  { key: '7d', label: '7 days', ms: 7 * 86_400_000 },
+  { key: '30d', label: '30 days', ms: 30 * 86_400_000 },
+] as const
+export type PeriodKey = (typeof PERIODS)[number]['key']
+
+export const KIND_LABEL: Record<GoalInput['kind'], string> = {
+  event: 'Event',
+  page: 'Page view',
+  depth: 'Page depth',
+  any: 'Any of these',
+}
+
+const OP_WORDS: Record<GoalCondition['op'], string> = { equals: 'is', contains: 'contains', starts: 'starts with', regex: 'matches' }
+
+/** One condition in words: "event is market.open-venue (venue = kalshi)", "page starts with /markets/". */
+export function conditionWords(c: GoalCondition): string {
+  const subject = c.on === 'route' ? 'page' : 'event'
+  const value = c.op === 'regex' ? `/${c.value}/` : c.value
+  const payload = c.on === 'event' && c.payload ? ` (${c.payload.field} = ${String(c.payload.equals)})` : ''
+  return `${subject} ${OP_WORDS[c.op]} ${value}${payload}`
+}
+
+/** What reaches the goal, in one line. */
+export function goalWords(goal: Pick<Goal, 'kind'> & Partial<Pick<Goal & { kind: 'depth' }, 'depth'>> & { conditions?: GoalCondition[] }): string {
+  if (goal.kind === 'depth') return `${goal.depth} pages or more in a visit`
+  return (goal.conditions ?? []).map(conditionWords).join(' or ')
+}
+
+export function percent(value: number | null): string {
+  return value === null ? '—' : `${Math.round(value * 1000) / 10}%`
+}
+
+/** The change of a conversion rate against the period before, in percentage points; more is better. */
+export function conversionChange(now: number | null, before: number | null): { text: string; better: boolean | null } | null {
+  if (now === null || before === null) return null
+  const points = Math.round((now - before) * 1000) / 10
+  if (points === 0) return { text: '±0 pp', better: null }
+  return { text: `${points > 0 ? '+' : ''}${points} pp`, better: points > 0 }
+}
+
+/** A fresh condition for a goal of this kind. */
+export function blankCondition(kind: GoalInput['kind']): GoalCondition {
+  return kind === 'page' ? { on: 'route', op: 'equals', value: '' } : { on: 'event', op: 'equals', value: '' }
+}

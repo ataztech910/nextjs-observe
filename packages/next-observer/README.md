@@ -94,6 +94,14 @@ accent tokens — no CSS, no code. **Pin to board** under any card an investigat
 or with either of them collapsed (or say so in the board's chat). With `--trace-db` boards, their chats and this choice
 are kept in the same file.
 
+**Goals** — product conversions the way Yandex Metrica counts them, over the visits Semantic records (`--semantic-db`).
+A goal is a page view (route is / contains / starts with / matches a regular expression), an event — an action the app
+records with `recordAction`, the counterpart of `reachGoal`, optionally narrowed by a payload field — a page depth, or
+any of these. The Conversions report shows per goal the conversion rate (converted visits ÷ visits), reaches, converted
+visitors and the change against the period before; automated browsers and the observer's own checks are never visits.
+A goal counts the visits recorded before it existed, too. Funnels and the link to traces follow (docs/specs/product-analytics.md).
+`--demo` with `--semantic-db` adds a week of shop visits and three goals.
+
 **One operation up close** — its latency distribution, and a note when the calls fall into two clearly separate speeds
 (a fast and a slow path, or the version before and after a deployment).
 
