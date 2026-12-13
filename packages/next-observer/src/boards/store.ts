@@ -13,6 +13,11 @@ export interface BoardMessage {
   version?: number
 }
 
+/** How a board shares the Overview tab with the standard overview. */
+export const HOME_MODES = ['tabs', 'stack', 'overview-collapsed', 'board-collapsed'] as const
+export type HomeMode = (typeof HOME_MODES)[number]
+export interface HomeSetting { boardId: string; mode: HomeMode }
+
 /** Chat lines kept per board; older ones go. */
 export const KEPT_MESSAGES = 200
 
@@ -28,6 +33,9 @@ export interface BoardStore {
   /** The board's chat, oldest first. */
   messages(id: string): BoardMessage[]
   addMessage(id: string, message: BoardMessage): void
+  /** The board shown on the Overview tab next to the standard overview, and how; undefined: the overview alone. */
+  home(): HomeSetting | undefined
+  setHome(setting: HomeSetting | undefined): void
   close?(): void
 }
 
@@ -38,6 +46,7 @@ export class MemoryBoardStore implements BoardStore {
   private readonly boards = new Map<string, Board>()
   private readonly history = new Map<string, Board[]>()
   private readonly chats = new Map<string, BoardMessage[]>()
+  private homeSetting: HomeSetting | undefined
 
   list(): Board[] {
     return [...this.boards.values()].sort((a, b) => b.updatedAt - a.updatedAt)
@@ -53,6 +62,7 @@ export class MemoryBoardStore implements BoardStore {
   remove(id: string): boolean {
     this.history.delete(id)
     this.chats.delete(id)
+    if (this.homeSetting?.boardId === id) this.homeSetting = undefined
     return this.boards.delete(id)
   }
   versions(id: string): Board[] {
@@ -63,6 +73,12 @@ export class MemoryBoardStore implements BoardStore {
   }
   addMessage(id: string, message: BoardMessage): void {
     this.chats.set(id, [...(this.chats.get(id) ?? []), message].slice(-KEPT_MESSAGES))
+  }
+  home(): HomeSetting | undefined {
+    return this.homeSetting
+  }
+  setHome(setting: HomeSetting | undefined): void {
+    this.homeSetting = setting
   }
 }
 
@@ -113,6 +129,21 @@ export class Boards {
 
   remove(id: string): void {
     if (!this.store.remove(id)) throw new BoardError(404, 'board not found')
+  }
+
+  /** The board on the Overview tab and how it sits there; undefined: the standard overview alone. */
+  home(): { board: Board; mode: HomeMode } | undefined {
+    const setting = this.store.home()
+    const board = setting && this.store.get(setting.boardId)
+    return setting && board ? { board, mode: setting.mode } : undefined
+  }
+
+  /** Puts a board on the Overview tab (keeping the layout chosen before, unless a new one is given), or takes it off. */
+  setHome(boardId: string | undefined, mode?: unknown): void {
+    if (boardId === undefined) return this.store.setHome(undefined)
+    this.get(boardId)
+    if (mode !== undefined && !HOME_MODES.includes(mode as HomeMode)) throw new BoardError(400, `mode is one of ${HOME_MODES.join(', ')}`)
+    this.store.setHome({ boardId, mode: (mode as HomeMode | undefined) ?? this.store.home()?.mode ?? 'stack' })
   }
 
   /**

@@ -17,7 +17,8 @@ const dashboardRoute = getRouteApi('/')
 const pct = (n: number) => `${Math.round(n * 100)}%`
 
 export function DashboardPage() {
-  const { window = DEFAULT_WINDOW, service, fromMs, toMs } = dashboardRoute.useSearch()
+  // `view` is kept as the period changes: with a board on Overview as tabs it says which tab is open.
+  const { window = DEFAULT_WINDOW, service, fromMs, toMs, view } = dashboardRoute.useSearch()
   const navigate = useNavigate({ from: '/' })
   const [metric, setMetric] = useState<TrafficMetric>('sessions')
   const period = parseFixedPeriod(fromMs, toMs)
@@ -51,8 +52,8 @@ export function DashboardPage() {
       </PageHeader>
 
       <OverviewPeriodPicker window={window} period={period}
-        onWindow={(next) => void navigate({ search: { service, window: next === DEFAULT_WINDOW ? undefined : next } })}
-        onPeriod={(next) => void navigate({ search: { service, ...next } })} />
+        onWindow={(next) => void navigate({ search: { view, service, window: next === DEFAULT_WINDOW ? undefined : next } })}
+        onPeriod={(next) => void navigate({ search: { view, service, ...next } })} />
 
       {o?.recordedVisits && <Suspense fallback={null}>
         <RecordedTraffic traffic={o.recordedVisits} fromMs={o.fromMs} toMs={o.toMs} app={service} metric={metric} onMetricChange={setMetric} />

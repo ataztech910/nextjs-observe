@@ -98,6 +98,16 @@ describe('board builder', () => {
     expect(updated).toEqual({ updated: 1, errors: [expect.stringContaining('b-none')] })
   })
 
+  it('puts the board on the Overview tab when asked, and takes only its own board off', async () => {
+    const t = await setup([{ call: 'set_home', args: { on: true, mode: 'tabs' } }, { text: 'On the Overview, as a tab.' }, { call: 'set_home', args: { on: false } }, { text: 'Off.' }])
+    await t.builder.turn(t.board.id, 'вынеси на главный экран', { emit: t.emit })
+    expect(t.boards.home()).toMatchObject({ board: { id: t.board.id }, mode: 'tabs' })
+    const other = t.boards.create({ title: 'Other' })
+    t.boards.setHome(other.id)
+    await t.builder.turn(t.board.id, 'убери с главного', { emit: t.emit })
+    expect(t.boards.home()?.board.id).toBe(other.id)
+  })
+
   it('shows the model the board and the conversation so far', async () => {
     const t = await setup([{ text: 'Nothing to change.' }, { text: 'Still nothing.' }])
     t.boards.change(t.board.id, { action: 'add', blocks: [p95] })

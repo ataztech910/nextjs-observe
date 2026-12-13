@@ -5,8 +5,7 @@ import { api, type Block, type BlockData, type Board } from '@/api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { renderInline } from '@/lib/inline-markdown'
-import { ACCENT, delta, effectiveSize, formatValue, gridPlace, noteParts, statSize, textSize } from '@/lib/boards'
-import { formatDuration } from '@/lib/waterfall'
+import { ACCENT, delta, effectiveSize, formatMs, formatValue, gridPlace, noteParts, statSize, textSize } from '@/lib/boards'
 import { cn } from '@/lib/utils'
 
 const pct = (n: number | null) => (n === null ? '—' : `${Math.round(n * 1000) / 10}%`)
@@ -74,8 +73,8 @@ function BlockBody({ block, data, size, accentText }: { block: Block; data: Bloc
         <Table head={['Operation', 'Calls', 'Errors', 'p50', 'p95']} small={small}>
           {data.rows.map((r) => (
             <tr key={`${r.service}/${r.operation}`} className="border-t">
-              <td className="max-w-0 truncate py-1 pr-2"><Link to="/operation" search={{ name: r.operation, service: r.service }} className="hover:underline">{r.operation}</Link></td>
-              <Num>{r.count.toLocaleString('en-US')}</Num><Num>{pct(r.errorRate)}</Num><Num>{formatDuration(r.p50Ms)}</Num><Num>{formatDuration(r.p95Ms)}</Num>
+              <td className="max-w-0 truncate py-1 pr-2" title={r.operation}><Link to="/operation" search={{ name: r.operation, service: r.service }} className="hover:underline">{r.operation}</Link></td>
+              <Num>{r.count.toLocaleString('en-US')}</Num><Num>{pct(r.errorRate)}</Num><Num>{formatMs(r.p50Ms)}</Num><Num>{formatMs(r.p95Ms)}</Num>
             </tr>
           ))}
         </Table>
@@ -85,7 +84,7 @@ function BlockBody({ block, data, size, accentText }: { block: Block; data: Bloc
         <Table head={['Operation', 'Message', 'Errors', 'Rate']} small={small}>
           {data.rows.map((r) => (
             <tr key={`${r.service}/${r.operation}`} className="border-t">
-              <td className="max-w-0 truncate py-1 pr-2">{r.operation}</td><td className="max-w-0 truncate py-1 pr-2 text-muted-foreground">{r.message}</td>
+              <td className="max-w-0 truncate py-1 pr-2" title={r.operation}>{r.operation}</td><td className="max-w-0 truncate py-1 pr-2 text-muted-foreground" title={r.message}>{r.message}</td>
               <Num>{r.errors}</Num><Num>{pct(r.errorRate)}</Num>
             </tr>
           ))}
@@ -94,8 +93,8 @@ function BlockBody({ block, data, size, accentText }: { block: Block; data: Bloc
         <ul className={cn('space-y-2', small)}>
           {data.rows.map((r) => (
             <li key={`${r.service}/${r.operation}`} className="min-w-0">
-              <p className="flex items-baseline gap-2"><span className="min-w-0 flex-1 truncate font-medium">{r.operation}</span><Badge variant="destructive">{r.errors} · {pct(r.errorRate)}</Badge></p>
-              <p className="truncate text-muted-foreground">
+              <p className="flex items-baseline gap-2"><span className="min-w-0 flex-1 truncate font-medium" title={r.operation}>{r.operation}</span><Badge variant="destructive">{r.errors} · {pct(r.errorRate)}</Badge></p>
+              <p className="truncate text-muted-foreground" title={r.message}>
                 {r.message}
                 {r.traceIds[0] && <> · <Link to="/traces/$traceId" params={{ traceId: r.traceIds[0] }} className="font-mono text-signal hover:underline">trace</Link></>}
               </p>
@@ -115,7 +114,7 @@ function BlockBody({ block, data, size, accentText }: { block: Block; data: Bloc
               </p>
               <p className="flex flex-wrap gap-x-3 font-mono text-xs text-muted-foreground tabular-nums">
                 <span>{r.from.version} → {r.to.version}</span>
-                <span>p95 {formatDuration(r.from.p95Ms)} → {formatDuration(r.to.p95Ms)}</span>
+                <span>p95 {formatMs(r.from.p95Ms)} → {formatMs(r.to.p95Ms)}</span>
                 <span className={r.errorRateDelta > 0 ? 'text-destructive' : undefined}>errors {pct(r.from.errorRate)} → {pct(r.to.errorRate)}</span>
               </p>
             </li>
@@ -127,8 +126,8 @@ function BlockBody({ block, data, size, accentText }: { block: Block; data: Bloc
         <ul className={cn('space-y-1', small)}>
           {data.rows.map((t) => (
             <li key={t.traceId} className="flex items-baseline gap-2">
-              <Link to="/traces/$traceId" params={{ traceId: t.traceId }} className="min-w-0 flex-1 truncate hover:underline">{t.rootName}</Link>
-              <span className="font-mono text-xs tabular-nums">{formatDuration(t.durationMs)}</span>
+              <Link to="/traces/$traceId" params={{ traceId: t.traceId }} className="min-w-0 flex-1 truncate hover:underline" title={t.rootName}>{t.rootName}</Link>
+              <span className="font-mono text-xs tabular-nums">{formatMs(t.durationMs)}</span>
               {t.errorCount > 0 && <Badge variant="destructive">{t.errorCount}</Badge>}
             </li>
           ))}
@@ -137,8 +136,8 @@ function BlockBody({ block, data, size, accentText }: { block: Block; data: Bloc
         <Table head={['Request', 'Duration', 'Errors', 'Started']} small={small}>
           {data.rows.map((t) => (
             <tr key={t.traceId} className="border-t">
-              <td className="max-w-0 truncate py-1 pr-2"><Link to="/traces/$traceId" params={{ traceId: t.traceId }} className="hover:underline">{t.rootName}</Link>{t.check && <span className="ml-1 text-xs text-muted-foreground">· check</span>}</td>
-              <Num>{formatDuration(t.durationMs)}</Num><Num className={t.errorCount ? 'text-destructive' : undefined}>{t.errorCount}</Num><Num>{time(t.startTimeMs)}</Num>
+              <td className="max-w-0 truncate py-1 pr-2" title={t.rootName}><Link to="/traces/$traceId" params={{ traceId: t.traceId }} className="hover:underline">{t.rootName}</Link>{t.check && <span className="ml-1 text-xs text-muted-foreground">· check</span>}</td>
+              <Num>{formatMs(t.durationMs)}</Num><Num className={t.errorCount ? 'text-destructive' : undefined}>{t.errorCount}</Num><Num>{time(t.startTimeMs)}</Num>
             </tr>
           ))}
         </Table>
@@ -148,7 +147,7 @@ function BlockBody({ block, data, size, accentText }: { block: Block; data: Bloc
         <Table head={['Check', 'Last run', 'Failures in a row']} small={small}>
           {data.rows.map((c) => (
             <tr key={c.name} className="border-t">
-              <td className="max-w-0 truncate py-1 pr-2"><Dot ok={c.ok} running={c.running} /> {c.name}</td>
+              <td className="max-w-0 truncate py-1 pr-2" title={c.name}><Dot ok={c.ok} running={c.running} /> {c.name}</td>
               <Num>{c.lastAtMs ? time(c.lastAtMs) : '—'}</Num><Num className={c.failures ? 'text-destructive' : undefined}>{c.failures}</Num>
             </tr>
           ))}
@@ -158,7 +157,7 @@ function BlockBody({ block, data, size, accentText }: { block: Block; data: Bloc
           {data.rows.map((c) => (
             <li key={c.name} data-testid="status-tile" data-state={c.ok === null ? 'waiting' : c.ok ? 'ok' : 'failing'}
               className={cn('flex items-center gap-2 rounded-md border px-2 py-1.5', small, c.ok === false && 'border-destructive/50 bg-destructive/10')}>
-              <Dot ok={c.ok} running={c.running} /><span className="min-w-0 truncate">{c.name}</span>
+              <Dot ok={c.ok} running={c.running} /><span className="min-w-0 truncate" title={c.name}>{c.name}</span>
             </li>
           ))}
         </ul>
@@ -168,7 +167,7 @@ function BlockBody({ block, data, size, accentText }: { block: Block; data: Bloc
         <Table head={['Service', 'Version', 'Spans', 'Last span']} small={small}>
           {data.rows.map((s) => (
             <tr key={s.name} className="border-t">
-              <td className="max-w-0 truncate py-1 pr-2"><Dot ok={!s.silent} /> {s.name}</td>
+              <td className="max-w-0 truncate py-1 pr-2" title={s.name}><Dot ok={!s.silent} /> {s.name}</td>
               <td className="py-1 pr-2 font-mono text-xs">{s.versions.at(-1) ?? '—'}</td><Num>{s.spanCount.toLocaleString('en-US')}</Num><Num>{time(s.lastSeenMs)}</Num>
             </tr>
           ))}
@@ -178,7 +177,7 @@ function BlockBody({ block, data, size, accentText }: { block: Block; data: Bloc
           {data.rows.map((s) => (
             <li key={s.name} data-testid="status-tile" data-state={s.silent ? 'silent' : 'ok'}
               className={cn('flex items-center gap-2 rounded-md border px-2 py-1.5', small, s.silent && 'border-warning/50 bg-warning/10')}>
-              <Dot ok={!s.silent} /><span className="min-w-0 flex-1 truncate">{s.name}</span>
+              <Dot ok={!s.silent} /><span className="min-w-0 flex-1 truncate" title={s.silent ? `${s.name} — no spans for more than 2 minutes` : s.name}>{s.name}</span>
               <span className="font-mono text-[0.7rem] text-muted-foreground">{s.silent ? 'silent' : s.versions.at(-1) ?? ''}</span>
             </li>
           ))}

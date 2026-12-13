@@ -40,6 +40,7 @@ export function BoardChat({ boardId, empty, first, onFirstSent }: { boardId: str
       await queryClient.invalidateQueries({ queryKey: ['board-messages', boardId] })
       await queryClient.invalidateQueries({ queryKey: ['board', boardId] })
       void queryClient.invalidateQueries({ queryKey: ['boards'] })
+      void queryClient.invalidateQueries({ queryKey: ['board-home'] })
     }
   }, [boardId, queryClient])
 

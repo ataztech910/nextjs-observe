@@ -1,14 +1,17 @@
 // Deterministic "shop" telemetry mirroring the workshop scenario — for tests and for `next-observer collector --demo`:
 //   v1 deployed, then v2 where chargePayment got ~8x slower; inventory.check fails 30% of the time; the catalog has an N+1;
 //   and v2 brought a new bug: the receipt email it added crashes for guest checkouts (a defect that is "new in v2").
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import type { NormalizedSpan, StorageAdapter } from '../collector/types.js'
 
 const MIN = 60_000
 
 let seq = 0
-// Deterministic but random-looking: a counter padded with zeros showed every trace as 0000000000000000 in the list.
-const id = (length: number) => createHash('sha256').update(`demo-${++seq}`).digest('hex').slice(0, length)
+// One salt per process: with --trace-db the spans of an earlier run are still stored, and ids repeated after a restart
+// would be taken for those and dropped — the demo would fall silent.
+const run = randomBytes(8).toString('hex')
+// Random-looking: a counter padded with zeros showed every trace as 0000000000000000 in the list.
+const id = (length: number) => createHash('sha256').update(`demo-${run}-${++seq}`).digest('hex').slice(0, length)
 
 function span(traceId: string, parent: NormalizedSpan | null, name: string, startTimeMs: number, durationMs: number, extra: Partial<NormalizedSpan> = {}): NormalizedSpan {
   return {

@@ -13,12 +13,13 @@ import type { Regression } from '../../src/debug/regression'
 import type { NormalizedSpan, OperationStats, ServiceInfo, TraceSpan, TraceSummary } from '../../src/collector/types'
 import type { Block, Board, NewBlock, View } from '../../src/boards/spec'
 import type { BlockData } from '../../src/boards/sources'
-import type { BoardMessage } from '../../src/boards/store'
+import type { BoardMessage, HomeMode } from '../../src/boards/store'
 import type { BoardTurnEvent } from '../../src/boards/builder'
 
 export type { StoredTurn }
 export type { Anomaly, CheckResult, CheckRule, CheckRunStart, ChecksReport, CheckStatus, PlaywrightTestResult, Defect, Histogram, OperationDetails, Speed, Overview, Regression, RouteRow, ChatEvent, EvidenceCard, ProactiveEvent, VersionStats, NormalizedSpan, OperationStats, ServiceInfo, TraceSpan, TraceSummary }
 
+export type { HomeMode }
 export type { Block, BlockData, Board, BoardMessage, BoardTurnEvent, NewBlock, View }
 export interface BoardSummary { id: string; title: string; description?: string; blocks: number; updatedAt: number }
 export interface BlockAnswer { data: BlockData; fetchedAtMs: number; refreshMs: number }
@@ -89,6 +90,9 @@ export const api = {
   /** A chat card onto a board: an existing one, or a new one with this title. */
   /** Whether boards can be built by chat: the observer has a model. */
   boardBuilder: () => get<{ enabled: boolean; reason?: string }>('/api/boards/builder'),
+  /** The board on the Overview tab and how it sits next to the standard overview; board null: the overview alone. */
+  homeBoard: () => get<{ board: Board | null; mode?: HomeMode }>('/api/boards/home'),
+  setHomeBoard: (boardId: string | null, mode?: HomeMode) => post<{ board: Board | null; mode?: HomeMode }>('/api/boards/home', { boardId, ...(mode ? { mode } : {}) }),
   boardMessages: (id: string) => get<BoardMessage[]>(`/api/boards/${id}/messages`),
   pin: (card: EvidenceCard, target: { boardId: string } | { title: string }) => post<{ board: Board; blockId: string }>('/api/boards/pin', { card, ...target }),
   chatInfo: () => get<ChatInfo>('/api/chat'),

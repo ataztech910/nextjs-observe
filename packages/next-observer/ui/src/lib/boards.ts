@@ -5,9 +5,19 @@ import { formatDuration } from './waterfall.js'
 
 type OperationData = Extract<SourceData, { kind: 'operation' }>
 
+/**
+ * A duration short enough for a board cell: ms and s as everywhere, then minutes and hours — a long-lived stream
+ * (an SSE route) is "16.8 min", not "1005.23s".
+ */
+export function formatMs(ms: number): string {
+  if (ms < 60_000) return formatDuration(ms)
+  if (ms < 3_600_000) return `${(ms / 60_000).toFixed(1)} min`
+  return `${(ms / 3_600_000).toFixed(1)} h`
+}
+
 export function formatValue(unit: OperationData['unit'], value: number | null): string {
   if (value === null) return '—'
-  if (unit === 'ms') return formatDuration(value)
+  if (unit === 'ms') return formatMs(value)
   if (unit === 'ratio') return `${Math.round(value * 1000) / 10}%`
   return value.toLocaleString('en-US')
 }

@@ -134,6 +134,10 @@
   body {
     @apply bg-background text-foreground antialiased;
     }
+  /* Tailwind 4 leaves buttons with the arrow cursor: everything that can be pressed shows the hand. */
+  button:not(:disabled), [role="button"]:not([aria-disabled="true"]), summary, select:not(:disabled), label:has(> input[type="checkbox"]:not(:disabled)) {
+    cursor: pointer;
+    }
   /* A faint signal-colored glow behind the header — depth without decoration. */
   .dark body {
     background-image: radial-gradient(70rem 28rem at 50% -12rem, oklch(0.82 0.13 195 / 14%), transparent 70%);

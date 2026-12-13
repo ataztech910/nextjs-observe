@@ -1,7 +1,7 @@
 // Boards in the --trace-db file, next to the traces: a board is small configuration, retention does not touch it.
 // Its own connection to the file (WAL lets it share with the trace store). Loaded only with --trace-db.
 import { DatabaseSync } from 'node:sqlite'
-import { KEPT_MESSAGES, KEPT_VERSIONS, type BoardMessage, type BoardStore } from './store.js'
+import { KEPT_MESSAGES, KEPT_VERSIONS, type BoardMessage, type BoardStore, type HomeSetting } from './store.js'
 import type { Board } from './spec.js'
 
 export class SqliteBoardStore implements BoardStore {
@@ -16,6 +16,7 @@ export class SqliteBoardStore implements BoardStore {
       CREATE TABLE IF NOT EXISTS board_versions (id TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (id, version));
       CREATE TABLE IF NOT EXISTS board_messages (seq INTEGER PRIMARY KEY, id TEXT NOT NULL, body TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS board_messages_board ON board_messages(id, seq);
+      CREATE TABLE IF NOT EXISTS board_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `)
   }
 
@@ -50,6 +51,7 @@ export class SqliteBoardStore implements BoardStore {
   remove(id: string): boolean {
     this.db.prepare(`DELETE FROM board_versions WHERE id = ?`).run(id)
     this.db.prepare(`DELETE FROM board_messages WHERE id = ?`).run(id)
+    if (this.home()?.boardId === id) this.setHome(undefined)
     return Number(this.db.prepare(`DELETE FROM boards WHERE id = ?`).run(id).changes) > 0
   }
 
@@ -64,5 +66,15 @@ export class SqliteBoardStore implements BoardStore {
   addMessage(id: string, message: BoardMessage): void {
     this.db.prepare(`INSERT INTO board_messages (id, body) VALUES (?, ?)`).run(id, JSON.stringify(message))
     this.db.prepare(`DELETE FROM board_messages WHERE id = ? AND seq NOT IN (SELECT seq FROM board_messages WHERE id = ? ORDER BY seq DESC LIMIT ?)`).run(id, id, KEPT_MESSAGES)
+  }
+
+  home(): HomeSetting | undefined {
+    const row = this.db.prepare(`SELECT value FROM board_settings WHERE key = 'home'`).get()
+    return row ? JSON.parse(row.value as string) as HomeSetting : undefined
+  }
+
+  setHome(setting: HomeSetting | undefined): void {
+    if (setting === undefined) this.db.prepare(`DELETE FROM board_settings WHERE key = 'home'`).run()
+    else this.db.prepare(`INSERT INTO board_settings (key, value) VALUES ('home', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`).run(JSON.stringify(setting))
   }
 }
