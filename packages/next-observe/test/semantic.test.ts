@@ -131,3 +131,51 @@ describe('browser trace context', () => {
     expect((await recorder.checkpoint({ reason: 'initial', state: { route: '/', components: [] } }))?.traceId).toBeUndefined()
   })
 })
+
+describe('browser trace context with OpenTelemetry in the page', () => {
+  it('runs the request inside the checkpoint\'s trace, so a fetch instrumentation\'s span joins it', async () => {
+    const { context, trace } = await import('@opentelemetry/api')
+    const { AsyncLocalStorageContextManager } = await import('@opentelemetry/context-async-hooks')
+    const manager = new AsyncLocalStorageContextManager().enable()
+    context.setGlobalContextManager(manager)
+    try {
+      const seen: (string | undefined)[] = []
+      const target = {
+        location: { href: 'https://shop.test/', origin: 'https://shop.test' },
+        // What FetchInstrumentation does: start its span from the active context.
+        fetch: (async () => { seen.push(trace.getSpanContext(context.active())?.traceId); return new Response('{}') }) as typeof fetch,
+      }
+      const ctx = browserTraceContext({ target })
+      const traceId = ctx.next()
+      await target.fetch('/api/markets')
+      // Its own export, and a third party: no trace of the visit.
+      await target.fetch('/__observe/v1/traces', { method: 'POST' })
+      await target.fetch('https://cdn.test/a.js')
+      expect(seen).toEqual([traceId, undefined, undefined])
+      ctx.stop()
+    } finally {
+      context.disable()
+      manager.disable()
+    }
+  })
+
+  it('never sends a request twice when fetch throws, and excludes its own export even with a custom include', async () => {
+    let calls = 0
+    const target = {
+      location: { href: 'https://shop.test/', origin: 'https://shop.test' },
+      fetch: (() => { calls++; throw new TypeError('offline') }) as unknown as typeof fetch,
+    }
+    const ctx = browserTraceContext({ target, include: () => true })
+    expect(() => target.fetch('/api/pay')).toThrow('offline')
+    expect(calls).toBe(1)
+    const sent: (string | null)[] = []
+    ctx.stop()
+    const second = { location: target.location, fetch: (async (_: unknown, init?: RequestInit) => { sent.push(new Headers(init?.headers).get('traceparent')); return new Response('') }) as typeof fetch }
+    const own = browserTraceContext({ target: second, include: () => true })
+    await second.fetch('/__observe/v1/traces')
+    await second.fetch('/api/x')
+    expect(sent[0]).toBeNull()
+    expect(sent[1]).toMatch(/^00-/)
+    own.stop()
+  })
+})
