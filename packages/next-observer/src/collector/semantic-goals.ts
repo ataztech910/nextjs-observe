@@ -81,11 +81,27 @@ export type GoalInput = z.infer<typeof goalInput>
 export type Goal = GoalInput & { id: string; version: number; createdAt: number; updatedAt: number; archived?: true }
 
 /** One session as the counting sees it: its page views and actions in order. */
-interface SessionEvents {
+export interface SessionEvents {
   session: string
   startMs: number
   browser: string | null
+  /** The application's version when the visit started (appVersion of its first checkpoint). */
+  version: string | null
   events: { timestamp: number; pageView: boolean; route: string; action: string | null; payload: unknown }[]
+}
+
+/** The goal page: the report row, broken down, and the visits behind it. */
+export interface GoalDetail {
+  goal: Goal
+  result: GoalResult
+  /** Conversion per application version: did a deployment change it? */
+  byVersion: { version: string; sessions: number; convertedSessions: number; conversion: number | null }[]
+  /** Conversion per page the visit started on. */
+  byEntry: { route: string; sessions: number; convertedSessions: number; conversion: number | null }[]
+  /** Where the goal was reached (page views and events happen on a route). */
+  byPage: { route: string; reaches: number }[]
+  /** Recent visits — the ones that reached the goal first — with what to open in Semantic. */
+  visits: { session: string; startMs: number; version: string | null; entry: string; pages: number; reached: boolean; firstReachMs: number | null }[]
 }
 
 export interface GoalResult {
@@ -130,21 +146,28 @@ export function conditionMatches(c: GoalCondition, event: SessionEvents['events'
   return payload[c.payload.field] === c.payload.equals
 }
 
-/** When, in this session, the goal was reached — repeats within REPEAT_MS are one reach. */
-export function reachesIn(goal: Goal, session: SessionEvents): number[] {
-  const times: number[] = []
+type SessionEvent = SessionEvents['events'][number]
+
+/** The events of this session that reached the goal — repeats within REPEAT_MS are one reach. */
+export function reachEvents(goal: Goal, session: SessionEvents): SessionEvent[] {
   if (goal.kind === 'depth') {
     let views = 0
-    for (const event of session.events) if (event.pageView && ++views === goal.depth) return [event.timestamp]
+    for (const event of session.events) if (event.pageView && ++views === goal.depth) return [event]
     return []
   }
+  const reached: SessionEvent[] = []
   for (const event of session.events) {
     if (!goal.conditions.some((c) => conditionMatches(c, event))) continue
-    const last = times.at(-1)
-    if (last !== undefined && event.timestamp - last < REPEAT_MS) continue
-    times.push(event.timestamp)
+    const last = reached.at(-1)
+    if (last !== undefined && event.timestamp - last.timestamp < REPEAT_MS) continue
+    reached.push(event)
   }
-  return times
+  return reached
+}
+
+/** When, in this session, the goal was reached. */
+export function reachesIn(goal: Goal, session: SessionEvents): number[] {
+  return reachEvents(goal, session).map((event) => event.timestamp)
 }
 
 export class SemanticGoals {
@@ -215,7 +238,7 @@ export class SemanticGoals {
       WITH started AS (
         SELECT session, min(timestamp) AS start FROM semantic_checkpoints WHERE app = ? GROUP BY session HAVING start >= ? AND start < ?
       )
-      SELECT c.session, started.start, c.timestamp, browser.browser,
+      SELECT c.session, started.start, c.timestamp, browser.browser, json_extract(c.body, '$.appVersion') AS version,
         json_extract(c.body, '$.reason') AS reason, json_extract(c.body, '$.state.route') AS route,
         json_extract(c.body, '$.action.type') AS action, json_extract(c.body, '$.action.payload') AS payload
       FROM semantic_checkpoints c JOIN started USING (session)
@@ -226,7 +249,7 @@ export class SemanticGoals {
     for (const row of rows) {
       let current = sessions.at(-1)
       if (current?.session !== row.session) {
-        current = { session: row.session as string, startMs: row.start as number, browser: (row.browser as string | null) ?? null, events: [] }
+        current = { session: row.session as string, startMs: row.start as number, browser: (row.browser as string | null) ?? null, version: (row.version as string | null) ?? null, events: [] }
         sessions.push(current)
       }
       const payload = typeof row.payload === 'string' ? safeJson(row.payload) : row.payload
@@ -239,32 +262,49 @@ export class SemanticGoals {
   conversions(app: string, fromMs: number, toMs: number, bucketMs: number): GoalResult[] {
     const current = this.sessions(app, fromMs, toMs)
     const before = this.sessions(app, fromMs - (toMs - fromMs), fromMs)
-    return this.list(app).map((goal) => {
-      const now = count(goal, current)
-      const was = count(goal, before)
-      const buckets = Math.max(1, Math.ceil((toMs - fromMs) / bucketMs))
-      const series = Array.from({ length: buckets }, (_, i) => ({ startMs: fromMs + i * bucketMs, sessions: 0, convertedSessions: 0 }))
-      for (const { startMs, converted } of now.perSession) {
-        const bucket = series[Math.min(buckets - 1, Math.floor((startMs - fromMs) / bucketMs))]
-        bucket.sessions++
-        if (converted) bucket.convertedSessions++
+    return this.list(app).map((goal) => resultOf(goal, current, before, fromMs, toMs, bucketMs))
+  }
+
+  /** One goal up close: its report row, conversion by version and by entry page, where it is reached, and its visits. */
+  detail(id: string, fromMs: number, toMs: number, bucketMs: number): GoalDetail {
+    const goal = this.get(id)
+    const current = this.sessions(goal.app, fromMs, toMs)
+    const before = this.sessions(goal.app, fromMs - (toMs - fromMs), fromMs)
+    const byVersion = new Map<string, { sessions: number; convertedSessions: number }>()
+    const byEntry = new Map<string, { sessions: number; convertedSessions: number }>()
+    const byPage = new Map<string, number>()
+    const visits: GoalDetail['visits'] = []
+    for (const session of current) {
+      const reached = reachEvents(goal, session)
+      const entry = normal(session.events[0]?.route ?? '/')
+      for (const [map, key] of [[byVersion, session.version ?? 'unknown'], [byEntry, entry]] as const) {
+        const row = map.get(key) ?? { sessions: 0, convertedSessions: 0 }
+        row.sessions++
+        if (reached.length) row.convertedSessions++
+        map.set(key, row)
       }
-      return {
-        goalId: goal.id, name: goal.name, kind: goal.kind, version: goal.version,
-        sessions: now.sessions, convertedSessions: now.convertedSessions, conversion: rate(now.convertedSessions, now.sessions),
-        reaches: now.reaches, browsers: now.browsers, convertedBrowsers: now.convertedBrowsers,
-        reachesPerUser: now.convertedBrowsers ? Math.round((now.reaches / now.convertedBrowsers) * 100) / 100 : null,
-        sessionsWithoutBrowser: now.sessionsWithoutBrowser,
-        previous: { sessions: was.sessions, convertedSessions: was.convertedSessions, conversion: rate(was.convertedSessions, was.sessions) },
-        series, state: now.sessions ? 'ready' : 'empty',
-      }
-    })
+      for (const event of reached) byPage.set(normal(event.route), (byPage.get(normal(event.route)) ?? 0) + 1)
+      visits.push({ session: session.session, startMs: session.startMs, version: session.version, entry, pages: session.events.filter((e) => e.pageView).length, reached: reached.length > 0, firstReachMs: reached[0]?.timestamp ?? null })
+    }
+    const breakdown = (map: Map<string, { sessions: number; convertedSessions: number }>) => [...map]
+      .map(([key, row]) => ({ key, ...row, conversion: rate(row.convertedSessions, row.sessions) }))
+      .sort((a, b) => b.sessions - a.sessions || a.key.localeCompare(b.key))
+    return {
+      goal,
+      result: resultOf(goal, current, before, fromMs, toMs, bucketMs),
+      byVersion: breakdown(byVersion).map(({ key, ...row }) => ({ version: key, ...row })),
+      byEntry: breakdown(byEntry).slice(0, 20).map(({ key, ...row }) => ({ route: key, ...row })),
+      byPage: [...byPage].map(([route, reaches]) => ({ route, reaches })).sort((a, b) => b.reaches - a.reaches || a.route.localeCompare(b.route)).slice(0, 20),
+      // Converted visits first, newest first: the ones worth replaying.
+      visits: visits.sort((a, b) => Number(b.reached) - Number(a.reached) || b.startMs - a.startMs).slice(0, 50),
+    }
   }
 
   /** What the application records — page routes and action types, with how many sessions have them — for choosing goals. */
-  catalog(app: string, fromMs: number, toMs: number): { routes: { route: string; views: number; sessions: number }[]; events: { type: string; count: number; sessions: number; fields: string[] }[] } {
+  catalog(app: string, fromMs: number, toMs: number): { routes: { route: string; views: number; sessions: number }[]; events: { type: string; count: number; sessions: number; fields: string[]; values: Record<string, (string | number | boolean)[]> }[] } {
     const routes = new Map<string, { views: number; sessions: Set<string> }>()
-    const events = new Map<string, { count: number; sessions: Set<string>; fields: Set<string> }>()
+    // Per event: its payload fields and, for each, how often each short value occurs — "channel: x, telegram, native".
+    const events = new Map<string, { count: number; sessions: Set<string>; fields: Set<string>; values: Map<string, Map<string | number | boolean, number>> }>()
     for (const session of this.sessions(app, fromMs, toMs)) {
       for (const event of session.events) {
         if (event.pageView) {
@@ -274,17 +314,31 @@ export class SemanticGoals {
           routes.set(event.route, entry)
         }
         if (event.action) {
-          const entry = events.get(event.action) ?? { count: 0, sessions: new Set(), fields: new Set() }
+          const entry = events.get(event.action) ?? { count: 0, sessions: new Set(), fields: new Set(), values: new Map() }
           entry.count++
           entry.sessions.add(session.session)
-          if (event.payload && typeof event.payload === 'object') for (const key of Object.keys(event.payload)) if (key !== 'label' && entry.fields.size < 10) entry.fields.add(key)
+          if (event.payload && typeof event.payload === 'object') {
+            for (const [key, value] of Object.entries(event.payload as Record<string, unknown>)) {
+              if (key === 'label' || (!entry.fields.has(key) && entry.fields.size >= 10)) continue
+              entry.fields.add(key)
+              // Only short scalar values are worth offering as a condition (a venue, a channel), not ids or texts.
+              if (!(typeof value === 'number' || typeof value === 'boolean' || (typeof value === 'string' && value.length <= 40))) continue
+              const counts = entry.values.get(key) ?? new Map<string | number | boolean, number>()
+              if (counts.size < 50 || counts.has(value)) counts.set(value, (counts.get(value) ?? 0) + 1)
+              entry.values.set(key, counts)
+            }
+          }
           events.set(event.action, entry)
         }
       }
     }
     return {
       routes: [...routes].map(([route, e]) => ({ route, views: e.views, sessions: e.sessions.size })).sort((a, b) => b.sessions - a.sessions).slice(0, 200),
-      events: [...events].map(([type, e]) => ({ type, count: e.count, sessions: e.sessions.size, fields: [...e.fields] })).sort((a, b) => b.sessions - a.sessions).slice(0, 200),
+      events: [...events].map(([type, e]) => ({
+        type, count: e.count, sessions: e.sessions.size, fields: [...e.fields],
+        // The five most frequent values of each field.
+        values: Object.fromEntries([...e.values].map(([field, counts]) => [field, [...counts].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([value]) => value)])),
+      })).sort((a, b) => b.sessions - a.sessions).slice(0, 200),
     }
   }
 }
@@ -320,4 +374,25 @@ function count(goal: Goal, sessions: SessionEvents[]) {
     perSession.push({ startMs: session.startMs, converted })
   }
   return { sessions: sessions.length, convertedSessions, reaches, browsers: browsers.size, convertedBrowsers: convertedBrowsers.size, sessionsWithoutBrowser, perSession }
+}
+
+function resultOf(goal: Goal, current: SessionEvents[], before: SessionEvents[], fromMs: number, toMs: number, bucketMs: number): GoalResult {
+  const now = count(goal, current)
+  const was = count(goal, before)
+  const buckets = Math.max(1, Math.ceil((toMs - fromMs) / bucketMs))
+  const series = Array.from({ length: buckets }, (_, i) => ({ startMs: fromMs + i * bucketMs, sessions: 0, convertedSessions: 0 }))
+  for (const { startMs, converted } of now.perSession) {
+    const bucket = series[Math.min(buckets - 1, Math.floor((startMs - fromMs) / bucketMs))]
+    bucket.sessions++
+    if (converted) bucket.convertedSessions++
+  }
+  return {
+    goalId: goal.id, name: goal.name, kind: goal.kind, version: goal.version,
+    sessions: now.sessions, convertedSessions: now.convertedSessions, conversion: rate(now.convertedSessions, now.sessions),
+    reaches: now.reaches, browsers: now.browsers, convertedBrowsers: now.convertedBrowsers,
+    reachesPerUser: now.convertedBrowsers ? Math.round((now.reaches / now.convertedBrowsers) * 100) / 100 : null,
+    sessionsWithoutBrowser: now.sessionsWithoutBrowser,
+    previous: { sessions: was.sessions, convertedSessions: was.convertedSessions, conversion: rate(was.convertedSessions, was.sessions) },
+    series, state: now.sessions ? 'ready' : 'empty',
+  }
 }

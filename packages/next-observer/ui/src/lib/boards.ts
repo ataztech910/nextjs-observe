@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react'
 import type { Block, Board } from '../../../src/boards/spec.js'
 import type { BlockData as SourceData } from '../../../src/boards/sources.js'
 import { formatDuration } from './waterfall.js'
+import { MIN_COMPARABLE_VISITS } from './goals.js'
 
 type OperationData = Extract<SourceData, { kind: 'operation' }>
 
@@ -22,21 +23,35 @@ export function formatValue(unit: OperationData['unit'], value: number | null): 
   return value.toLocaleString('en-US')
 }
 
+/** Which way is good: lower for latency and errors, higher for conversions, none for a plain count of calls. */
+export type Better = 'lower' | 'higher' | 'none'
+
 /**
- * The change against the window before. Slower and more errors are worse; for a count the direction says nothing by
- * itself, so it is shown without a verdict. No previous window → no delta.
+ * The change against the window before, with a verdict when the direction means something: for an operation slower and
+ * more errors are worse and a call count has no verdict; for a goal more is better. No previous window → no delta.
  */
-export function delta(data: OperationData): { text: string; worse: boolean | null } | null {
+export function delta(data: Pick<OperationData, 'unit' | 'value' | 'previous'>, better: Better = data.unit === 'count' ? 'none' : 'lower'): { text: string; worse: boolean | null } | null {
   if (data.value === null || data.previous === null) return null
+  const verdict = (up: boolean) => (better === 'none' ? null : better === 'lower' ? up : !up)
   if (data.unit === 'ratio') {
     const points = Math.round((data.value - data.previous) * 1000) / 10
     if (points === 0) return { text: '±0 pp', worse: null }
-    return { text: `${points > 0 ? '+' : ''}${points} pp`, worse: points > 0 }
+    return { text: `${points > 0 ? '+' : ''}${points} pp`, worse: verdict(points > 0) }
   }
   if (data.previous === 0) return null
   const change = Math.round(((data.value - data.previous) / data.previous) * 100)
   if (change === 0) return { text: '±0%', worse: null }
-  return { text: `${change > 0 ? '+' : ''}${change}%`, worse: data.unit === 'count' ? null : change > 0 }
+  return { text: `${change > 0 ? '+' : ''}${change}%`, worse: verdict(change > 0) }
+}
+
+/**
+ * A goal's change against the window before: more is better — but against a handful of visits it is mostly chance, so
+ * then it says how many and gets no verdict (the same rule as the Goals pages).
+ */
+export function goalDelta(data: Pick<OperationData, 'unit' | 'value' | 'previous'>, previousVisits: number): { text: string; worse: boolean | null } | null {
+  const change = delta(data, 'higher')
+  if (!change || previousVisits >= MIN_COMPARABLE_VISITS) return change
+  return { text: `${change.text} (vs ${previousVisits} visit${previousVisits === 1 ? '' : 's'})`, worse: null }
 }
 
 /** The block's place on the 12-column grid; on a narrow screen blocks simply stack (see the board page). */

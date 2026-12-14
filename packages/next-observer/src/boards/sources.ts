@@ -4,7 +4,8 @@ import type { CheckStatus } from '../checks/types.js'
 import type { StorageAdapter, TraceSummary } from '../collector/types.js'
 import { nameMatches } from '../collector/span-aggregates.js'
 import { createAgentQueries } from '../debug/queries.js'
-import { windowMinutes, type Source } from './spec.js'
+import type { SemanticGoals } from '../collector/semantic-goals.js'
+import { BoardError, windowMinutes, type Source } from './spec.js'
 
 export interface SourceContext {
   storage: StorageAdapter
@@ -13,6 +14,8 @@ export interface SourceContext {
   checks?: () => CheckStatus[]
   /** The check a trace belongs to: synthetic traffic, not a user. */
   checkOf?: (traceId: string) => string | undefined
+  /** Product goals, when the observer records sessions (--semantic-db). */
+  goals?: SemanticGoals
 }
 
 /** A service that sent nothing for this long is shown as silent — the same threshold as the agents' card. */
@@ -27,6 +30,8 @@ export type BlockData =
   | { kind: 'checks'; rows: { name: string; ok: boolean | null; failures: number; running: boolean; lastAtMs: number | null; history: boolean[] }[] }
   | { kind: 'services'; rows: { name: string; versions: string[]; spanCount: number; lastSeenMs: number; silent: boolean }[] }
   | { kind: 'note'; text: string }
+  | { kind: 'goal'; goalId: string; name: string; metric: Extract<Source, { kind: 'goal' }>['metric']; unit: 'ratio' | 'count'; value: number | null; previous: number | null; visits: number; previousVisits: number }
+  | { kind: 'goals'; rows: { goalId: string; name: string; conversion: number | null; previous: number | null; previousSessions: number; convertedSessions: number; sessions: number; reaches: number }[] }
 
 type VersionCell = { version: string; count: number; p50Ms: number; p95Ms: number; errorRate: number }
 
@@ -114,5 +119,23 @@ export async function fetchSource(source: Source, ctx: SourceContext): Promise<B
     }
     case 'note':
       return { kind: 'note', text: source.text }
+    case 'goal': {
+      if (!ctx.goals) throw new BoardError(503, 'goals count recorded sessions: start the observer with --semantic-db')
+      const windowMs = windowMinutes(source.window) * 60_000
+      const { goal, result } = ctx.goals.detail(source.goalId, nowMs - windowMs, nowMs, windowMs)
+      const pick = { conversion: [result.conversion, result.previous.conversion], reaches: [result.reaches, null], converted: [result.convertedSessions, result.previous.convertedSessions], visits: [result.sessions, result.previous.sessions] } as const
+      const [value, previous] = pick[source.metric]
+      return { kind: 'goal', goalId: goal.id, name: goal.name, metric: source.metric, unit: source.metric === 'conversion' ? 'ratio' : 'count', value, previous, visits: result.sessions, previousVisits: result.previous.sessions }
+    }
+    case 'goals': {
+      if (!ctx.goals) throw new BoardError(503, 'goals count recorded sessions: start the observer with --semantic-db')
+      const windowMs = windowMinutes(source.window) * 60_000
+      return {
+        kind: 'goals',
+        rows: ctx.goals.conversions(source.app, nowMs - windowMs, nowMs, windowMs).map((r) => ({
+          goalId: r.goalId, name: r.name, conversion: r.conversion, previous: r.previous.conversion, previousSessions: r.previous.sessions, convertedSessions: r.convertedSessions, sessions: r.sessions, reaches: r.reaches,
+        })),
+      }
+    }
   }
 }

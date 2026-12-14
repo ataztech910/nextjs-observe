@@ -234,7 +234,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const metricStorage = options.metricStorage === false ? undefined : options.metricStorage ?? new MemoryMetricStorage()
   const maxBodyBytes = options.maxBodyBytes ?? 10 * 1024 * 1024
   const boards = options.boards ?? new Boards(new MemoryBoardStore())
-  const sources = { storage, now: Date.now, checks: () => options.checks?.list() ?? [], checkOf: (traceId: string) => options.checks?.checkOf?.(traceId) }
+  const sources = { storage, now: Date.now, checks: () => options.checks?.list() ?? [], checkOf: (traceId: string) => options.checks?.checkOf?.(traceId), goals: options.semantic?.goals }
   // The builder pulls in the agent framework: loaded only when there is a model to run it.
   const builder = options.boardModel ? (await import('../boards/builder.js')).createBoardBuilder({ boards, sources, model: options.boardModel }) : undefined
   const boardRoutes = createBoardRoutes({ boards, ...sources, builder })
@@ -457,16 +457,16 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (pathname === '/api/analytics/apps') return sendSemantic(res, 200, options.semantic.recordedApplications())
     const app = stringParam(q, 'app')
     if (pathname === '/api/analytics/goals') return sendSemantic(res, 200, goals.list(app, booleanParam(q, 'archived') ?? false))
-    if (!app) throw new HttpError(400, 'app is required')
+    const detail = /^\/api\/analytics\/goals\/([0-9a-f]{16})$/.exec(pathname)
+    if (!app && !detail) throw new HttpError(400, 'app is required')
     const toMs = numberParam(q, 'toMs') ?? Date.now()
     const fromMs = numberParam(q, 'fromMs') ?? toMs - DAY_MS
     if (!Number.isSafeInteger(fromMs) || !Number.isSafeInteger(toMs) || fromMs >= toMs || toMs - fromMs > 400 * DAY_MS) throw new HttpError(400, 'fromMs and toMs: a period of at most 400 days')
-    if (pathname === '/api/analytics/catalog') return sendSemantic(res, 200, goals.catalog(app, fromMs, toMs))
-    if (pathname === '/api/analytics/conversions') {
-      // Hours for up to two days, days beyond: a chart of 24–48 bars, or one per day.
-      const bucketMs = toMs - fromMs <= 2 * DAY_MS ? 3_600_000 : DAY_MS
-      return sendSemantic(res, 200, { app, fromMs, toMs, bucketMs, goals: goals.conversions(app, fromMs, toMs, bucketMs) })
-    }
+    // Hours for up to two days, days beyond: a chart of 24–48 bars, or one per day.
+    const bucketMs = toMs - fromMs <= 2 * DAY_MS ? 3_600_000 : DAY_MS
+    if (detail) return sendSemantic(res, 200, { fromMs, toMs, bucketMs, ...goals.detail(detail[1], fromMs, toMs, bucketMs) })
+    if (pathname === '/api/analytics/catalog') return sendSemantic(res, 200, goals.catalog(app!, fromMs, toMs))
+    if (pathname === '/api/analytics/conversions') return sendSemantic(res, 200, { app, fromMs, toMs, bucketMs, goals: goals.conversions(app!, fromMs, toMs, bucketMs) })
     throw new HttpError(404, 'not found')
   }
 

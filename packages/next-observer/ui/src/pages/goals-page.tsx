@@ -1,5 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, Trash2 } from 'lucide-react'
+import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
+
+const goalsRoute = getRouteApi('/goals')
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api, type Goal, type GoalCatalog, type GoalInput, type GoalResult } from '@/api'
 import { PageHeader } from '@/components/page-header'
@@ -18,7 +21,10 @@ export function GoalsPage() {
   const apps = useQuery({ queryKey: ['analytics-apps'], queryFn: api.analyticsApps })
   const [chosenApp, setApp] = useState<string>()
   const app = chosenApp ?? apps.data?.[0]
-  const [period, setPeriod] = useState<PeriodKey>('7d')
+  // The period lives in the address: a goal opened from here, and a link shared, keep it.
+  const { period = '7d' } = goalsRoute.useSearch()
+  const navigate = useNavigate({ from: '/goals' })
+  const setPeriod = (next: PeriodKey) => void navigate({ search: { period: next === '7d' ? undefined : next }, replace: true })
   const [editing, setEditing] = useState<Goal | 'new'>()
   const range = useMemo(() => {
     const toMs = Date.now()
@@ -83,13 +89,13 @@ export function GoalsPage() {
                 <th className="px-3 py-2 text-right font-normal" title="Browsers that reached the goal ÷ browsers">Visitors</th>
                 <th className="px-3 py-2 text-right font-normal" title="Reaches ÷ visitors who reached it">Per visitor</th>
                 <th className="px-3 py-2 font-normal">By {report.data.bucketMs < 86_400_000 ? 'hour' : 'day'}</th>
-                <th className="w-10" />
+                <th className="w-16" />
               </tr>
             </thead>
             <tbody>
               {report.data.goals.map((row) => {
                 const goal = goals.data?.find((g) => g.id === row.goalId)
-                return <GoalRow key={row.goalId} row={row} goal={goal} onEdit={() => goal && setEditing(goal)} onRemove={async () => {
+                return <GoalRow key={row.goalId} row={row} goal={goal} period={period} onEdit={() => goal && setEditing(goal)} onRemove={async () => {
                   const choice = await confirm({ title: `Archive the goal “${row.name}”?`, body: 'It stops being counted and shown here; its definition is kept. Recorded visits are not touched.', action: 'Archive goal' })
                   if (choice) change.mutate({ id: row.goalId, action: 'archive' })
                 }} />
@@ -103,13 +109,13 @@ export function GoalsPage() {
   )
 }
 
-function GoalRow({ row, goal, onEdit, onRemove }: { row: GoalResult; goal?: Goal; onEdit: () => void; onRemove: () => void }) {
-  const change = conversionChange(row.conversion, row.previous.conversion)
+function GoalRow({ row, goal, period, onEdit, onRemove }: { row: GoalResult; goal?: Goal; period: PeriodKey; onEdit: () => void; onRemove: () => void }) {
+  const change = conversionChange(row.conversion, row.previous.conversion, row.previous.sessions)
   const peak = Math.max(1, ...row.series.map((b) => b.sessions))
   return (
     <tr className="border-b last:border-0" data-testid="goal-row">
       <td className="max-w-0 px-4 py-2.5">
-        <button type="button" onClick={onEdit} className="block max-w-full truncate text-left font-medium hover:underline" title={row.name}>{row.name}</button>
+        <Link to="/goals/$goalId" params={{ goalId: row.goalId }} search={{ period }} className="block max-w-full truncate font-medium hover:underline" title={`Open “${row.name}”: its trend, breakdowns and visits`}>{row.name}</Link>
         <span className="block truncate text-xs text-muted-foreground" title={goal ? goalWords(goal) : undefined}>
           {KIND_LABEL[row.kind]}{goal ? ` · ${goalWords(goal)}` : ''}{row.version > 1 ? ` · v${row.version}` : ''}
         </span>
@@ -133,15 +139,16 @@ function GoalRow({ row, goal, onEdit, onRemove }: { row: GoalResult; goal?: Goal
           ))}
         </div>
       </td>
-      <td className="px-2 py-2.5">
-        <Button variant="ghost" size="icon-xs" aria-label={`Remove ${row.name}`} onClick={onRemove}><Trash2 aria-hidden /></Button>
+      <td className="whitespace-nowrap px-2 py-2.5">
+        <Button variant="ghost" size="icon-xs" aria-label={`Edit ${row.name}`} title="Edit the goal" onClick={onEdit}><Pencil aria-hidden /></Button>
+        <Button variant="ghost" size="icon-xs" aria-label={`Remove ${row.name}`} title="Archive the goal" onClick={onRemove}><Trash2 aria-hidden /></Button>
       </td>
     </tr>
   )
 }
 
 /** A goal's definition. The pickers offer what the application really records, so names are exact. */
-function GoalForm({ app, goal, range, onDone }: { app: string; goal?: Goal; range: { fromMs: number; toMs: number }; onDone: () => void }) {
+export function GoalForm({ app, goal, range, onDone }: { app: string; goal?: Goal; range: { fromMs: number; toMs: number }; onDone: () => void }) {
   const catalog = useQuery({ queryKey: ['goal-catalog', app, range.fromMs], queryFn: () => api.goalCatalog(app, range.fromMs - 30 * 86_400_000, range.toMs) })
   const [name, setName] = useState(goal?.name ?? '')
   const [kind, setKind] = useState<GoalInput['kind']>(goal?.kind ?? 'event')
@@ -198,7 +205,9 @@ function ConditionRow({ condition: c, kind, catalog, onChange, onRemove, first }
   onChange: (next: Partial<Condition>) => void; onRemove?: () => void
 }) {
   const listId = `goal-options-${c.on}`
-  const fields = c.on === 'event' ? catalog?.events.find((e) => e.type === c.value)?.fields ?? [] : []
+  const recorded = c.on === 'event' ? catalog?.events.find((e) => e.type === c.value) : undefined
+  const fields = recorded?.fields ?? []
+  const values = c.on === 'event' && c.payload ? recorded?.values[c.payload.field] ?? [] : []
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <span className="w-6 text-xs text-muted-foreground">{first ? '' : 'or'}</span>
@@ -226,7 +235,8 @@ function ConditionRow({ condition: c, kind, catalog, onChange, onRemove, first }
             <option value="">any value</option>
             {fields.map((f) => <option key={f} value={f}>{f} =</option>)}
           </select>
-          {c.payload && <Input aria-label="Field value" value={String(c.payload.equals)} onChange={(event) => onChange({ payload: { field: c.payload!.field, equals: event.target.value } } as Partial<Condition>)} className="w-32 font-mono" />}
+          {c.payload && <datalist id={`${listId}-values`}>{values.map((v) => <option key={String(v)} value={String(v)} />)}</datalist>}
+          {c.payload && <Input aria-label="Field value" list={`${listId}-values`} value={String(c.payload.equals)} onChange={(event) => onChange({ payload: { field: c.payload!.field, equals: event.target.value } } as Partial<Condition>)} className="w-32 font-mono" />}
         </span>
       )}
       {onRemove && <Button type="button" variant="ghost" size="icon-xs" aria-label="Remove condition" onClick={onRemove}><Trash2 aria-hidden /></Button>}

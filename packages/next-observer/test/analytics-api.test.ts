@@ -48,6 +48,10 @@ describe('product analytics API', () => {
     expect(catalog.routes.map((r) => r.route)).toEqual(['/', '/markets/btc'])
     expect(catalog.events.map((e) => e.type)).toEqual(['market.open-venue'])
     expect(await (await call('/api/analytics/apps')).json()).toEqual(['shop'])
+    const detail = await (await call(`/api/analytics/goals/${goal.id}`)).json() as { goal: { id: string }; result: { conversion: number }; byEntry: { route: string }[]; visits: { session: string; reached: boolean }[]; bucketMs: number }
+    expect(detail).toMatchObject({ goal: { id: goal.id }, result: { conversion: 0.5 }, bucketMs: 3_600_000 })
+    expect(detail.visits.map((v) => [v.session, v.reached])).toEqual([['a', true], ['b', false]])
+    expect((await call('/api/analytics/goals/0123456789abcdef')).status).toBe(404)
   })
 
   it('updates, archives, restores and deletes a goal', async () => {

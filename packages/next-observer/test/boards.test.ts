@@ -260,3 +260,34 @@ describe('pin to board', () => {
     expect(pinnableCard.safeParse({ kind: 'errors', service: 'shop', operation: 'x'.repeat(201) }).success).toBe(false)
   })
 })
+
+describe('goal blocks', () => {
+  async function withGoals() {
+    const { SemanticStore } = await import('../src/collector/semantic.js')
+    const semantic = new SemanticStore(':memory:')
+    const now = Date.now()
+    const step = (session: string, i: number, at: number, route: string, action?: string) => semantic.append(JSON.stringify({
+      schema: 'next-observer/semantic-checkpoint@1', app: 'site', sessionId: session, id: `${session}-${i}`, previousId: i > 1 ? `${session}-${i - 1}` : null,
+      sequence: i, timestamp: at, reason: i === 1 ? 'initial' : action ? 'action' : 'navigation', state: { route, components: [] }, ...(action ? { action: { type: action } } : {}),
+    }))
+    // This hour: 2 visits, 1 converts. The hour before: 1 visit, converts.
+    step('a', 1, now - 10 * MIN, '/'); step('a', 2, now - 9 * MIN, '/', 'buy')
+    step('b', 1, now - 5 * MIN, '/')
+    step('c', 1, now - 90 * MIN, '/'); step('c', 2, now - 89 * MIN, '/', 'buy')
+    const g = semantic.goals.create({ app: 'site', kind: 'event', name: 'Bought', conditions: [{ on: 'event', op: 'equals', value: 'buy' }] })
+    return { semantic, goalId: g.id, ctx: { storage: new MemoryStorage(), now: () => now, goals: semantic.goals } }
+  }
+
+  it('shows a goal number with its change against the window before, and the Conversions table', async () => {
+    const { semantic, goalId, ctx } = await withGoals()
+    expect(await fetchSource({ kind: 'goal', goalId, window: '1h', metric: 'conversion' }, ctx)).toEqual({ kind: 'goal', goalId, name: 'Bought', metric: 'conversion', unit: 'ratio', value: 0.5, previous: 1, visits: 2, previousVisits: 1 })
+    expect(await fetchSource({ kind: 'goal', goalId, window: '1h', metric: 'reaches' }, ctx)).toMatchObject({ unit: 'count', value: 1, previous: null })
+    expect(await fetchSource({ kind: 'goals', app: 'site', window: '1h' }, ctx)).toEqual({ kind: 'goals', rows: [{ goalId, name: 'Bought', conversion: 0.5, previous: 1, previousSessions: 1, convertedSessions: 1, sessions: 2, reaches: 1 }] })
+    expect(makeBlock({ title: 'Bought', source: { kind: 'goal', goalId, window: '24h' } }, [], 'b-1')).toMatchObject({ view: 'stat', source: { metric: 'conversion' } })
+    semantic.close()
+  })
+
+  it('says goals need Semantic when the observer runs without it', async () => {
+    await expect(fetchSource({ kind: 'goals', app: 'site', window: '1h' }, { storage: new MemoryStorage(), now: Date.now })).rejects.toThrow('--semantic-db')
+  })
+})

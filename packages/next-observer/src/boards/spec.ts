@@ -27,6 +27,9 @@ export const sourceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('checks'), names: z.array(name).max(50).optional() }),
   z.strictObject({ kind: z.literal('services') }),
   z.strictObject({ kind: z.literal('note'), text: z.string().trim().min(1).max(2000) }),
+  // Product goals (src/collector/semantic-goals.ts): one goal's number, or the Conversions report of an application.
+  z.strictObject({ kind: z.literal('goal'), goalId: z.string().regex(/^[0-9a-f]{16}$/), window: windowKey, metric: z.enum(['conversion', 'reaches', 'converted', 'visits']).default('conversion') }),
+  z.strictObject({ kind: z.literal('goals'), app: name, window: windowKey }),
 ])
 export type Source = z.infer<typeof sourceSchema>
 export type SourceKind = Source['kind']
@@ -44,6 +47,8 @@ export const SOURCE_VIEWS: Record<SourceKind, readonly View[]> = {
   checks: ['status', 'table'],
   services: ['status', 'table'],
   note: ['text'],
+  goal: ['stat'],
+  goals: ['table'],
 }
 
 const SIZES = ['S', 'M', 'L', 'XL'] as const

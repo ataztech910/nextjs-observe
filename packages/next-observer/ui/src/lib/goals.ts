@@ -34,12 +34,20 @@ export function percent(value: number | null): string {
   return value === null ? '—' : `${Math.round(value * 1000) / 10}%`
 }
 
-/** The change of a conversion rate against the period before, in percentage points; more is better. */
-export function conversionChange(now: number | null, before: number | null): { text: string; better: boolean | null } | null {
+/** Fewer visits than this in the period before, and a change against it is shown without a verdict: it is mostly chance. */
+export const MIN_COMPARABLE_VISITS = 20
+
+/**
+ * The change of a conversion rate against the period before, in percentage points; more is better. When the period
+ * before had only a handful of visits, the change says how many and gets no colour — one visit is not a baseline.
+ */
+export function conversionChange(now: number | null, before: number | null, visitsBefore?: number): { text: string; better: boolean | null } | null {
   if (now === null || before === null) return null
   const points = Math.round((now - before) * 1000) / 10
-  if (points === 0) return { text: '±0 pp', better: null }
-  return { text: `${points > 0 ? '+' : ''}${points} pp`, better: points > 0 }
+  const few = visitsBefore !== undefined && visitsBefore < MIN_COMPARABLE_VISITS
+  const sample = few ? ` (vs ${visitsBefore} visit${visitsBefore === 1 ? '' : 's'})` : ''
+  if (points === 0) return { text: `±0 pp${sample}`, better: null }
+  return { text: `${points > 0 ? '+' : ''}${points} pp${sample}`, better: few ? null : points > 0 }
 }
 
 /** A fresh condition for a goal of this kind. */

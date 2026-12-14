@@ -35,6 +35,8 @@ export const CATALOG = `Sources (source.kind) — every block has exactly one:
 - checks {names?} — the scheduled checks (green/red). Views: status, table.
 - services {} — services, their version, and which went silent. Views: status, table.
 - note {text ≤ 2000} — text for the board. Views: text.
+- goal {goalId, window, metric: conversion|reaches|converted|visits} — a product goal's number (conversion = visits that reached it ÷ visits) with its change against the window before. Views: stat.
+- goals {app, window} — the Conversions report: every goal of an application. Views: table.
 window is one of ${Object.keys(WINDOWS).join(', ')} (always "the last …"; nothing older than 14 days exists).
 Time series (a line over time) are not available yet: say so when asked, and offer a number with its change instead.`
 
@@ -66,8 +68,18 @@ export function previewOf(data: BlockData): unknown {
     case 'traces': return { rows: data.rows.length, traces: data.rows.slice(0, 5).map((t) => ({ root: t.rootName, durationMs: t.durationMs, errors: t.errorCount })) }
     case 'checks': return { rows: data.rows.length, checks: data.rows.map((c) => ({ name: c.name, ok: c.ok })) }
     case 'services': return { rows: data.rows.length, services: data.rows.map((s) => ({ name: s.name, silent: s.silent, version: s.versions.at(-1) })) }
+    case 'goal': return { name: data.name, value: data.value, previous: data.previous, unit: data.unit, visits: data.visits }
+    case 'goals': return { rows: data.rows.length, goals: data.rows.slice(0, 20).map((r) => ({ name: r.name, conversion: r.conversion, visits: r.sessions })) }
   }
 }
+
+/** What goals are, as the model reads it before creating one. */
+export const GOAL_RULES = `Product goals (what a visit should achieve), counted over the sessions Semantic records — like Yandex Metrica goals:
+- kind "page": a page view; conditions [{on: "route", op: equals|contains|starts|regex, value}] — equals compares the path without its query.
+- kind "event": an action the app records; conditions [{on: "event", op: equals|contains|regex, value, payload?: {field, equals}}] — e.g. market.open-venue with payload {field: "venue", equals: "kalshi"}.
+- kind "depth": {depth: N ≥ 2} pages or more in a visit.
+- kind "any": conditions of both kinds; any one of them reaches the goal.
+Up to 10 conditions, combined with OR. A regex may not repeat a group or use lookarounds, and has at most 2 open-ended repetitions. A goal counts the visits recorded before it existed too.`
 
 const instruction = `You build live monitoring boards in an observability tool. The person describes what they want to watch or how the board should look; you change the board with the tools. Data comes only from the sources below — you never make up numbers.
 
@@ -80,6 +92,7 @@ How to work:
 - Operation names must be exact. Before an operation block, or a filter by operation, look the name up with preview_source {kind: "operations"} unless it is already on the board.
 - Use preview_source when unsure whether a block would show anything; an empty block is still fine when the person asked for it.
 - "Put it on the main screen / Overview / главный экран" means set_home {on: true}: the board joins the standard overview on the Overview tab. "As tabs", "one after the other", "collapse the overview / the board" choose its mode. Taking it off means {on: false}.
+- Product goals ("conversion", "how many reached…", "цель", "конверсия"): list_goals first; use an existing goal when one fits. Otherwise look at goal_catalog for the exact routes and event types the app records, create_goal, then add a goal block with its id. Never invent event names that goal_catalog does not show — say they are not recorded yet instead.
 - A board with no blocks yet is new: also give it a short title (2–5 words) in the person's language with set_board.
 - Give every block a short title in the person's language. Group related blocks: numbers in a row at the top, lists and tables below.
 - One call can add, change or remove several blocks. A tool answers with the errors of the items it could not apply: fix them and call again.
@@ -106,7 +119,50 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
       }
     }
     const loose = z.record(z.string(), z.unknown())
+    const goals = options.sources.goals
+    const noGoals = { error: 'goals need recorded sessions: this observer runs without --semantic-db' }
+    const weekMs = 7 * 86_400_000
+    const goalTools = [
+      new FunctionTool({
+        name: 'list_goals',
+        description: 'The product goals that exist, per application, with what reaches each one; and the applications that record visits.',
+        parameters: z.object({}),
+        execute: async () => {
+          step('list_goals')
+          if (!goals) return noGoals
+          return { goals: goals.list().map((g) => ({ id: g.id, app: g.app, name: g.name, kind: g.kind, ...(g.kind === 'depth' ? { depth: g.depth } : { conditions: g.conditions }) })) }
+        },
+      }),
+      new FunctionTool({
+        name: 'goal_catalog',
+        description: 'What an application records over the last week: page routes and event (action) types with how many visits have them, and the payload fields of each event. Use the exact names from here.',
+        parameters: z.object({ app: z.string() }),
+        execute: async ({ app }) => {
+          step('goal_catalog')
+          if (!goals) return noGoals
+          const now = options.sources.now()
+          const { routes, events } = goals.catalog(app, now - weekMs, now)
+          return { routes: routes.slice(0, 40), events: events.slice(0, 40) }
+        },
+      }),
+      new FunctionTool({
+        name: 'create_goal',
+        description: `Create a product goal. ${GOAL_RULES}`,
+        parameters: z.object({ goal: loose }),
+        execute: async ({ goal }) => {
+          step('create_goal')
+          if (!goals) return noGoals
+          try {
+            const created = goals.create(goal)
+            return { id: created.id, name: created.name }
+          } catch (error) {
+            return { error: (error as Error).message }
+          }
+        },
+      }),
+    ]
     return [
+      ...goalTools,
       new FunctionTool({
         name: 'list_sources',
         description: 'The sources, their parameters and views, the layout grid and the style tokens.',
