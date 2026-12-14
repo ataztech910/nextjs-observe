@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { renderInline } from '@/lib/inline-markdown'
 import { FunnelView } from '@/components/goals/funnel-view'
+import { ChartView } from '@/components/boards/chart'
 import { ACCENT, delta, effectiveSize, formatMs, formatValue, goalDelta, gridPlace, noteParts, statSize, textSize } from '@/lib/boards'
 import { cn } from '@/lib/utils'
 
@@ -87,6 +88,9 @@ function BlockBody({ block, data, size, accentText }: { block: Block; data: Bloc
     }
     case 'funnel':
       return <FunnelView steps={data.steps} visits={data.visits} compact />
+    case 'series':
+    case 'trend':
+      return <ChartView data={data} bars={block.view === 'bar'} />
     case 'goals':
       return empty(data.rows, 'No goals for this application yet.') ?? (
         <Table head={['Goal', 'Conversion', 'Change', 'Visits']} small={small}>

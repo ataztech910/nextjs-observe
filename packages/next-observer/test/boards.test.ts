@@ -14,6 +14,7 @@ import type { NormalizedSpan } from '../src/collector/types.js'
 
 const NOW = 1_800_000_000_000
 const MIN = 60_000
+const HOUR_MS = 60 * MIN
 let seq = 0
 function span(o: Partial<NormalizedSpan> = {}): NormalizedSpan {
   seq++
@@ -314,6 +315,48 @@ describe('funnel blocks', () => {
     })
     await expect(fetchSource({ kind: 'funnel', goalId: single.id, window: '1h' }, ctx)).rejects.toThrow('is not a funnel')
     expect(makeBlock({ title: 'Buy', source: { kind: 'funnel', goalId: funnel.id, window: '7d' } }, [], 'b-1')).toMatchObject({ view: 'funnel', layout: { w: 6, h: 5 } })
+    semantic.close()
+  })
+})
+
+describe('charts over time', () => {
+  it('draws one operation per bucket — a line per version when asked — with gaps where there were no calls', async () => {
+    const storage = new MemoryStorage()
+    const now = Math.ceil(NOW / 60_000) * 60_000
+    await storage.insertSpans([
+      span({ startTimeMs: now - 50 * MIN, durationMs: 100, serviceVersion: 'v1' }),
+      span({ startTimeMs: now - 50 * MIN + 1000, durationMs: 300, serviceVersion: 'v1', status: 'error' }),
+      span({ startTimeMs: now - 10 * MIN, durationMs: 900, serviceVersion: 'v2' }),
+      span({ name: 'GET /api/markets/[slug]', startTimeMs: now - 10 * MIN, durationMs: 9999 }),
+    ])
+    // "Now" mid-minute: the last bucket is the one we are in, and the chart ends where it ends.
+    const ctx = { storage, now: () => now - 25_000 }
+    const p95 = await fetchSource({ kind: 'series', operation: 'GET /api/markets', window: '1h', metric: 'p95' }, ctx)
+    expect(p95).toEqual({ kind: 'series', unit: 'ms', fromMs: now - HOUR_MS, toMs: now, bucketMs: 60_000, lines: [{ name: 'p95', points: [{ t: now - 50 * MIN, v: 300 }, { t: now - 10 * MIN, v: 900 }] }] })
+    const byVersion = await fetchSource({ kind: 'series', operation: 'GET /api/markets', window: '1h', metric: 'errorRate', byVersion: true }, ctx)
+    expect(byVersion).toMatchObject({ unit: 'ratio', toMs: now })
+    expect(byVersion.kind === 'series' && byVersion.lines).toEqual([
+      { name: 'v1', points: [{ t: now - 50 * MIN, v: 0.5 }] },
+      { name: 'v2', points: [{ t: now - 10 * MIN, v: 0 }] },
+    ])
+    expect(makeBlock({ title: 'p95', source: { kind: 'series', operation: 'GET /api/markets', window: '24h' } }, [], 'b-1')).toMatchObject({ view: 'line', layout: { w: 6, h: 4 }, source: { metric: 'p95' } })
+    expect(() => makeBlock({ title: 'p95', source: { kind: 'series', operation: 'x', window: '24h' }, view: 'stat' }, [], 'b-1')).toThrow('shown as line or bar')
+  })
+
+  it('draws a goal over time, without a point for a bucket that had no visits', async () => {
+    const { SemanticStore } = await import('../src/collector/semantic.js')
+    const semantic = new SemanticStore(':memory:')
+    const now = Math.ceil(Date.now() / 60_000) * 60_000
+    const step = (session: string, i: number, at: number, action?: string) => semantic.append(JSON.stringify({
+      schema: 'next-observer/semantic-checkpoint@1', app: 'site', sessionId: session, id: `${session}-${i}`, previousId: i > 1 ? `${session}-${i - 1}` : null,
+      sequence: i, timestamp: at, reason: i === 1 ? 'initial' : 'action', state: { route: '/', components: [] }, ...(action ? { action: { type: action } } : {}),
+    }))
+    step('a', 1, now - 50 * MIN); step('a', 2, now - 50 * MIN + 5000, 'buy')
+    step('b', 1, now - 50 * MIN + 10_000)
+    step('c', 1, now - 5 * MIN)
+    const g = semantic.goals.create({ app: 'site', kind: 'event', name: 'Bought', conditions: [{ on: 'event', op: 'equals', value: 'buy' }] })
+    const trend = await fetchSource({ kind: 'trend', goalId: g.id, window: '1h', metric: 'conversion' }, { storage: new MemoryStorage(), now: () => now, goals: semantic.goals })
+    expect(trend).toEqual({ kind: 'trend', unit: 'ratio', fromMs: now - HOUR_MS, toMs: now, bucketMs: 60_000, lines: [{ name: 'Bought', points: [{ t: now - 50 * MIN, v: 0.5 }, { t: now - 5 * MIN, v: 0 }] }] })
     semantic.close()
   })
 })

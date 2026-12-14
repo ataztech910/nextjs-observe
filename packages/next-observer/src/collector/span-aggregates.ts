@@ -1,7 +1,7 @@
 // What every StorageAdapter computes the same way, whatever keeps the spans: a trace's summary, the waterfall order,
 // operation statistics and the key of a route's first request. One implementation, so the in-memory store and the
 // SQLite store cannot drift apart.
-import type { NormalizedSpan, OperationFilter, OperationStats, TraceSummary } from './types.js'
+import type { NormalizedSpan, OperationFilter, OperationStats, SeriesFilter, SeriesPoint, StorageAdapter, TraceSummary } from './types.js'
 import { spanLabel } from './span-label.js'
 
 // Nearest-rank percentile over an ascending array.
@@ -87,4 +87,29 @@ export function operationStats<S extends StatSpan>(groups: Iterable<S[]>, filter
     })
   }
   return stats.sort((a, b) => b.p95Ms - a.p95Ms)
+}
+
+/** Spans of one operation into buckets (and versions): count, errors and percentiles per bucket. */
+export function seriesOf(spans: Iterable<Pick<NormalizedSpan, 'startTimeMs' | 'durationMs' | 'status' | 'serviceVersion'>>, filter: { fromMs: number; bucketMs: number; byVersion?: boolean }): SeriesPoint[] {
+  const groups = new Map<string, { t: number; version: string | null; durations: number[]; errors: number }>()
+  for (const span of spans) {
+    const t = filter.fromMs + Math.floor((span.startTimeMs - filter.fromMs) / filter.bucketMs) * filter.bucketMs
+    const version = filter.byVersion ? span.serviceVersion : null
+    const key = `${t}\u0000${version}`
+    const group = groups.get(key) ?? { t, version, durations: [], errors: 0 }
+    group.durations.push(span.durationMs)
+    if (span.status === 'error') group.errors++
+    groups.set(key, group)
+  }
+  return [...groups.values()].sort((a, b) => a.t - b.t || String(a.version).localeCompare(String(b.version))).map((g) => {
+    const sorted = g.durations.sort((a, b) => a - b)
+    return { t: g.t, ...(filter.byVersion ? { version: g.version } : {}), count: sorted.length, errors: g.errors, p50Ms: round(percentile(sorted, 50)), p95Ms: round(percentile(sorted, 95)) }
+  })
+}
+
+/** A series from any adapter: its own getOperationSeries, or the spans of the window bucketed here. */
+export async function operationSeries(storage: StorageAdapter, filter: SeriesFilter): Promise<SeriesPoint[]> {
+  if (storage.getOperationSeries) return storage.getOperationSeries(filter)
+  const spans = await storage.querySpans({ service: filter.service, operation: filter.operation, fromMs: filter.fromMs, toMs: filter.toMs, limit: Number.MAX_SAFE_INTEGER })
+  return seriesOf(spans.filter((s) => s.name === filter.operation && s.startTimeMs < filter.toMs), filter)
 }

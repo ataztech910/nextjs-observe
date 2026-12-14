@@ -62,3 +62,17 @@ describe('a goal number on a board', () => {
     expect(goalDelta({ unit: 'ratio', value: 0.3, previous: 0.2 }, 40)).toEqual({ text: '+10 pp', worse: false })
   })
 })
+
+describe('chart scale', () => {
+  it('maps time across and values up from zero, a little above the largest; a rate stays under 100 %', async () => {
+    const { chartScale } = await import('../ui/src/lib/boards.js')
+    const scale = chartScale({ unit: 'ms', fromMs: 0, toMs: 100, lines: [{ points: [{ v: 100 }, { v: 50 }] }] }, { width: 1000, height: 200 })
+    expect(scale.max).toBeCloseTo(115)
+    expect([scale.x(0), scale.x(50), scale.x(100)]).toEqual([0, 500, 1000])
+    expect(scale.y(0)).toBe(200)
+    expect(scale.y(115)).toBeCloseTo(0)
+    expect(chartScale({ unit: 'ratio', fromMs: 0, toMs: 1, lines: [{ points: [{ v: 0.95 }] }] }, { width: 1, height: 1 }).max).toBe(1)
+    expect(chartScale({ unit: 'count', fromMs: 0, toMs: 1, lines: [{ points: [] }] }, { width: 1, height: 1 }).max).toBe(1)
+    expect(chartScale({ unit: 'count', fromMs: 0, toMs: 1, lines: [{ points: [{ v: 10 }] }] }, { width: 1, height: 1 }).max).toBe(12)
+  })
+})

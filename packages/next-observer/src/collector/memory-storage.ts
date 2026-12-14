@@ -3,6 +3,8 @@ import type {
   NormalizedSpan,
   OperationFilter,
   OperationStats,
+  SeriesFilter,
+  SeriesPoint,
   ServiceInfo,
   SpanFilter,
   StorageAdapter,
@@ -10,7 +12,7 @@ import type {
   TraceSummary,
 } from './types.js'
 import { isFrameworkSpan } from './framework.js'
-import { firstRequestKey, nameMatches, operationKey, operationStats, summarize, waterfall } from './span-aggregates.js'
+import { firstRequestKey, nameMatches, operationKey, operationStats, seriesOf, summarize, waterfall } from './span-aggregates.js'
 
 export { percentile } from './span-aggregates.js'
 
@@ -101,6 +103,11 @@ export class MemoryStorage implements StorageAdapter {
       else groups.set(key, [s])
     }
     return operationStats(groups.values(), filter, (s) => this.isColdStart(s))
+  }
+
+  async getOperationSeries(filter: SeriesFilter): Promise<SeriesPoint[]> {
+    return seriesOf(this.spans.filter((s) => s.name === filter.operation && (!filter.service || s.service === filter.service)
+      && s.startTimeMs >= filter.fromMs && s.startTimeMs < filter.toMs), filter)
   }
 
   async querySpans(filter: SpanFilter = {}): Promise<NormalizedSpan[]> {

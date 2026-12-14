@@ -7,6 +7,8 @@ import type {
   NormalizedSpan,
   OperationFilter,
   OperationStats,
+  SeriesFilter,
+  SeriesPoint,
   ServiceInfo,
   SpanFilter,
   StorageAdapter,
@@ -14,7 +16,7 @@ import type {
   TraceSummary,
 } from './types.js'
 import { isFrameworkSpan } from './framework.js'
-import { firstRequestKey, nameMatches, operationKey, operationStats, summarize, waterfall, type StatSpan } from './span-aggregates.js'
+import { firstRequestKey, nameMatches, operationKey, operationStats, seriesOf, summarize, waterfall, type StatSpan } from './span-aggregates.js'
 
 export interface SqliteStorageOptions {
   /** Spans of traces that ended longer ago than this are deleted. Default 14 days. */
@@ -212,6 +214,13 @@ export class SqliteStorage implements StorageAdapter {
       else groups.set(key, [span])
     }
     return operationStats(groups.values(), filter, (s) => this.isFirst(s.firstKey, s.traceId, s.spanId))
+  }
+
+  async getOperationSeries(filter: SeriesFilter): Promise<SeriesPoint[]> {
+    // The time window narrows this down first; the name is then compared exactly.
+    const rows = this.db.prepare(`SELECT start_ms, duration_ms, status, service_version FROM spans INDEXED BY spans_start
+      WHERE start_ms >= ? AND start_ms < ? AND name = ? AND (? IS NULL OR service = ?)`).all(filter.fromMs, filter.toMs, filter.operation, filter.service ?? null, filter.service ?? null)
+    return seriesOf(rows.map((r) => ({ startTimeMs: r.start_ms as number, durationMs: r.duration_ms as number, status: r.status as NormalizedSpan['status'], serviceVersion: r.service_version as string | null })), filter)
   }
 
   async querySpans(filter: SpanFilter = {}): Promise<NormalizedSpan[]> {

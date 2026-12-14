@@ -127,3 +127,20 @@ export function noteParts(text: string): ({ text: string } | { traceId: string }
 }
 
 
+
+/**
+ * Where a chart point goes: x across the window, y from 0 at the bottom to a little above the largest value. A ratio
+ * stays within 0–100 %.
+ */
+export function chartScale(data: { unit: 'ms' | 'ratio' | 'count'; fromMs: number; toMs: number; lines: { points: { v: number }[] }[] }, size: { width: number; height: number }) {
+  const largest = Math.max(0, ...data.lines.flatMap((l) => l.points.map((p) => p.v)))
+  const headroom = largest * 1.15 || 1
+  // Counts are whole: the top of the axis is too.
+  const max = data.unit === 'ratio' ? Math.min(1, headroom) : data.unit === 'count' ? Math.ceil(headroom) : headroom
+  const span = Math.max(1, data.toMs - data.fromMs)
+  return {
+    max,
+    x: (t: number) => ((t - data.fromMs) / span) * size.width,
+    y: (v: number) => size.height - (Math.min(v, max) / max) * size.height,
+  }
+}

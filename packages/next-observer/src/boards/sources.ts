@@ -5,7 +5,8 @@ import type { StorageAdapter, TraceSummary } from '../collector/types.js'
 import { nameMatches } from '../collector/span-aggregates.js'
 import { createAgentQueries } from '../debug/queries.js'
 import type { FunnelStep, SemanticGoals } from '../collector/semantic-goals.js'
-import { BoardError, windowMinutes, type Source } from './spec.js'
+import { BoardError, SERIES_BUCKET_MS, windowMinutes, type Source } from './spec.js'
+import { operationSeries } from '../collector/span-aggregates.js'
 
 export interface SourceContext {
   storage: StorageAdapter
@@ -32,7 +33,17 @@ export type BlockData =
   | { kind: 'note'; text: string }
   | { kind: 'goal'; goalId: string; name: string; metric: Extract<Source, { kind: 'goal' }>['metric']; unit: 'ratio' | 'count'; value: number | null; previous: number | null; visits: number; previousVisits: number }
   | { kind: 'funnel'; goalId: string; name: string; visits: number; steps: Omit<FunnelStep, 'droppedVisits'>[] }
+  | ({ kind: 'series' | 'trend' } & ChartData)
   | { kind: 'goals'; rows: { goalId: string; name: string; conversion: number | null; previous: number | null; previousSessions: number; convertedSessions: number; sessions: number; reaches: number }[] }
+
+/** Lines over time: one per version (or one), a point per bucket; a bucket without data has no point. */
+export interface ChartData {
+  unit: 'ms' | 'ratio' | 'count'
+  fromMs: number
+  toMs: number
+  bucketMs: number
+  lines: { name: string; points: { t: number; v: number }[] }[]
+}
 
 type VersionCell = { version: string; count: number; p50Ms: number; p95Ms: number; errorRate: number }
 
@@ -134,6 +145,31 @@ export async function fetchSource(source: Source, ctx: SourceContext): Promise<B
       const { goal, result, funnel } = ctx.goals.detail(source.goalId, nowMs - windowMs, nowMs, windowMs)
       if (!funnel) throw new BoardError(400, `“${goal.name}” is not a funnel: show it as a goal number instead`)
       return { kind: 'funnel', goalId: goal.id, name: goal.name, visits: result.sessions, steps: funnel.map(({ droppedVisits: _, ...step }) => step) }
+    }
+    case 'series': {
+      const bucketMs = SERIES_BUCKET_MS[source.window]
+      const toMs = Math.ceil(nowMs / bucketMs) * bucketMs
+      const fromMs = toMs - windowMinutes(source.window) * 60_000
+      const points = await operationSeries(ctx.storage, { operation: source.operation, service: source.service, fromMs, toMs, bucketMs, byVersion: source.byVersion })
+      const value = (p: typeof points[number]) => source.metric === 'p50' ? p.p50Ms : source.metric === 'p95' ? p.p95Ms : source.metric === 'count' ? p.count : Math.round((p.errors / p.count) * 10_000) / 10_000
+      const lines = new Map<string, { t: number; v: number }[]>()
+      for (const p of points) {
+        const key = source.byVersion ? p.version ?? 'unknown' : source.metric
+        lines.set(key, [...(lines.get(key) ?? []), { t: p.t, v: value(p) }])
+      }
+      return { kind: 'series', unit: source.metric === 'count' ? 'count' : source.metric === 'errorRate' ? 'ratio' : 'ms', fromMs, toMs, bucketMs, lines: [...lines].map(([name, pts]) => ({ name, points: pts })) }
+    }
+    case 'trend': {
+      if (!ctx.goals) throw new BoardError(503, 'goals count recorded sessions: start the observer with --semantic-db')
+      const bucketMs = SERIES_BUCKET_MS[source.window]
+      const toMs = Math.ceil(nowMs / bucketMs) * bucketMs
+      const fromMs = toMs - windowMinutes(source.window) * 60_000
+      const { goal, result } = ctx.goals.detail(source.goalId, fromMs, toMs, bucketMs)
+      // A conversion needs visits: a bucket without any has no point rather than 0 %.
+      const points = result.series.filter((b) => source.metric !== 'conversion' || b.sessions > 0).map((b) => ({
+        t: b.startMs, v: source.metric === 'conversion' ? Math.round((b.convertedSessions / b.sessions) * 10_000) / 10_000 : source.metric === 'converted' ? b.convertedSessions : b.sessions,
+      }))
+      return { kind: 'trend', unit: source.metric === 'conversion' ? 'ratio' : 'count', fromMs, toMs, bucketMs, lines: [{ name: goal.name, points }] }
     }
     case 'goals': {
       if (!ctx.goals) throw new BoardError(503, 'goals count recorded sessions: start the observer with --semantic-db')
