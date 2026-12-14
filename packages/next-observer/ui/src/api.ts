@@ -22,6 +22,7 @@ export type { StoredTurn }
 export type { Anomaly, CheckResult, CheckRule, CheckRunStart, ChecksReport, CheckStatus, PlaywrightTestResult, Defect, Histogram, OperationDetails, Speed, Overview, Regression, RouteRow, ChatEvent, EvidenceCard, ProactiveEvent, VersionStats, NormalizedSpan, OperationStats, ServiceInfo, TraceSpan, TraceSummary }
 
 export type { HomeMode }
+export interface HomeBoards { boards: Board[]; mode?: HomeMode }
 export type { FunnelStep, Goal, GoalDetail, GoalInput, GoalResult }
 export type { GoalTraces, StepTraces }
 export interface ConversionsReport { app: string; fromMs: number; toMs: number; bucketMs: number; goals: GoalResult[] }
@@ -97,8 +98,9 @@ export const api = {
   /** Whether boards can be built by chat: the observer has a model. */
   boardBuilder: () => get<{ enabled: boolean; reason?: string }>('/api/boards/builder'),
   /** The board on the Overview tab and how it sits next to the standard overview; board null: the overview alone. */
-  homeBoard: () => get<{ board: Board | null; mode?: HomeMode }>('/api/boards/home'),
-  setHomeBoard: (boardId: string | null, mode?: HomeMode) => post<{ board: Board | null; mode?: HomeMode }>('/api/boards/home', { boardId, ...(mode ? { mode } : {}) }),
+  /** The boards on the Overview tab (up to 10, in order) and their layout. */
+  homeBoards: () => get<HomeBoards>('/api/boards/home'),
+  changeHome: (change: { add?: string; remove?: string; mode?: HomeMode; clear?: true }) => post<HomeBoards>('/api/boards/home', change),
   /** Applications with recorded sessions: product analytics counts their goals. */
   analyticsApps: () => get<string[]>('/api/analytics/apps'),
   goals: (app: string) => get<Goal[]>(`/api/analytics/goals${query({ app })}`),

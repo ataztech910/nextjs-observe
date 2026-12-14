@@ -7,7 +7,7 @@ import { BlockView } from '@/components/boards/block-view'
 import { BoardChat } from '@/components/boards/board-chat'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/components/ui/confirm'
-import { ROW_HEIGHT } from '@/lib/boards'
+import { MAX_HOME_BOARDS, ROW_HEIGHT } from '@/lib/boards'
 
 /** A board and its chat side by side, like a report in Studio: say what to change on the left, see it on the right. */
 export function BoardPage({ boardId, ask }: { boardId: string; ask?: string }) {
@@ -20,10 +20,12 @@ export function BoardPage({ boardId, ask }: { boardId: string; ask?: string }) {
     // Changed elsewhere in the meantime (the chat, another tab): show the latest instead of overwriting it.
     onError: () => void queryClient.invalidateQueries({ queryKey: ['board', boardId] }),
   })
-  const home = useQuery({ queryKey: ['board-home'], queryFn: api.homeBoard })
-  const onHome = home.data?.board?.id === boardId
+  const home = useQuery({ queryKey: ['board-home'], queryFn: api.homeBoards })
+  const onHome = home.data?.boards.some((b) => b.id === boardId) ?? false
+  // The Overview tab holds ten boards; an eleventh waits until one is taken off.
+  const homeFull = !onHome && (home.data?.boards.length ?? 0) >= MAX_HOME_BOARDS
   const setHome = useMutation({
-    mutationFn: () => api.setHomeBoard(onHome ? null : boardId),
+    mutationFn: () => api.changeHome(onHome ? { remove: boardId } : { add: boardId }),
     onSuccess: (answer) => queryClient.setQueryData(['board-home'], answer),
   })
   const remove = useMutation({
@@ -52,8 +54,8 @@ export function BoardPage({ boardId, ask }: { boardId: string; ask?: string }) {
             <h1 className="truncate text-2xl font-semibold tracking-tight">{data.title}</h1>
             {data.description && <p className="truncate text-sm text-muted-foreground">{data.description}</p>}
           </div>
-          <Button variant={onHome ? 'secondary' : 'outline'} size="sm" disabled={setHome.isPending || home.isLoading} onClick={() => setHome.mutate()}
-            title={onHome ? 'This board is on the Overview tab, next to the standard overview. Click to take it off.' : 'Show this board on the Overview tab, next to the standard overview'}>
+          <Button variant={onHome ? 'secondary' : 'outline'} size="sm" disabled={setHome.isPending || home.isLoading || homeFull} onClick={() => setHome.mutate()}
+            title={onHome ? 'This board is on the Overview tab, next to the standard overview. Click to take it off.' : homeFull ? `The Overview tab already holds ${MAX_HOME_BOARDS} boards: take one off there first` : 'Show this board on the Overview tab, next to the standard overview and the boards already there'}>
             <House aria-hidden /> {onHome ? 'On Overview' : 'Add to Overview'}
           </Button>
           <Link to="/boards" className="text-sm text-muted-foreground hover:text-foreground">All boards</Link>

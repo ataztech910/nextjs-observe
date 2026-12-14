@@ -93,8 +93,9 @@ accent tokens — no CSS, no code. Charts over time too, as a line or bars: an o
 (one line per version when asked: "checkout p95 by version for the week"), or a goal's conversion, converted visits or
 visits ("conversion to Paid by hour for a day, as bars"). About 60 points whatever the window; a stretch without calls
 or visits is a gap, not a fall to zero. **Pin to board** under any card an investigation finds turns that card into a block too.
-**Add to Overview** puts a board on the Overview tab next to the standard overview: as two tabs, one after the other,
-or with either of them collapsed (or say so in the board's chat). With `--trace-db` boards, their chats and this choice
+**Add to Overview** puts a board on the Overview tab next to the standard overview — up to ten boards, each added after
+the ones already there (nothing is replaced): as tabs, one after the other, or with the overview or the boards collapsed
+(or say so in the board's chat). With `--trace-db` boards, their chats and this choice
 are kept in the same file.
 
 **Goals** — product conversions the way Yandex Metrica counts them, over the visits Semantic records (`--semantic-db`).

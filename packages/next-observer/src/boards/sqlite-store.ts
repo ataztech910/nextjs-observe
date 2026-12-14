@@ -1,7 +1,7 @@
 // Boards in the --trace-db file, next to the traces: a board is small configuration, retention does not touch it.
 // Its own connection to the file (WAL lets it share with the trace store). Loaded only with --trace-db.
 import { DatabaseSync } from 'node:sqlite'
-import { KEPT_MESSAGES, KEPT_VERSIONS, type BoardMessage, type BoardStore, type HomeSetting } from './store.js'
+import { KEPT_MESSAGES, KEPT_VERSIONS, type BoardMessage, type BoardStore, type HomeSetting, homeSetting, withoutBoard } from './store.js'
 import type { Board } from './spec.js'
 
 export class SqliteBoardStore implements BoardStore {
@@ -51,7 +51,8 @@ export class SqliteBoardStore implements BoardStore {
   remove(id: string): boolean {
     this.db.prepare(`DELETE FROM board_versions WHERE id = ?`).run(id)
     this.db.prepare(`DELETE FROM board_messages WHERE id = ?`).run(id)
-    if (this.home()?.boardId === id) this.setHome(undefined)
+    const home = this.home()
+    if (home?.boardIds.includes(id)) this.setHome(withoutBoard(home, id))
     return Number(this.db.prepare(`DELETE FROM boards WHERE id = ?`).run(id).changes) > 0
   }
 
@@ -70,7 +71,7 @@ export class SqliteBoardStore implements BoardStore {
 
   home(): HomeSetting | undefined {
     const row = this.db.prepare(`SELECT value FROM board_settings WHERE key = 'home'`).get()
-    return row ? JSON.parse(row.value as string) as HomeSetting : undefined
+    return row ? homeSetting(JSON.parse(row.value as string)) : undefined
   }
 
   setHome(setting: HomeSetting | undefined): void {
