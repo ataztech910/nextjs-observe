@@ -9,6 +9,8 @@ import { CaptureError } from './run-manifest.js'
 
 export const MAX_GOALS = 200
 export const MAX_CONDITIONS = 10
+/** Steps of a funnel (Metrica: a multi-step goal has at most five). */
+export const MAX_STEPS = 5
 /** The same goal reached again within this time in one session is one reach (Metrica: at most once a second). */
 export const REPEAT_MS = 1000
 
@@ -76,6 +78,8 @@ export const goalInput = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('event'), app: text, name: text, conditions: only('event') }),
   z.strictObject({ kind: z.literal('depth'), app: text, name: text, depth: z.number().int().min(2).max(1000) }),
   z.strictObject({ kind: z.literal('any'), app: text, name: text, conditions }),
+  // A funnel (Metrica's multi-step goal): the steps in this order, in one visit; anything in between is allowed.
+  z.strictObject({ kind: z.literal('steps'), app: text, name: text, steps: z.array(z.strictObject({ name: text, conditions })).min(2).max(MAX_STEPS) }),
 ])
 export type GoalInput = z.infer<typeof goalInput>
 export type Goal = GoalInput & { id: string; version: number; createdAt: number; updatedAt: number; archived?: true }
@@ -102,6 +106,22 @@ export interface GoalDetail {
   byPage: { route: string; reaches: number }[]
   /** Recent visits — the ones that reached the goal first — with what to open in Semantic. */
   visits: { session: string; startMs: number; version: string | null; entry: string; pages: number; reached: boolean; firstReachMs: number | null }[]
+  /** For a funnel: how many visits took each step, and who dropped off where. */
+  funnel?: FunnelStep[]
+}
+
+export interface FunnelStep {
+  name: string
+  /** Visits that took this step (and every one before it). */
+  sessions: number
+  /** sessions ÷ sessions of the step before; the first step against all visits. */
+  conversion: number | null
+  /** Visits that took the step before but not this one; for the first step, visits that never started the funnel. */
+  dropped: number
+  /** Median time from the step before (the first step: from the start of the visit). */
+  medianMs: number | null
+  /** Recent visits that stopped right before this step — the ones to replay. */
+  droppedVisits: { session: string; startMs: number; version: string | null }[]
 }
 
 export interface GoalResult {
@@ -148,12 +168,31 @@ export function conditionMatches(c: GoalCondition, event: SessionEvents['events'
 
 type SessionEvent = SessionEvents['events'][number]
 
+/**
+ * How far a visit went through a funnel: the event that took each step, in order. A step counts only after the one
+ * before it (Metrica: "if any condition isn't met, all subsequent steps won't be completed"); events in between — other
+ * pages, other actions, a repeat of an earlier step — do not break the sequence. One event takes one step at most.
+ */
+export function stepsTaken(goal: Extract<Goal, { kind: 'steps' }>, session: SessionEvents): SessionEvent[] {
+  const taken: SessionEvent[] = []
+  for (const event of session.events) {
+    if (taken.length === goal.steps.length) break
+    if (goal.steps[taken.length].conditions.some((c) => conditionMatches(c, event))) taken.push(event)
+  }
+  return taken
+}
+
 /** The events of this session that reached the goal — repeats within REPEAT_MS are one reach. */
 export function reachEvents(goal: Goal, session: SessionEvents): SessionEvent[] {
   if (goal.kind === 'depth') {
     let views = 0
     for (const event of session.events) if (event.pageView && ++views === goal.depth) return [event]
     return []
+  }
+  if (goal.kind === 'steps') {
+    // A funnel is reached once, by the event that took its last step.
+    const taken = stepsTaken(goal, session)
+    return taken.length === goal.steps.length ? [taken.at(-1)!] : []
   }
   const reached: SessionEvent[] = []
   for (const event of session.events) {
@@ -297,6 +336,7 @@ export class SemanticGoals {
       byPage: [...byPage].map(([route, reaches]) => ({ route, reaches })).sort((a, b) => b.reaches - a.reaches || a.route.localeCompare(b.route)).slice(0, 20),
       // Converted visits first, newest first: the ones worth replaying.
       visits: visits.sort((a, b) => Number(b.reached) - Number(a.reached) || b.startMs - a.startMs).slice(0, 50),
+      ...(goal.kind === 'steps' ? { funnel: funnelOf(goal, current) } : {}),
     }
   }
 
@@ -395,4 +435,31 @@ function resultOf(goal: Goal, current: SessionEvents[], before: SessionEvents[],
     previous: { sessions: was.sessions, convertedSessions: was.convertedSessions, conversion: rate(was.convertedSessions, was.sessions) },
     series, state: now.sessions ? 'ready' : 'empty',
   }
+}
+
+const median = (values: number[]) => {
+  if (!values.length) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const middle = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2)
+}
+
+/** The funnel report: per step, who got there, who dropped off just before it, and how long the step took. */
+export function funnelOf(goal: Extract<Goal, { kind: 'steps' }>, sessions: SessionEvents[]): FunnelStep[] {
+  const progress = sessions.map((session) => ({ session, taken: stepsTaken(goal, session) }))
+  return goal.steps.map((step, k) => {
+    const reached = progress.filter((p) => p.taken.length > k)
+    const before = k === 0 ? progress : progress.filter((p) => p.taken.length > k - 1)
+    const stopped = before.filter((p) => p.taken.length === k)
+    const times = reached.map((p) => p.taken[k].timestamp - (k === 0 ? p.session.startMs : p.taken[k - 1].timestamp))
+    return {
+      name: step.name,
+      sessions: reached.length,
+      conversion: rate(reached.length, before.length),
+      dropped: stopped.length,
+      medianMs: median(times),
+      droppedVisits: stopped.map((p) => ({ session: p.session.session, startMs: p.session.startMs, version: p.session.version }))
+        .sort((a, b) => b.startMs - a.startMs).slice(0, 10),
+    }
+  })
 }

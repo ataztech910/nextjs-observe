@@ -291,3 +291,29 @@ describe('goal blocks', () => {
     await expect(fetchSource({ kind: 'goals', app: 'site', window: '1h' }, { storage: new MemoryStorage(), now: Date.now })).rejects.toThrow('--semantic-db')
   })
 })
+
+describe('funnel blocks', () => {
+  it('show visits per step, and refuse a goal that is not a funnel', async () => {
+    const { SemanticStore } = await import('../src/collector/semantic.js')
+    const semantic = new SemanticStore(':memory:')
+    const now = Date.now()
+    const step = (session: string, i: number, at: number, route: string, action?: string) => semantic.append(JSON.stringify({
+      schema: 'next-observer/semantic-checkpoint@1', app: 'site', sessionId: session, id: `${session}-${i}`, previousId: i > 1 ? `${session}-${i - 1}` : null,
+      sequence: i, timestamp: at, reason: i === 1 ? 'initial' : action ? 'action' : 'navigation', state: { route, components: [] }, ...(action ? { action: { type: action } } : {}),
+    }))
+    step('a', 1, now - 10 * MIN, '/p'); step('a', 2, now - 9 * MIN, '/p', 'buy')
+    step('b', 1, now - 5 * MIN, '/p')
+    const funnel = semantic.goals.create({ app: 'site', kind: 'steps', name: 'Buy', steps: [{ name: 'Product', conditions: [{ on: 'route', op: 'equals', value: '/p' }] }, { name: 'Bought', conditions: [{ on: 'event', op: 'equals', value: 'buy' }] }] })
+    const single = semantic.goals.create({ app: 'site', kind: 'event', name: 'Bought', conditions: [{ on: 'event', op: 'equals', value: 'buy' }] })
+    const ctx = { storage: new MemoryStorage(), now: () => now, goals: semantic.goals }
+    expect(await fetchSource({ kind: 'funnel', goalId: funnel.id, window: '1h' }, ctx)).toEqual({
+      kind: 'funnel', goalId: funnel.id, name: 'Buy', visits: 2, steps: [
+        { name: 'Product', sessions: 2, conversion: 1, dropped: 0, medianMs: 0 },
+        { name: 'Bought', sessions: 1, conversion: 0.5, dropped: 1, medianMs: 60_000 },
+      ],
+    })
+    await expect(fetchSource({ kind: 'funnel', goalId: single.id, window: '1h' }, ctx)).rejects.toThrow('is not a funnel')
+    expect(makeBlock({ title: 'Buy', source: { kind: 'funnel', goalId: funnel.id, window: '7d' } }, [], 'b-1')).toMatchObject({ view: 'funnel', layout: { w: 6, h: 5 } })
+    semantic.close()
+  })
+})

@@ -68,6 +68,14 @@ export function seedDemoSessions(semantic: SemanticStore, now: number = Date.now
     semantic.goals.create({ app: DEMO_APP, kind: 'page', name: 'Viewed a product', conditions: [{ on: 'route', op: 'starts', value: '/products/' }] })
     semantic.goals.create({ app: DEMO_APP, kind: 'event', name: 'Added to cart', conditions: [{ on: 'event', op: 'equals', value: 'cart.add' }] })
     semantic.goals.create({ app: DEMO_APP, kind: 'event', name: 'Paid', conditions: [{ on: 'event', op: 'equals', value: 'checkout.paid' }] })
+    semantic.goals.create({
+      app: DEMO_APP, kind: 'steps', name: 'Purchase funnel', steps: [
+        { name: 'Viewed a product', conditions: [{ on: 'route', op: 'starts', value: '/products/' }] },
+        { name: 'Added to cart', conditions: [{ on: 'event', op: 'equals', value: 'cart.add' }] },
+        { name: 'Opened checkout', conditions: [{ on: 'route', op: 'equals', value: '/checkout' }] },
+        { name: 'Paid', conditions: [{ on: 'event', op: 'equals', value: 'checkout.paid' }] },
+      ],
+    })
   }
   return visits
 }

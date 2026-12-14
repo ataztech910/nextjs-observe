@@ -12,6 +12,7 @@ export const KIND_LABEL: Record<GoalInput['kind'], string> = {
   page: 'Page view',
   depth: 'Page depth',
   any: 'Any of these',
+  steps: 'Funnel',
 }
 
 const OP_WORDS: Record<GoalCondition['op'], string> = { equals: 'is', contains: 'contains', starts: 'starts with', regex: 'matches' }
@@ -25,8 +26,9 @@ export function conditionWords(c: GoalCondition): string {
 }
 
 /** What reaches the goal, in one line. */
-export function goalWords(goal: Pick<Goal, 'kind'> & Partial<Pick<Goal & { kind: 'depth' }, 'depth'>> & { conditions?: GoalCondition[] }): string {
+export function goalWords(goal: Pick<Goal, 'kind'> & Partial<Pick<Goal & { kind: 'depth' }, 'depth'>> & { conditions?: GoalCondition[]; steps?: { name: string }[] }): string {
   if (goal.kind === 'depth') return `${goal.depth} pages or more in a visit`
+  if (goal.kind === 'steps') return (goal.steps ?? []).map((s) => s.name).join(' → ')
   return (goal.conditions ?? []).map(conditionWords).join(' or ')
 }
 

@@ -171,7 +171,7 @@ describe('demo visits for --demo --semantic-db', () => {
     const now = Date.now()
     expect(seedDemoSessions(store, now)).toBe(360)
     expect(seedDemoSessions(store, now)).toBe(0)
-    expect(store.goals.list('shop').map((g) => g.name).sort()).toEqual(['Added to cart', 'Paid', 'Viewed a product'])
+    expect(store.goals.list('shop').map((g) => g.name).sort()).toEqual(['Added to cart', 'Paid', 'Purchase funnel', 'Viewed a product'])
     const paid = (fromMs: number, toMs: number) => store!.goals.conversions('shop', fromMs, toMs, 86_400_000).find((g) => g.name === 'Paid')!
     const v1 = paid(now - 7 * 86_400_000, now - 2 * 86_400_000)
     const v2 = paid(now - 2 * 86_400_000, now)
@@ -228,5 +228,67 @@ describe('one goal up close', () => {
     ])
     expect(detail.visits[0]).toMatchObject({ entry: '/', pages: 2, version: 'v2', firstReachMs: T0 + 9000 })
     expect(() => store!.goals.detail('0123456789abcdef', T0, T0 + HOUR, HOUR)).toThrow('goal not found')
+  })
+})
+
+describe('funnels', () => {
+  const funnel = {
+    kind: 'steps', name: 'Market to venue', steps: [
+      { name: 'Opened a market', conditions: [{ on: 'route', op: 'starts', value: '/markets/' }] },
+      { name: 'Watched it', conditions: [{ on: 'event', op: 'equals', value: 'market.watch' }] },
+      { name: 'Went to a venue', conditions: [{ on: 'event', op: 'equals', value: 'market.open-venue' }] },
+    ],
+  }
+  const watch = { type: 'market.watch' }
+  const venue = { type: 'market.open-venue' }
+
+  function seededFunnel() {
+    store = new SemanticStore(':memory:')
+    // all three steps, with other pages and actions in between: reached
+    visit(store, 'full', [{ at: T0 + 1000, route: '/' }, { at: T0 + 11_000, route: '/markets/a' }, { at: T0 + 12_000, route: '/markets/a', action: { type: 'market.share' } }, { at: T0 + 41_000, route: '/markets/a', action: watch }, { at: T0 + 101_000, route: '/markets/a', action: venue }], { version: 'v1' })
+    // steps 1 and 2, then gone
+    visit(store, 'two', [{ at: T0 + 2000, route: '/markets/b' }, { at: T0 + 22_000, route: '/markets/b', action: watch }], { version: 'v2' })
+    // went to a venue without watching first: step 2 skipped, so step 3 does not count
+    visit(store, 'skipped', [{ at: T0 + 3000, route: '/markets/c' }, { at: T0 + 5000, route: '/markets/c', action: venue }], { version: 'v2' })
+    // watched before opening any market: the watch does not count as step 2 (the order matters)
+    visit(store, 'early', [{ at: T0 + 4000, route: '/', action: watch, reason: 'action' }, { at: T0 + 6000, route: '/markets/d' }], { version: 'v2' })
+    // never opened a market
+    visit(store, 'none', [{ at: T0 + 5000, route: '/' }], { version: 'v2' })
+    return store
+  }
+
+  it('counts a funnel step by step: in order, in one visit, with anything in between', () => {
+    const s = seededFunnel()
+    const g = goal(s, funnel)
+    const detail = s.goals.detail(g.id, T0, T0 + HOUR, HOUR)
+    expect(detail.result).toMatchObject({ sessions: 5, convertedSessions: 1, reaches: 1 })
+    expect(detail.funnel!.map(({ droppedVisits, ...step }) => step)).toEqual([
+      // Into the visit: 10 s, 0, 0 and 2 s — the median of four is the mean of the middle two.
+      { name: 'Opened a market', sessions: 4, conversion: 0.8, dropped: 1, medianMs: 1000 },
+      { name: 'Watched it', sessions: 2, conversion: 0.5, dropped: 2, medianMs: 25_000 },
+      { name: 'Went to a venue', sessions: 1, conversion: 0.5, dropped: 1, medianMs: 60_000 },
+    ])
+    expect(detail.funnel![1].droppedVisits.map((v) => v.session)).toEqual(['early', 'skipped'])
+    expect(detail.funnel![2].droppedVisits).toEqual([{ session: 'two', startMs: T0 + 2000, version: 'v2' }])
+    expect(detail.funnel![0].droppedVisits.map((v) => v.session)).toEqual(['none'])
+  })
+
+  it('takes one step per event, and reaches the funnel once, by its last step', async () => {
+    const { stepsTaken } = await import('../src/collector/semantic-goals.js')
+    store = new SemanticStore(':memory:')
+    const twice = { kind: 'steps', name: 'Twice', steps: [{ name: 'A', conditions: [{ on: 'event', op: 'equals', value: 'x' }] }, { name: 'B', conditions: [{ on: 'event', op: 'equals', value: 'x' }] }] }
+    visit(store, 's', [{ at: T0 + 1, route: '/' }, { at: T0 + 2000, route: '/', action: { type: 'x' } }, { at: T0 + 4000, route: '/', action: { type: 'x' } }, { at: T0 + 6000, route: '/', action: { type: 'x' } }])
+    const g = goal(store, twice)
+    const [session] = store.goals.sessions(APP, T0, T0 + HOUR)
+    expect(stepsTaken(g as never, session).map((e) => e.timestamp)).toEqual([T0 + 2000, T0 + 4000])
+    expect(report(store)[0]).toMatchObject({ convertedSessions: 1, reaches: 1 })
+  })
+
+  it('needs 2 to 5 steps', () => {
+    store = new SemanticStore(':memory:')
+    const step = { name: 'S', conditions: [{ on: 'route', op: 'equals', value: '/' }] }
+    expect(() => goal(store!, { kind: 'steps', name: 'one', steps: [step] })).toThrow(expect.objectContaining({ status: 400 }))
+    expect(() => goal(store!, { kind: 'steps', name: 'six', steps: Array(6).fill(step) })).toThrow(expect.objectContaining({ status: 400 }))
+    expect(goal(store, { kind: 'steps', name: 'five', steps: Array(5).fill(step) }).kind).toBe('steps')
   })
 })

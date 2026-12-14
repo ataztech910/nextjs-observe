@@ -30,11 +30,13 @@ export const sourceSchema = z.discriminatedUnion('kind', [
   // Product goals (src/collector/semantic-goals.ts): one goal's number, or the Conversions report of an application.
   z.strictObject({ kind: z.literal('goal'), goalId: z.string().regex(/^[0-9a-f]{16}$/), window: windowKey, metric: z.enum(['conversion', 'reaches', 'converted', 'visits']).default('conversion') }),
   z.strictObject({ kind: z.literal('goals'), app: name, window: windowKey }),
+  // A funnel goal (kind "steps"): how many visits took each step, and the drop-off.
+  z.strictObject({ kind: z.literal('funnel'), goalId: z.string().regex(/^[0-9a-f]{16}$/), window: windowKey }),
 ])
 export type Source = z.infer<typeof sourceSchema>
 export type SourceKind = Source['kind']
 
-export const VIEWS = ['stat', 'table', 'list', 'status', 'text'] as const
+export const VIEWS = ['stat', 'table', 'list', 'status', 'text', 'funnel'] as const
 export type View = (typeof VIEWS)[number]
 
 /** Which views can show which source; the first one is the default. */
@@ -49,6 +51,7 @@ export const SOURCE_VIEWS: Record<SourceKind, readonly View[]> = {
   note: ['text'],
   goal: ['stat'],
   goals: ['table'],
+  funnel: ['funnel'],
 }
 
 const SIZES = ['S', 'M', 'L', 'XL'] as const
@@ -120,6 +123,7 @@ export const DEFAULT_SIZE: Record<View, { w: number; h: number }> = {
   list: { w: 6, h: 5 },
   status: { w: 6, h: 3 },
   text: { w: 4, h: 2 },
+  funnel: { w: 6, h: 5 },
 }
 
 /** First free place, left to right, top to bottom, for a block of this size. */

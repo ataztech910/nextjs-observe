@@ -4,7 +4,7 @@ import type { CheckStatus } from '../checks/types.js'
 import type { StorageAdapter, TraceSummary } from '../collector/types.js'
 import { nameMatches } from '../collector/span-aggregates.js'
 import { createAgentQueries } from '../debug/queries.js'
-import type { SemanticGoals } from '../collector/semantic-goals.js'
+import type { FunnelStep, SemanticGoals } from '../collector/semantic-goals.js'
 import { BoardError, windowMinutes, type Source } from './spec.js'
 
 export interface SourceContext {
@@ -31,6 +31,7 @@ export type BlockData =
   | { kind: 'services'; rows: { name: string; versions: string[]; spanCount: number; lastSeenMs: number; silent: boolean }[] }
   | { kind: 'note'; text: string }
   | { kind: 'goal'; goalId: string; name: string; metric: Extract<Source, { kind: 'goal' }>['metric']; unit: 'ratio' | 'count'; value: number | null; previous: number | null; visits: number; previousVisits: number }
+  | { kind: 'funnel'; goalId: string; name: string; visits: number; steps: Omit<FunnelStep, 'droppedVisits'>[] }
   | { kind: 'goals'; rows: { goalId: string; name: string; conversion: number | null; previous: number | null; previousSessions: number; convertedSessions: number; sessions: number; reaches: number }[] }
 
 type VersionCell = { version: string; count: number; p50Ms: number; p95Ms: number; errorRate: number }
@@ -126,6 +127,13 @@ export async function fetchSource(source: Source, ctx: SourceContext): Promise<B
       const pick = { conversion: [result.conversion, result.previous.conversion], reaches: [result.reaches, null], converted: [result.convertedSessions, result.previous.convertedSessions], visits: [result.sessions, result.previous.sessions] } as const
       const [value, previous] = pick[source.metric]
       return { kind: 'goal', goalId: goal.id, name: goal.name, metric: source.metric, unit: source.metric === 'conversion' ? 'ratio' : 'count', value, previous, visits: result.sessions, previousVisits: result.previous.sessions }
+    }
+    case 'funnel': {
+      if (!ctx.goals) throw new BoardError(503, 'goals count recorded sessions: start the observer with --semantic-db')
+      const windowMs = windowMinutes(source.window) * 60_000
+      const { goal, result, funnel } = ctx.goals.detail(source.goalId, nowMs - windowMs, nowMs, windowMs)
+      if (!funnel) throw new BoardError(400, `“${goal.name}” is not a funnel: show it as a goal number instead`)
+      return { kind: 'funnel', goalId: goal.id, name: goal.name, visits: result.sessions, steps: funnel.map(({ droppedVisits: _, ...step }) => step) }
     }
     case 'goals': {
       if (!ctx.goals) throw new BoardError(503, 'goals count recorded sessions: start the observer with --semantic-db')
