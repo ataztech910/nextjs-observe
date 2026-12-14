@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { checkpointId, createSemanticRecorder, semanticJson, type SemanticCheckpoint } from '../src/semantic.js'
+import { browserTraceContext, checkpointId, createSemanticRecorder, semanticJson, type SemanticCheckpoint } from '../src/semantic.js'
 
 describe('semantic recorder', () => {
   const snapshot = { reason: 'initial' as const, state: { route: '/', components: [{ id: 'one', type: 'table' }, { id: 'two', type: 'table' }] } }
@@ -71,5 +71,63 @@ describe('checkpoint ids on plain http', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+})
+
+describe('browser trace context', () => {
+  const page = () => {
+    const sent: { url: string; traceparent: string | null; other: string | null }[] = []
+    const target = {
+      location: { href: 'https://shop.test/checkout', origin: 'https://shop.test' },
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+        sent.push({ url: input instanceof Request ? input.url : String(input), traceparent: headers.get('traceparent'), other: headers.get('x-other') })
+        return new Response('{}')
+      }) as typeof fetch,
+    }
+    return { target, sent }
+  }
+  const traceOf = (traceparent: string | null) => traceparent?.split('-')[1]
+
+  it('gives every checkpoint a trace that the page\'s own requests carry until the next one', async () => {
+    const { target, sent } = page()
+    const context = browserTraceContext({ target })
+    const recorder = createSemanticRecorder({ app: 'shop', sessionId: 's', publish: async (body) => JSON.parse(body), traceContext: context })
+    await target.fetch('/api/products')
+    const first = await recorder.checkpoint({ reason: 'initial', state: { route: '/checkout', components: [] } })
+    await target.fetch('/api/pay', { method: 'POST', headers: { 'x-other': 'kept' } })
+    const second = await recorder.checkpoint({ reason: 'action', action: { type: 'paid' }, state: { route: '/checkout', components: [] } })
+    await target.fetch(new Request('https://shop.test/orders', { headers: { 'x-other': 'from the request' } }))
+    expect(first?.traceId).toMatch(/^[0-9a-f]{32}$/)
+    // Before the first checkpoint and after it: one trace — the first checkpoint takes the trace already in use.
+    expect(traceOf(sent[0].traceparent)).toBe(first?.traceId)
+    expect(traceOf(sent[1].traceparent)).toBe(first?.traceId)
+    expect(sent[1].other).toBe('kept')
+    // A new checkpoint, a new trace for what follows.
+    expect(second?.traceId).not.toBe(first?.traceId)
+    expect(traceOf(sent[2].traceparent)).toBe(second?.traceId)
+    expect(sent[2].other).toBe('from the request')
+    expect(sent.map((s) => s.traceparent)).toEqual(sent.map((s) => expect.stringMatching(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/)))
+    // Each request is its own span of that trace.
+    expect(new Set(sent.map((s) => s.traceparent!.split('-')[2])).size).toBe(3)
+    // By default only the page's own origin: a third party never sees the trace.
+    await target.fetch('https://fonts.test/inter.woff2')
+    expect(sent.at(-1)).toMatchObject({ url: 'https://fonts.test/inter.woff2', traceparent: null })
+    context.stop()
+  })
+
+  it('leaves other origins, excluded paths and a traceparent already set alone, and puts fetch back on stop', async () => {
+    const { target, sent } = page()
+    const original = target.fetch
+    const context = browserTraceContext({ target, include: (url) => url.origin === 'https://shop.test' && !url.pathname.startsWith('/api/observer/') })
+    await target.fetch('https://supabase.test/rest')
+    await target.fetch('/api/observer/sessions', { method: 'POST' })
+    await target.fetch('/api/x', { headers: { traceparent: '00-' + 'a'.repeat(32) + '-' + 'b'.repeat(16) + '-01' } })
+    expect(sent.map((s) => s.traceparent)).toEqual([null, null, '00-' + 'a'.repeat(32) + '-' + 'b'.repeat(16) + '-01'])
+    context.stop()
+    expect(target.fetch).toBe(original)
+    // A recorder without a context still records, without a trace id.
+    const recorder = createSemanticRecorder({ app: 'shop', sessionId: 's', publish: async (body) => JSON.parse(body) })
+    expect((await recorder.checkpoint({ reason: 'initial', state: { route: '/', components: [] } }))?.traceId).toBeUndefined()
   })
 })

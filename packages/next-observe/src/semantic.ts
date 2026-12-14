@@ -117,6 +117,8 @@ export function createSemanticRecorder(options: {
   publish: Publish
   latest?: SemanticCheckpoint
   serializeState?: (state: SemanticState) => SemanticState
+  /** In a browser without OpenTelemetry: gives each checkpoint a trace id that the page's requests then carry (browserTraceContext). */
+  traceContext?: Pick<BrowserTraceContext, 'next'>
 }) {
   let latest = options.latest
   let signature = latest ? JSON.stringify(semanticJson(latest.state)) : undefined
@@ -151,7 +153,7 @@ export function createSemanticRecorder(options: {
         id: checkpointId(),
         previousId: latest?.id ?? null,
         sequence: (latest?.sequence ?? 0) + 1,
-        traceId: input.traceId ?? trace.getActiveSpan()?.spanContext().traceId,
+        traceId: input.traceId ?? trace.getActiveSpan()?.spanContext().traceId ?? options.traceContext?.next(),
       }))
       if (new TextEncoder().encode(body).length > MAX_CHECKPOINT_BYTES) throw new Error('Semantic checkpoint exceeds 64 KiB')
       pending = { body, signature: nextSignature }
@@ -166,4 +168,65 @@ export async function loadSemanticCheckpoint(url: string, fetcher: typeof fetch 
   const value = await response.json() as SemanticCheckpoint
   if (value?.schema !== SEMANTIC_SCHEMA) throw new Error('Unsupported semantic checkpoint schema')
   return value
+}
+
+const hex = (bytes: Uint8Array) => [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+
+export interface BrowserTraceContext {
+  /** The trace the page's requests join now. */
+  traceId(): string
+  /** The trace id for a new checkpoint: from it on, requests join that one (the first checkpoint takes the trace already in use). */
+  next(): string
+  /** Puts the page's fetch back. */
+  stop(): void
+}
+
+/**
+ * Joins what the server does to what the visitor does, in a browser without OpenTelemetry. Every checkpoint gets a trace
+ * id of its own, and until the next checkpoint the page's requests to its own server carry it in a W3C `traceparent` —
+ * the server's spans join that trace, so the observer can put a goal next to the requests of the visits that reached
+ * it, or dropped off. Requests after a checkpoint belong to it: a visitor who stopped on the checkout page has no later
+ * checkpoint, and the failing payment request must not be lost. A request that already carries a `traceparent` (a test
+ * run's) keeps it. Only requests `include` accepts get one — by default the page's own origin, never a third party.
+ */
+export function browserTraceContext(options: {
+  include?: (url: URL) => boolean
+  /** Where fetch and location live; the page (globalThis) unless a test says otherwise. */
+  target?: { fetch: typeof fetch; location?: { href: string; origin: string } }
+  random?: Pick<Crypto, 'getRandomValues'>
+} = {}): BrowserTraceContext {
+  const target = options.target ?? (globalThis as unknown as { fetch: typeof fetch; location?: { href: string; origin: string } })
+  const random = options.random ?? crypto
+  const id = (bytes: number) => hex(random.getRandomValues(new Uint8Array(bytes)))
+  const location = target.location
+  const include = options.include ?? ((url: URL) => url.origin === location?.origin)
+  const original = target.fetch
+  let current = id(16)
+  let taken = false
+  const traced: typeof fetch = function (this: unknown, input, init) {
+    try {
+      const url = new URL(input instanceof Request ? input.url : String(input), location?.href)
+      if (include(url)) {
+        // fetch(request, { headers }) replaces the request's headers: start from the ones that would be sent.
+        const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+        if (!headers.has('traceparent')) {
+          headers.set('traceparent', `00-${current}-${id(8)}-01`)
+          return original.call(this, input, { ...init, headers })
+        }
+      }
+    } catch { /* a URL fetch itself would reject: leave it to fetch */ }
+    return original.call(this, input, init)
+  }
+  target.fetch = traced
+  return {
+    traceId: () => current,
+    next() {
+      if (taken) current = id(16)
+      taken = true
+      return current
+    },
+    stop() {
+      if (target.fetch === traced) target.fetch = original
+    },
+  }
 }
