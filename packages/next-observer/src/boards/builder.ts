@@ -40,6 +40,7 @@ export const CATALOG = `Sources (source.kind) — every block has exactly one:
 - series {operation (exact name), service?, window, metric: p50|p95|count|errorRate, byVersion?} — one operation over time; byVersion draws one line per version that served calls in the window (a bucket without calls is a gap, not zero). Views: line, bar (typical size 6×4).
 - trend {goalId, window, metric: conversion|converted|visits} — a goal over time (conversion has no point for a bucket without visits). Views: line, bar.
 - funnel {goalId (a goal of kind steps), window} — visits per step of a funnel and the drop-off between steps. Views: funnel (typical size 6×5).
+- cohorts {goalId, window} — a goal next to the server traces of its visits: conversion of visits that met a failure (before reaching the goal) against those that did not and those without trace data, plus conversion by app version with the p95 and failure rate of those visits' requests. A link, not proof of a cause. Views: table (typical size 6×5). Empty (all "no trace data") when the app's checkpoints carry no trace ids.
 window is one of ${Object.keys(WINDOWS).join(', ')} (always "the last …"; nothing older than 14 days exists).
 `
 
@@ -76,6 +77,7 @@ export function previewOf(data: BlockData): unknown {
     case 'series':
     case 'trend': return { lines: data.lines.map((l) => ({ name: l.name, points: l.points.length, last: l.points.at(-1)?.v ?? null })), unit: data.unit }
     case 'goals': return { rows: data.rows.length, goals: data.rows.slice(0, 20).map((r) => ({ name: r.name, conversion: r.conversion, visits: r.sessions })) }
+    case 'cohorts': return { name: data.name, visits: data.visits, cohorts: data.cohorts.map((c) => ({ cohort: c.cohort, visits: c.sessions, conversion: c.conversion })), versions: data.byVersion.map((v) => ({ version: v.version, conversion: v.conversion, p95Ms: v.p95Ms, errorRate: v.errorRate })) }
   }
 }
 

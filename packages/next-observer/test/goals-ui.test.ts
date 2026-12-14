@@ -37,3 +37,13 @@ describe('a funnel step, in words', () => {
     expect(stepTime(41_580, false)).toBe('median 41.58s from the step before')
   })
 })
+
+describe('traced share', () => {
+  it('is the share of visits with any trace found: 0 when the app sends no trace ids', async () => {
+    const { tracedShare } = await import('../ui/src/lib/goals.js')
+    const c = (errors: number, clean: number, unknown: number) => [{ cohort: 'errors' as const, sessions: errors, convertedSessions: 0, conversion: null }, { cohort: 'clean' as const, sessions: clean, convertedSessions: 0, conversion: null }, { cohort: 'unknown' as const, sessions: unknown, convertedSessions: 0, conversion: null }]
+    expect(tracedShare(c(1, 2, 1))).toBe(0.75)
+    expect(tracedShare(c(0, 0, 5))).toBe(0)
+    expect(tracedShare(c(0, 0, 0))).toBe(0)
+  })
+})

@@ -8,6 +8,7 @@ import { Card } from '@/components/ui/card'
 import { conversionChange, goalWords, KIND_LABEL, percent, PERIODS, type PeriodKey } from '@/lib/goals'
 import { GoalForm } from '@/pages/goals-page'
 import { FunnelView } from '@/components/goals/funnel-view'
+import { GoalTracesView } from '@/components/goals/goal-traces-view'
 import { cn } from '@/lib/utils'
 
 const goalRoute = getRouteApi('/goals/$goalId')
@@ -84,6 +85,8 @@ export function GoalPage({ goalId }: { goalId: string }) {
           )}
         </Card>
       </div>
+
+      <GoalTracesView goalId={goalId} range={range} />
 
       <Card className="gap-2 px-4 py-4">
         <h2 className="text-sm font-medium">Visits <span className="font-normal text-muted-foreground">— the ones that reached it first; open one to replay what the person did</span></h2>

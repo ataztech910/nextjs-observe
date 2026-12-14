@@ -107,9 +107,18 @@ by entry page, where it is reached, and the visits behind it, each one link away
 on boards too (a goal's number, the Conversions table), and the board chat creates them: it reads which routes, events
 and payload values the app really records first. A **funnel** is a goal of 2–5 steps that must happen in this order in one visit (anything in between is fine): its
 page shows how many visits took each step, the conversion from the step before, the drop-off with the visits that
-stopped there (each a replay away) and how long each step took; on a board it is a funnel block. The link to traces
-follows (docs/specs/product-analytics.md).
-`--demo` with `--semantic-db` adds a week of shop visits and three goals.
+stopped there (each a replay away) and how long each step took; on a board it is a funnel block.
+
+**Next to the traces** — what Metrica cannot show. Each checkpoint names the trace it was recorded in (`traceId`), so a
+goal's page joins its visits to the server's spans: conversion by app version next to the p95 and failure rate of those
+visits' requests; visits that **met a failure** (an error status or a 5xx, before reaching the goal — a failure after
+it cannot have kept the visit from converting) against those that did not and those with no trace data, each visit in
+exactly one; and for a funnel, per step, the most common failures (with their cause, the deepest failing span) and the
+slowest requests of the visits that dropped off there, next to the same requests in the visits that went on. A link, not
+proof of a cause — the page says so. On a board it is a cohorts block. It needs checkpoints with trace ids: a page whose
+requests to its own server carry a `traceparent` gives each checkpoint the trace of what the server did meanwhile;
+without them every visit is "no trace data" and the page says how to fix it. The newest 1,000 visits of the period are read.
+`--demo` with `--semantic-db` adds a week of shop visits with their traces, and four goals.
 
 **One operation up close** — its latency distribution, and a note when the calls fall into two clearly separate speeds
 (a fast and a slow path, or the version before and after a deployment).

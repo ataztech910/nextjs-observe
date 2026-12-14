@@ -38,6 +38,8 @@ export const sourceSchema = z.discriminatedUnion('kind', [
   // Over time: one operation (a line per version when asked), or a goal.
   z.strictObject({ kind: z.literal('series'), service, operation: name, window: windowKey, metric: z.enum(['p50', 'p95', 'count', 'errorRate']).default('p95'), byVersion: z.boolean().optional() }),
   z.strictObject({ kind: z.literal('trend'), goalId: z.string().regex(/^[0-9a-f]{16}$/), window: windowKey, metric: z.enum(['conversion', 'converted', 'visits']).default('conversion') }),
+  // A goal next to the traces of its visits: cohorts by failures met, and conversion by version with p95 and failures.
+  z.strictObject({ kind: z.literal('cohorts'), goalId: z.string().regex(/^[0-9a-f]{16}$/), window: windowKey }),
 ])
 export type Source = z.infer<typeof sourceSchema>
 export type SourceKind = Source['kind']
@@ -60,6 +62,7 @@ export const SOURCE_VIEWS: Record<SourceKind, readonly View[]> = {
   funnel: ['funnel'],
   series: ['line', 'bar'],
   trend: ['line', 'bar'],
+  cohorts: ['table'],
 }
 
 const SIZES = ['S', 'M', 'L', 'XL'] as const

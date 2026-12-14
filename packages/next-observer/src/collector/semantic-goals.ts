@@ -91,7 +91,8 @@ export interface SessionEvents {
   browser: string | null
   /** The application's version when the visit started (appVersion of its first checkpoint). */
   version: string | null
-  events: { timestamp: number; pageView: boolean; route: string; action: string | null; payload: unknown }[]
+  /** traceId: the trace the checkpoint was recorded in — the bridge to the server's spans (null when the app sent none). */
+  events: { timestamp: number; pageView: boolean; route: string; action: string | null; payload: unknown; traceId: string | null }[]
 }
 
 /** The goal page: the report row, broken down, and the visits behind it. */
@@ -279,7 +280,8 @@ export class SemanticGoals {
       )
       SELECT c.session, started.start, c.timestamp, browser.browser, json_extract(c.body, '$.appVersion') AS version,
         json_extract(c.body, '$.reason') AS reason, json_extract(c.body, '$.state.route') AS route,
-        json_extract(c.body, '$.action.type') AS action, json_extract(c.body, '$.action.payload') AS payload
+        json_extract(c.body, '$.action.type') AS action, json_extract(c.body, '$.action.payload') AS payload,
+        json_extract(c.body, '$.traceId') AS traceId
       FROM semantic_checkpoints c JOIN started USING (session)
       LEFT JOIN semantic_session_browsers browser ON browser.app = c.app AND browser.session = c.session
       WHERE c.app = ? AND NOT EXISTS (SELECT 1 FROM semantic_session_sources origin WHERE origin.app = c.app AND origin.session = c.session)
@@ -292,7 +294,7 @@ export class SemanticGoals {
         sessions.push(current)
       }
       const payload = typeof row.payload === 'string' ? safeJson(row.payload) : row.payload
-      current.events.push({ timestamp: row.timestamp as number, pageView: row.reason === 'initial' || row.reason === 'navigation', route: row.route as string, action: (row.action as string | null) ?? null, payload })
+      current.events.push({ timestamp: row.timestamp as number, pageView: row.reason === 'initial' || row.reason === 'navigation', route: row.route as string, action: (row.action as string | null) ?? null, payload, traceId: typeof row.traceId === 'string' ? row.traceId : null })
     }
     return sessions
   }

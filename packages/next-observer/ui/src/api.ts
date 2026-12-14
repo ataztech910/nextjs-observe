@@ -16,12 +16,14 @@ import type { BlockData } from '../../src/boards/sources'
 import type { BoardMessage, HomeMode } from '../../src/boards/store'
 import type { FunnelStep, Goal, GoalDetail, GoalInput, GoalResult } from '../../src/collector/semantic-goals'
 import type { BoardTurnEvent } from '../../src/boards/builder'
+import type { GoalTraces, StepTraces } from '../../src/collector/goal-traces'
 
 export type { StoredTurn }
 export type { Anomaly, CheckResult, CheckRule, CheckRunStart, ChecksReport, CheckStatus, PlaywrightTestResult, Defect, Histogram, OperationDetails, Speed, Overview, Regression, RouteRow, ChatEvent, EvidenceCard, ProactiveEvent, VersionStats, NormalizedSpan, OperationStats, ServiceInfo, TraceSpan, TraceSummary }
 
 export type { HomeMode }
 export type { FunnelStep, Goal, GoalDetail, GoalInput, GoalResult }
+export type { GoalTraces, StepTraces }
 export interface ConversionsReport { app: string; fromMs: number; toMs: number; bucketMs: number; goals: GoalResult[] }
 export interface GoalCatalog { routes: { route: string; views: number; sessions: number }[]; events: { type: string; count: number; sessions: number; fields: string[]; values: Record<string, (string | number | boolean)[]> }[] }
 export type { Block, BlockData, Board, BoardMessage, BoardTurnEvent, NewBlock, View }
@@ -102,6 +104,7 @@ export const api = {
   goals: (app: string) => get<Goal[]>(`/api/analytics/goals${query({ app })}`),
   conversions: (app: string, fromMs: number, toMs: number) => get<ConversionsReport>(`/api/analytics/conversions${query({ app, fromMs, toMs })}`),
   goalDetail: (id: string, fromMs: number, toMs: number) => get<GoalDetail & { fromMs: number; toMs: number; bucketMs: number }>(`/api/analytics/goals/${id}${query({ fromMs, toMs })}`),
+  goalTraces: (id: string, fromMs: number, toMs: number) => get<GoalTraces & { fromMs: number; toMs: number }>(`/api/analytics/goals/${id}/traces${query({ fromMs, toMs })}`),
   goalCatalog: (app: string, fromMs: number, toMs: number) => get<GoalCatalog>(`/api/analytics/catalog${query({ app, fromMs, toMs })}`),
   createGoal: (goal: GoalInput) => post<Goal>('/api/analytics/goals', goal),
   changeGoal: (id: string, action: 'update' | 'archive' | 'restore' | 'delete', goal?: GoalInput) => post<Goal>(`/api/analytics/goals/${id}`, { action, ...(goal ? { goal } : {}) }),

@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { PerformanceReports, RunCapture, MemoryStorage, startCollector, type Collector, type CollectorOptions, type SqliteStorage, type StorageAdapter } from './collector/index.js'
+import { PerformanceReports, RunCapture, MemoryStorage, startCollector, type Collector, type CollectorOptions, type NormalizedSpan, type SqliteStorage, type StorageAdapter } from './collector/index.js'
 import { seedDemo, startLiveDemo } from './debug/demo.js'
 import { Boards, MemoryBoardStore, type BoardStore } from './boards/store.js'
 import { detectPackageManager, init, installArgs, type InitChange, type PackageManager } from './init.js'
@@ -375,9 +375,11 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
   const line = lines.join('\n')
   const taskWorkflow = args.semanticDb && deps.env.OBSERVE_TASK_WORKER_KEY ? (await import('./tasks/worker.js')).taskWorkflowConfig(deps.env) : undefined
   const semantic = args.semanticDb ? new (await import('./collector/semantic.js')).SemanticStore(args.semanticDb) : undefined
-  // --demo with Semantic: a week of shop visits and three goals, so Goals has something to count.
+  // --demo with Semantic: a week of shop visits with their server traces, and goals, so Goals has something to count.
   if (args.demo && semantic) {
-    const seeded = (await import('./debug/demo-sessions.js')).seedDemoSessions(semantic)
+    const visitSpans: NormalizedSpan[] = []
+    const seeded = (await import('./debug/demo-sessions.js')).seedDemoSessions(semantic, Date.now(), undefined, visitSpans)
+    if (visitSpans.length) await storage.insertSpans(visitSpans)
     if (seeded) deps.log(`  demo       ${seeded} shop visits over 7 days in Semantic, with goals — /goals`)
   }
   try {
