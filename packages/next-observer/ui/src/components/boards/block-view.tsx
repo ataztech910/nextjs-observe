@@ -8,6 +8,7 @@ import { renderInline } from '@/lib/inline-markdown'
 import { FunnelView } from '@/components/goals/funnel-view'
 import { ChartView } from '@/components/boards/chart'
 import { ACCENT, delta, effectiveSize, formatMs, formatValue, goalDelta, gridPlace, noteParts, statSize, textSize } from '@/lib/boards'
+import { COHORT_LABEL } from '@/lib/goals'
 import { cn } from '@/lib/utils'
 
 const pct = (n: number | null) => (n === null ? '—' : `${Math.round(n * 1000) / 10}%`)
@@ -91,6 +92,33 @@ function BlockBody({ block, data, size, accentText }: { block: Block; data: Bloc
     case 'series':
     case 'trend':
       return <ChartView data={data} bars={block.view === 'bar'} />
+    case 'cohorts': {
+      if (data.visits > 0 && data.cohorts.every((c) => c.cohort === 'unknown' || c.sessions === 0)) return <p className="text-sm text-muted-foreground">These visits have no trace data: their checkpoints carry no trace ids.</p>
+      return (
+        <div className="space-y-3">
+          <Table head={['Visits', 'Count', 'Conversion']} small={small}>
+            {data.cohorts.map((c) => (
+              <tr key={c.cohort} className="border-t">
+                <td className="truncate py-1 pr-2">{COHORT_LABEL[c.cohort]}</td>
+                <Num className="text-muted-foreground">{c.sessions}</Num>
+                <Num className={cn(c.cohort === 'errors' && 'text-destructive')}>{formatValue('ratio', c.conversion)}</Num>
+              </tr>
+            ))}
+          </Table>
+          <Table head={['Version', 'Conversion', 'p95', 'Failed']} small={small}>
+            {data.byVersion.map((v) => (
+              <tr key={v.version} className="border-t">
+                <td className="truncate py-1 pr-2 font-mono text-xs">{v.version}</td>
+                <Num>{formatValue('ratio', v.conversion)}</Num>
+                <Num>{v.p95Ms === null ? '—' : formatMs(v.p95Ms)}</Num>
+                <Num className={cn(v.errorRate && 'text-destructive')}>{formatValue('ratio', v.errorRate)}</Num>
+              </tr>
+            ))}
+          </Table>
+          <p className="text-xs text-muted-foreground">Failures met before reaching the goal; a link, not proof of a cause.</p>
+        </div>
+      )
+    }
     case 'goals':
       return empty(data.rows, 'No goals for this application yet.') ?? (
         <Table head={['Goal', 'Conversion', 'Change', 'Visits']} small={small}>

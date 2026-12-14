@@ -7,6 +7,7 @@ import { createAgentQueries } from '../debug/queries.js'
 import type { FunnelStep, SemanticGoals } from '../collector/semantic-goals.js'
 import { BoardError, SERIES_BUCKET_MS, windowMinutes, type Source } from './spec.js'
 import { operationSeries } from '../collector/span-aggregates.js'
+import { goalTraces, type GoalTraces } from '../collector/goal-traces.js'
 
 export interface SourceContext {
   storage: StorageAdapter
@@ -34,6 +35,7 @@ export type BlockData =
   | { kind: 'goal'; goalId: string; name: string; metric: Extract<Source, { kind: 'goal' }>['metric']; unit: 'ratio' | 'count'; value: number | null; previous: number | null; visits: number; previousVisits: number }
   | { kind: 'funnel'; goalId: string; name: string; visits: number; steps: Omit<FunnelStep, 'droppedVisits'>[] }
   | ({ kind: 'series' | 'trend' } & ChartData)
+  | { kind: 'cohorts'; goalId: string; name: string; visits: number; cohorts: GoalTraces['cohorts']; byVersion: GoalTraces['byVersion'] }
   | { kind: 'goals'; rows: { goalId: string; name: string; conversion: number | null; previous: number | null; previousSessions: number; convertedSessions: number; sessions: number; reaches: number }[] }
 
 /** Lines over time: one per version (or one), a point per bucket; a bucket without data has no point. */
@@ -145,6 +147,12 @@ export async function fetchSource(source: Source, ctx: SourceContext): Promise<B
       const { goal, result, funnel } = ctx.goals.detail(source.goalId, nowMs - windowMs, nowMs, windowMs)
       if (!funnel) throw new BoardError(400, `“${goal.name}” is not a funnel: show it as a goal number instead`)
       return { kind: 'funnel', goalId: goal.id, name: goal.name, visits: result.sessions, steps: funnel.map(({ droppedVisits: _, ...step }) => step) }
+    }
+    case 'cohorts': {
+      if (!ctx.goals) throw new BoardError(503, 'goals count recorded sessions: start the observer with --semantic-db')
+      const goal = ctx.goals.get(source.goalId)
+      const traced = await goalTraces(ctx.goals, ctx.storage, goal.id, nowMs - windowMinutes(source.window) * 60_000, nowMs)
+      return { kind: 'cohorts', goalId: goal.id, name: goal.name, visits: traced.examined, cohorts: traced.cohorts, byVersion: traced.byVersion }
     }
     case 'series': {
       const bucketMs = SERIES_BUCKET_MS[source.window]

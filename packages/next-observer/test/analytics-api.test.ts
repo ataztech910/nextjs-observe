@@ -82,3 +82,25 @@ describe('product analytics API', () => {
     expect((await call('/api/analytics/goals')).status).toBe(401)
   })
 })
+
+describe('a goal next to its traces, over the API', () => {
+  it('joins the visits to the stored spans through the checkpoints\' trace ids', async () => {
+    const { MemoryStorage } = await import('../src/collector/memory-storage.js')
+    const storage = new MemoryStorage()
+    semantic = new SemanticStore(':memory:')
+    const traceId = 'a'.repeat(32)
+    semantic.append(JSON.stringify({ schema: 'next-observer/semantic-checkpoint@1', app: 'shop', appVersion: 'v2', sessionId: 'traced', id: 't-1', previousId: null, sequence: 1, timestamp: NOW - 60_000, reason: 'initial', state: { route: '/', components: [] }, traceId }))
+    record(semantic, 'untraced', ['/'])
+    await storage.insertSpans([{ traceId, spanId: 'b'.repeat(16), parentSpanId: null, name: 'GET /', kind: 'server', service: 'shop', serviceVersion: 'v2', scope: null, startTimeMs: NOW - 60_500, durationMs: 80, status: 'error', statusMessage: 'boom', attributes: {}, resource: {}, events: [] }])
+    collector = await startCollector({ port: 0, uiDir: false, semantic, storage })
+    const goal = semantic.goals.create({ app: 'shop', kind: 'depth', name: 'Two pages', depth: 2 })
+    const res = await call(`/api/analytics/goals/${goal.id}/traces`)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({
+      visits: 2, examined: 2,
+      cohorts: [{ cohort: 'errors', sessions: 1 }, { cohort: 'clean', sessions: 0 }, { cohort: 'unknown', sessions: 1 }],
+      byVersion: [{ version: 'unknown', sessions: 1, requests: 0 }, { version: 'v2', sessions: 1, requests: 1, p95Ms: 80, errorRate: 1 }],
+    })
+    expect((await call('/api/analytics/goals/0123456789abcdef/traces')).status).toBe(404)
+  })
+})

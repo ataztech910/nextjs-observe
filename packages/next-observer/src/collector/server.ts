@@ -19,6 +19,7 @@
 //   GET  /api/chat/history          { seq, turns }: every chat turn so far — questions asked and the observer's own investigations
 //   GET  /api/chat/events           SSE: proactive turns (detector anomaly → investigation), recent ones replayed on connect
 //   GET|POST /api/boards…           boards: live pages of blocks (see src/boards/routes.ts)
+//   GET  /api/analytics/goals/:id/traces?fromMs&toMs   the goal next to its traces: by version, cohorts by failures, funnel drop-offs
 //   GET  /api/analytics/goals?app    goals of an application;  POST /api/analytics/goals  create;  POST /api/analytics/goals/:id  { action: update|archive|restore|delete, goal? }
 //   GET  /api/analytics/conversions?app&fromMs&toMs   the Conversions report (needs --semantic-db)
 //   GET  /api/analytics/catalog?app&fromMs&toMs       routes and action types the application records, for choosing goals
@@ -57,6 +58,7 @@ import { computeOperation } from './operation.js'
 import { computeOverview } from './overview.js'
 import { jobResult, taskAction, type TaskClaim, type TaskWorkflow } from './semantic-task-workflow-types.js'
 import { semanticReplayOrigin } from './semantic-replay-origin.js'
+import { goalTraces } from './goal-traces.js'
 import { DAY_MS, MAX_OVERVIEW_WINDOW_MS } from './overview-window.js'
 import type { SemanticStore } from './semantic.js'
 import { serveUi } from './static.js'
@@ -457,13 +459,15 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (pathname === '/api/analytics/apps') return sendSemantic(res, 200, options.semantic.recordedApplications())
     const app = stringParam(q, 'app')
     if (pathname === '/api/analytics/goals') return sendSemantic(res, 200, goals.list(app, booleanParam(q, 'archived') ?? false))
-    const detail = /^\/api\/analytics\/goals\/([0-9a-f]{16})$/.exec(pathname)
+    const detail = /^\/api\/analytics\/goals\/([0-9a-f]{16})(\/traces)?$/.exec(pathname)
     if (!app && !detail) throw new HttpError(400, 'app is required')
     const toMs = numberParam(q, 'toMs') ?? Date.now()
     const fromMs = numberParam(q, 'fromMs') ?? toMs - DAY_MS
     if (!Number.isSafeInteger(fromMs) || !Number.isSafeInteger(toMs) || fromMs >= toMs || toMs - fromMs > 400 * DAY_MS) throw new HttpError(400, 'fromMs and toMs: a period of at most 400 days')
     // Hours for up to two days, days beyond: a chart of 24–48 bars, or one per day.
     const bucketMs = toMs - fromMs <= 2 * DAY_MS ? 3_600_000 : DAY_MS
+    // The technical side reads traces: asked for apart from the goal, so the goal's page does not wait for it.
+    if (detail?.[2]) return sendSemantic(res, 200, { fromMs, toMs, ...(await goalTraces(goals, storage, detail[1], fromMs, toMs)) })
     if (detail) return sendSemantic(res, 200, { fromMs, toMs, bucketMs, ...goals.detail(detail[1], fromMs, toMs, bucketMs) })
     if (pathname === '/api/analytics/catalog') return sendSemantic(res, 200, goals.catalog(app!, fromMs, toMs))
     if (pathname === '/api/analytics/conversions') return sendSemantic(res, 200, { app, fromMs, toMs, bucketMs, goals: goals.conversions(app!, fromMs, toMs, bucketMs) })

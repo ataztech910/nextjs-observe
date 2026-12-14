@@ -1,4 +1,5 @@
 import type { Goal, GoalCondition, GoalInput } from '../../../src/collector/semantic-goals.js'
+import type { Cohort, GoalTraces } from '../../../src/collector/goal-traces.js'
 
 export const PERIODS = [
   { key: '24h', label: '24 h', ms: 86_400_000 },
@@ -55,4 +56,17 @@ export function conversionChange(now: number | null, before: number | null, visi
 /** A fresh condition for a goal of this kind. */
 export function blankCondition(kind: GoalInput['kind']): GoalCondition {
   return kind === 'page' ? { on: 'route', op: 'equals', value: '' } : { on: 'event', op: 'equals', value: '' }
+}
+
+export const COHORT_LABEL: Record<Cohort, string> = {
+  errors: 'Met a failure',
+  clean: 'No failures',
+  unknown: 'No trace data',
+}
+
+/** The share of visits with any trace found: 0 means the app sends no trace ids (or the traces are gone). */
+export function tracedShare(cohorts: GoalTraces['cohorts']): number {
+  const all = cohorts.reduce((n, c) => n + c.sessions, 0)
+  const unknown = cohorts.find((c) => c.cohort === 'unknown')?.sessions ?? 0
+  return all ? (all - unknown) / all : 0
 }
