@@ -5,8 +5,8 @@
 //   GET  /api/boards/:id                      board
 //   POST /api/boards/:id                      { action, version?, … } → { board, added } (rename | add | update | remove | theme), or { action: 'delete' }
 //   GET  /api/boards/:id/blocks/:blockId      { data, fetchedAtMs, refreshMs }: the block's source, fetched now (or a moment ago)
-//   GET  /api/boards/home                     { board, mode }: the board on the Overview tab and its layout, or { board: null }
-//   POST /api/boards/home                     { boardId | null, mode? } → the same
+//   GET  /api/boards/home                     { boards, mode }: the boards on the Overview tab (up to 10, in order) and their layout, or { boards: [] }
+//   POST /api/boards/home                     { add?, remove?, mode?, clear? } → the same ({ boardId | null } still works: add, or clear)
 //   GET  /api/boards/builder                  { enabled }: whether boards can be built by chat (a model is configured)
 //   GET  /api/boards/:id/messages             the board's chat, oldest first
 //   POST /api/boards/:id/chat                 { message } → NDJSON of BoardTurnEvent (step…, board…, reply | error); closing the request stops it
@@ -110,12 +110,18 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
       }
     }
     if (pathname === '/api/boards/home') {
-      const answer = () => boards.home() ?? { board: null }
+      const answer = () => boards.home() ?? { boards: [] }
       if (req.method === 'GET') return reply(res, 200, answer())
       if (req.method === 'POST') {
-        const { boardId, mode } = await json(req)
-        if (boardId !== null && typeof boardId !== 'string') throw new BoardError(400, 'boardId must be a board id or null')
-        boards.setHome(boardId ?? undefined, mode)
+        const { add, remove, mode, clear, boardId } = await json(req)
+        const id = (name: string, value: unknown) => {
+          if (value === undefined) return undefined
+          if (typeof value !== 'string') throw new BoardError(400, `${name} must be a board id`)
+          return value
+        }
+        // { boardId } is how an older page asks: a board id adds it, null clears the tab.
+        if (boardId !== undefined && boardId !== null && typeof boardId !== 'string') throw new BoardError(400, 'boardId must be a board id or null')
+        boards.changeHome({ add: id('add', add) ?? (typeof boardId === 'string' ? boardId : undefined), remove: id('remove', remove), mode, clear: clear === true || boardId === null })
         return reply(res, 200, answer())
       }
     }

@@ -76,3 +76,11 @@ describe('chart scale', () => {
     expect(chartScale({ unit: 'count', fromMs: 0, toMs: 1, lines: [{ points: [{ v: 10 }] }] }, { width: 1, height: 1 }).max).toBe(12)
   })
 })
+
+describe('overview boards', () => {
+  it('the page and the server agree on how many boards the Overview tab holds', async () => {
+    const ui = await import('../ui/src/lib/boards.js')
+    const server = await import('../src/boards/store.js')
+    expect(ui.MAX_HOME_BOARDS).toBe(server.MAX_HOME_BOARDS)
+  })
+})

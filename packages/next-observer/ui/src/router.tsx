@@ -17,9 +17,9 @@ const rootRoute = createRootRoute({ component: ObserverShell })
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
-  // `view`: which tab is open when a board shares the Overview tab as tabs.
-  validateSearch: (search: Record<string, unknown>): Partial<FixedPeriod> & { window?: OverviewWindow; service?: string; view?: 'overview' | 'board' } => ({
-    view: search.view === 'overview' || search.view === 'board' ? search.view : undefined,
+  // `view`: which tab is open when boards share the Overview tab as tabs — a board's id; none: the standard overview.
+  validateSearch: (search: Record<string, unknown>): Partial<FixedPeriod> & { window?: OverviewWindow; service?: string; view?: string } => ({
+    view: typeof search.view === 'string' && /^[a-z0-9]{12}$/.test(search.view) ? search.view : undefined,
     window: parseOverviewWindow(search.window),
     service: typeof search.service === 'string' && search.service.trim() ? search.service.trim() : undefined,
     ...parseFixedPeriod(search.fromMs, search.toMs),

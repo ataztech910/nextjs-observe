@@ -86,18 +86,29 @@ describe('boards API', () => {
     expect((await call(`/api/boards/${board.id}`)).status).toBe(404)
   })
 
-  it('puts a board on the Overview tab with a layout and takes it back', async () => {
+  it('puts boards on the Overview tab one after another, with a layout, and takes them back', async () => {
     await start()
-    const board = await (await call('/api/boards', { body: { title: 'Home' } })).json() as { id: string }
-    expect(await (await call('/api/boards/home')).json()).toEqual({ board: null })
-    expect(await (await call('/api/boards/home', { body: { boardId: board.id } })).json()).toMatchObject({ board: { id: board.id, title: 'Home' }, mode: 'stack' })
-    expect(await (await call('/api/boards/home', { body: { boardId: board.id, mode: 'tabs' } })).json()).toMatchObject({ mode: 'tabs' })
-    expect((await call('/api/boards/home', { body: { boardId: board.id, mode: 'sideways' } })).status).toBe(400)
-    expect(await (await call('/api/boards/home')).json()).toMatchObject({ board: { id: board.id } })
-    expect((await call('/api/boards/home', { body: { boardId: null }, headers: { origin: 'https://evil.example' } })).status).toBe(403)
-    expect((await call('/api/boards/home', { body: { boardId: 7 } })).status).toBe(400)
-    expect((await call('/api/boards/home', { body: { boardId: 'aaaaaaaaaaaa' } })).status).toBe(404)
-    expect(await (await call('/api/boards/home', { body: { boardId: null } })).json()).toEqual({ board: null })
+    const create = async (title: string) => (await (await call('/api/boards', { body: { title } })).json() as { id: string }).id
+    const [one, two] = [await create('One'), await create('Two')]
+    const ids = (answer: { boards: { id: string }[] }) => answer.boards.map((b) => b.id)
+    expect(await (await call('/api/boards/home')).json()).toEqual({ boards: [] })
+    expect(await (await call('/api/boards/home', { body: { add: one } })).json()).toMatchObject({ boards: [{ id: one, title: 'One' }], mode: 'stack' })
+    // The second joins the first; it does not replace it.
+    expect(ids(await (await call('/api/boards/home', { body: { add: two, mode: 'tabs' } })).json())).toEqual([one, two])
+    expect(await (await call('/api/boards/home')).json()).toMatchObject({ mode: 'tabs', boards: [{ id: one }, { id: two }] })
+    expect((await call('/api/boards/home', { body: { mode: 'sideways' } })).status).toBe(400)
+    expect((await call('/api/boards/home', { body: { add: 7 } })).status).toBe(400)
+    expect((await call('/api/boards/home', { body: { add: 'aaaaaaaaaaaa' } })).status).toBe(404)
+    expect((await call('/api/boards/home', { body: { clear: true }, headers: { origin: 'https://evil.example' } })).status).toBe(403)
+    expect(ids(await (await call('/api/boards/home', { body: { remove: one } })).json())).toEqual([two])
+    // What a page from before asks: { boardId } adds, { boardId: null } clears.
+    expect(ids(await (await call('/api/boards/home', { body: { boardId: one } })).json())).toEqual([two, one])
+    expect(await (await call('/api/boards/home', { body: { boardId: null } })).json()).toEqual({ boards: [] })
+    // Ten at most: the eleventh is refused, with why.
+    for (let i = 0; i < 10; i++) await call('/api/boards/home', { body: { add: await create(`B${i}`) } })
+    const full = await call('/api/boards/home', { body: { add: one } })
+    expect(full.status).toBe(409)
+    expect(await full.text()).toContain('at most 10 boards')
   })
 
   it('stays behind the UI password', async () => {

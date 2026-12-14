@@ -144,3 +144,6 @@ export function chartScale(data: { unit: 'ms' | 'ratio' | 'count'; fromMs: numbe
     y: (v: number) => size.height - (Math.min(v, max) / max) * size.height,
   }
 }
+
+/** How many boards the Overview tab holds — the server's MAX_HOME_BOARDS (src/boards/store.ts; a test keeps them equal). */
+export const MAX_HOME_BOARDS = 10

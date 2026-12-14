@@ -16,7 +16,26 @@ export interface BoardMessage {
 /** How a board shares the Overview tab with the standard overview. */
 export const HOME_MODES = ['tabs', 'stack', 'overview-collapsed', 'board-collapsed'] as const
 export type HomeMode = (typeof HOME_MODES)[number]
-export interface HomeSetting { boardId: string; mode: HomeMode }
+/** The Overview tab holds up to this many boards, beside the standard overview. */
+export const MAX_HOME_BOARDS = 10
+/** The boards on the Overview tab, in the order they are shown, and how they sit there. */
+export interface HomeSetting { boardIds: string[]; mode: HomeMode }
+
+/** A stored setting: an observer before 0.3.46 kept one board, { boardId, mode }. */
+export function homeSetting(raw: unknown): HomeSetting | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const value = raw as { boardIds?: unknown; boardId?: unknown; mode?: unknown }
+  const boardIds = Array.isArray(value.boardIds) ? value.boardIds.filter((id): id is string => typeof id === 'string') : typeof value.boardId === 'string' ? [value.boardId] : []
+  const mode = HOME_MODES.includes(value.mode as HomeMode) ? value.mode as HomeMode : 'stack'
+  return boardIds.length ? { boardIds: boardIds.slice(0, MAX_HOME_BOARDS), mode } : undefined
+}
+
+/** The setting without one board; undefined when none is left. */
+export function withoutBoard(setting: HomeSetting | undefined, id: string): HomeSetting | undefined {
+  if (!setting) return undefined
+  const boardIds = setting.boardIds.filter((b) => b !== id)
+  return boardIds.length ? { ...setting, boardIds } : undefined
+}
 
 /** Chat lines kept per board; older ones go. */
 export const KEPT_MESSAGES = 200
@@ -62,7 +81,7 @@ export class MemoryBoardStore implements BoardStore {
   remove(id: string): boolean {
     this.history.delete(id)
     this.chats.delete(id)
-    if (this.homeSetting?.boardId === id) this.homeSetting = undefined
+    this.homeSetting = withoutBoard(this.homeSetting, id)
     return this.boards.delete(id)
   }
   versions(id: string): Board[] {
@@ -131,19 +150,33 @@ export class Boards {
     if (!this.store.remove(id)) throw new BoardError(404, 'board not found')
   }
 
-  /** The board on the Overview tab and how it sits there; undefined: the standard overview alone. */
-  home(): { board: Board; mode: HomeMode } | undefined {
+  /** The boards on the Overview tab, in order, and how they sit there; undefined: the standard overview alone. */
+  home(): { boards: Board[]; mode: HomeMode } | undefined {
     const setting = this.store.home()
-    const board = setting && this.store.get(setting.boardId)
-    return setting && board ? { board, mode: setting.mode } : undefined
+    const boards = (setting?.boardIds ?? []).map((id) => this.store.get(id)).filter((b): b is Board => b !== undefined)
+    return setting && boards.length ? { boards, mode: setting.mode } : undefined
   }
 
-  /** Puts a board on the Overview tab (keeping the layout chosen before, unless a new one is given), or takes it off. */
-  setHome(boardId: string | undefined, mode?: unknown): void {
-    if (boardId === undefined) return this.store.setHome(undefined)
-    this.get(boardId)
-    if (mode !== undefined && !HOME_MODES.includes(mode as HomeMode)) throw new BoardError(400, `mode is one of ${HOME_MODES.join(', ')}`)
-    this.store.setHome({ boardId, mode: (mode as HomeMode | undefined) ?? this.store.home()?.mode ?? 'stack' })
+  /**
+   * Changes what the Overview tab shows: `add` puts a board after the ones already there (up to MAX_HOME_BOARDS; one
+   * already there stays where it is), `remove` takes one off, `mode` sets the layout (kept otherwise), `clear` leaves
+   * the standard overview alone.
+   */
+  changeHome(change: { add?: string; remove?: string; mode?: unknown; clear?: boolean }): void {
+    if (change.mode !== undefined && !HOME_MODES.includes(change.mode as HomeMode)) throw new BoardError(400, `mode is one of ${HOME_MODES.join(', ')}`)
+    if (change.clear) return this.store.setHome(undefined)
+    let setting = this.store.home()
+    if (change.remove !== undefined) setting = withoutBoard(setting, change.remove)
+    if (change.add !== undefined) {
+      this.get(change.add)
+      const boardIds = setting?.boardIds ?? []
+      if (!boardIds.includes(change.add)) {
+        if (boardIds.length >= MAX_HOME_BOARDS) throw new BoardError(409, `the Overview tab holds at most ${MAX_HOME_BOARDS} boards: take one off first`)
+        setting = { mode: setting?.mode ?? 'stack', boardIds: [...boardIds, change.add] }
+      }
+    }
+    if (setting && change.mode !== undefined) setting = { ...setting, mode: change.mode as HomeMode }
+    this.store.setHome(setting)
   }
 
   /**

@@ -118,30 +118,47 @@ describe.each(stores)('%s board store', (_name, make) => {
     expect(boards.store.messages(other.id)).toHaveLength(1)
   })
 
-  it('puts one board on the Overview tab with its layout, and forgets it when that board goes', () => {
+  it('puts up to ten boards on the Overview tab, in the order they came, and forgets one when it goes', () => {
     const boards = new Boards(make())
     const a = boards.create({ title: 'A' })
     const b = boards.create({ title: 'B' })
+    const titles = () => boards.home()?.boards.map((x) => x.title)
     expect(boards.home()).toBeUndefined()
-    boards.setHome(a.id)
-    expect(boards.home()).toMatchObject({ board: { title: 'A' }, mode: 'stack' })
-    boards.setHome(a.id, 'tabs')
-    // Another board takes the place and keeps the layout chosen before.
-    boards.setHome(b.id)
-    expect(boards.home()).toMatchObject({ board: { title: 'B' }, mode: 'tabs' })
-    boards.setHome(b.id, 'overview-collapsed')
+    boards.changeHome({ add: a.id })
+    expect(boards.home()).toMatchObject({ boards: [{ title: 'A' }], mode: 'stack' })
+    boards.changeHome({ add: a.id, mode: 'tabs' })
+    // Another board joins after it — nothing is replaced — and the layout chosen before stays.
+    boards.changeHome({ add: b.id })
+    expect(titles()).toEqual(['A', 'B'])
+    expect(boards.home()?.mode).toBe('tabs')
+    // Adding one already there keeps its place.
+    boards.changeHome({ add: a.id })
+    expect(titles()).toEqual(['A', 'B'])
+    boards.changeHome({ mode: 'overview-collapsed' })
     expect(boards.home()?.mode).toBe('overview-collapsed')
-    expect(() => boards.setHome(b.id, 'sideways')).toThrow('mode is one of')
-    expect(() => boards.setHome('aaaaaaaaaaaa')).toThrow('board not found')
+    expect(() => boards.changeHome({ mode: 'sideways' })).toThrow('mode is one of')
+    expect(() => boards.changeHome({ add: 'aaaaaaaaaaaa' })).toThrow('board not found')
+    // Ten at most.
+    for (let i = 0; i < 8; i++) boards.changeHome({ add: boards.create({ title: `X${i}` }).id })
+    expect(titles()).toHaveLength(10)
+    expect(() => boards.changeHome({ add: boards.create({ title: 'Eleventh' }).id })).toThrow('at most 10 boards')
+    boards.changeHome({ remove: b.id })
+    expect(titles()).toEqual(['A', 'X0', 'X1', 'X2', 'X3', 'X4', 'X5', 'X6', 'X7'])
     boards.remove(a.id)
-    expect(boards.home()?.board.title).toBe('B')
-    boards.remove(b.id)
+    expect(titles()?.[0]).toBe('X0')
+    // Not just hidden: a deleted board's id is gone from the setting.
+    expect(boards.store.home()?.boardIds).not.toContain(a.id)
+    boards.changeHome({ clear: true })
     expect(boards.home()).toBeUndefined()
-    // Not just hidden: the setting itself is gone, so no stale id is left behind.
     expect(boards.store.home()).toBeUndefined()
-    boards.setHome(boards.create({ title: 'C' }).id)
-    boards.setHome(undefined)
-    expect(boards.home()).toBeUndefined()
+  })
+
+  it('reads the one-board setting an older observer stored', async () => {
+    const { homeSetting } = await import('../src/boards/store.js')
+    expect(homeSetting({ boardId: 'abc', mode: 'tabs' })).toEqual({ boardIds: ['abc'], mode: 'tabs' })
+    expect(homeSetting({ boardIds: ['a', 7, 'b'], mode: 'nope' })).toEqual({ boardIds: ['a', 'b'], mode: 'stack' })
+    expect(homeSetting({ boardIds: [] })).toBeUndefined()
+    expect(homeSetting(null)).toBeUndefined()
   })
 
   it('holds at most 24 blocks and keeps the last versions only', () => {
@@ -168,9 +185,9 @@ describe('SqliteBoardStore', () => {
     const again = new Boards(new SqliteBoardStore(path))
     expect(again.get(board.id)).toMatchObject({ title: 'Kept', version: 2, blocks: [{ title: 'p95', view: 'stat' }] })
     expect(again.store.versions(board.id).map((b) => b.version)).toEqual([2, 1])
-    again.setHome(board.id, 'board-collapsed')
+    again.changeHome({ add: board.id, mode: 'board-collapsed' })
     again.store.close?.()
-    expect(new Boards(new SqliteBoardStore(path)).home()).toMatchObject({ board: { title: 'Kept' }, mode: 'board-collapsed' })
+    expect(new Boards(new SqliteBoardStore(path)).home()).toMatchObject({ boards: [{ title: 'Kept' }], mode: 'board-collapsed' })
   })
 })
 
