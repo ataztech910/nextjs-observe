@@ -14,16 +14,16 @@ import type { NormalizedSpan, OperationStats, ServiceInfo, TraceSpan, TraceSumma
 import type { Block, Board, NewBlock, View } from '../../src/boards/spec'
 import type { BlockData } from '../../src/boards/sources'
 import type { BoardMessage, HomeMode } from '../../src/boards/store'
-import type { Goal, GoalInput, GoalResult } from '../../src/collector/semantic-goals'
+import type { Goal, GoalDetail, GoalInput, GoalResult } from '../../src/collector/semantic-goals'
 import type { BoardTurnEvent } from '../../src/boards/builder'
 
 export type { StoredTurn }
 export type { Anomaly, CheckResult, CheckRule, CheckRunStart, ChecksReport, CheckStatus, PlaywrightTestResult, Defect, Histogram, OperationDetails, Speed, Overview, Regression, RouteRow, ChatEvent, EvidenceCard, ProactiveEvent, VersionStats, NormalizedSpan, OperationStats, ServiceInfo, TraceSpan, TraceSummary }
 
 export type { HomeMode }
-export type { Goal, GoalInput, GoalResult }
+export type { Goal, GoalDetail, GoalInput, GoalResult }
 export interface ConversionsReport { app: string; fromMs: number; toMs: number; bucketMs: number; goals: GoalResult[] }
-export interface GoalCatalog { routes: { route: string; views: number; sessions: number }[]; events: { type: string; count: number; sessions: number; fields: string[] }[] }
+export interface GoalCatalog { routes: { route: string; views: number; sessions: number }[]; events: { type: string; count: number; sessions: number; fields: string[]; values: Record<string, (string | number | boolean)[]> }[] }
 export type { Block, BlockData, Board, BoardMessage, BoardTurnEvent, NewBlock, View }
 export interface BoardSummary { id: string; title: string; description?: string; blocks: number; updatedAt: number }
 export interface BlockAnswer { data: BlockData; fetchedAtMs: number; refreshMs: number }
@@ -101,6 +101,7 @@ export const api = {
   analyticsApps: () => get<string[]>('/api/analytics/apps'),
   goals: (app: string) => get<Goal[]>(`/api/analytics/goals${query({ app })}`),
   conversions: (app: string, fromMs: number, toMs: number) => get<ConversionsReport>(`/api/analytics/conversions${query({ app, fromMs, toMs })}`),
+  goalDetail: (id: string, fromMs: number, toMs: number) => get<GoalDetail & { fromMs: number; toMs: number; bucketMs: number }>(`/api/analytics/goals/${id}${query({ fromMs, toMs })}`),
   goalCatalog: (app: string, fromMs: number, toMs: number) => get<GoalCatalog>(`/api/analytics/catalog${query({ app, fromMs, toMs })}`),
   createGoal: (goal: GoalInput) => post<Goal>('/api/analytics/goals', goal),
   changeGoal: (id: string, action: 'update' | 'archive' | 'restore' | 'delete', goal?: GoalInput) => post<Goal>(`/api/analytics/goals/${id}`, { action, ...(goal ? { goal } : {}) }),

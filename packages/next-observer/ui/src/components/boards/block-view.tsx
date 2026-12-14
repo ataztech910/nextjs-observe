@@ -5,7 +5,7 @@ import { api, type Block, type BlockData, type Board } from '@/api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { renderInline } from '@/lib/inline-markdown'
-import { ACCENT, delta, effectiveSize, formatMs, formatValue, gridPlace, noteParts, statSize, textSize } from '@/lib/boards'
+import { ACCENT, delta, effectiveSize, formatMs, formatValue, goalDelta, gridPlace, noteParts, statSize, textSize } from '@/lib/boards'
 import { cn } from '@/lib/utils'
 
 const pct = (n: number | null) => (n === null ? '—' : `${Math.round(n * 1000) / 10}%`)
@@ -68,6 +68,38 @@ function BlockBody({ block, data, size, accentText }: { block: Block; data: Bloc
         </div>
       )
     }
+    case 'goal': {
+      // For a goal, more is better — the opposite of latency and errors.
+      const change = goalDelta(data, data.previousVisits)
+      const window = 'window' in block.source ? block.source.window : ''
+      return (
+        <div className="flex h-full flex-col justify-center">
+          <Link to="/goals/$goalId" params={{ goalId: data.goalId }} className={cn('font-semibold tabular-nums tracking-tight hover:underline', statSize(size), accentText)} data-testid="block-stat" title={`Open the goal “${data.name}”`}>
+            {formatValue(data.unit, data.value)}
+          </Link>
+          <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {change && <span className={cn('font-mono', change.worse === true && 'text-destructive', change.worse === false && 'text-emerald-500')}>{change.text}</span>}
+            <span>last {window} · {data.visits.toLocaleString('en-US')} visits</span>
+          </p>
+        </div>
+      )
+    }
+    case 'goals':
+      return empty(data.rows, 'No goals for this application yet.') ?? (
+        <Table head={['Goal', 'Conversion', 'Change', 'Visits']} small={small}>
+          {data.rows.map((r) => {
+            const change = goalDelta({ unit: 'ratio', value: r.conversion, previous: r.previous }, r.previousSessions)
+            return (
+              <tr key={r.goalId} className="border-t">
+                <td className="max-w-0 truncate py-1 pr-2" title={r.name}><Link to="/goals/$goalId" params={{ goalId: r.goalId }} className="hover:underline">{r.name}</Link></td>
+                <Num>{formatValue('ratio', r.conversion)}</Num>
+                <Num className={cn(change?.worse === true && 'text-destructive', change?.worse === false && 'text-emerald-500')}>{change?.text ?? '—'}</Num>
+                <Num>{r.convertedSessions} / {r.sessions}</Num>
+              </tr>
+            )
+          })}
+        </Table>
+      )
     case 'operations':
       return empty(data.rows, 'No traffic in this window.') ?? (
         <Table head={['Operation', 'Calls', 'Errors', 'p50', 'p95']} small={small}>

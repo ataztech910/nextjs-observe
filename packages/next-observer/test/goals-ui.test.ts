@@ -16,6 +16,10 @@ describe('goals, as the Goals page shows them', () => {
     expect(conversionChange(0.07, 0.12)).toEqual({ text: '-5 pp', better: false })
     expect(conversionChange(0.1, 0.1)).toEqual({ text: '±0 pp', better: null })
     expect(conversionChange(0.1, null)).toBeNull()
+    // One visit before is no baseline: the change says so and gets no verdict.
+    expect(conversionChange(0.213, 1, 1)).toEqual({ text: '-78.7 pp (vs 1 visit)', better: null })
+    expect(conversionChange(0.2, 0.1, 19)).toEqual({ text: '+10 pp (vs 19 visits)', better: null })
+    expect(conversionChange(0.2, 0.1, 20)).toEqual({ text: '+10 pp', better: true })
   })
 
   it('starts a page goal with a page condition and an event goal with an event one', () => {

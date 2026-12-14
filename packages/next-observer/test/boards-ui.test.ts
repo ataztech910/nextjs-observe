@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Block } from '../src/boards/spec.js'
-import { delta, effectiveSize, formatMs, formatValue, gridPlace, noteParts, stepWords, SUGGESTIONS, titleFrom } from '../ui/src/lib/boards.js'
+import { delta, effectiveSize, formatMs, formatValue, goalDelta, gridPlace, noteParts, stepWords, SUGGESTIONS, titleFrom } from '../ui/src/lib/boards.js'
 
 const stat = (unit: 'ms' | 'ratio' | 'count', value: number | null, previous: number | null) => ({ kind: 'operation' as const, metric: 'p95' as const, unit, value, previous, count: 1 })
 
@@ -50,5 +50,15 @@ describe('a block, as the board shows it', () => {
   it('says in words what the builder is doing, and offers short starting points', () => {
     expect([stepWords('add_blocks'), stepWords('preview_source'), stepWords('something_new')]).toEqual(['Adding blocks…', 'Looking at the data…', 'Working…'])
     for (const s of SUGGESTIONS) expect(s.length).toBeLessThanOrEqual(80)
+  })
+})
+
+describe('a goal number on a board', () => {
+  it('calls more conversions better', () => {
+    expect(delta({ unit: 'ratio', value: 0.3, previous: 0.2 }, 'higher')).toEqual({ text: '+10 pp', worse: false })
+    expect(delta({ unit: 'count', value: 50, previous: 100 }, 'higher')).toEqual({ text: '-50%', worse: true })
+    expect(delta({ unit: 'count', value: 50, previous: 100 })).toEqual({ text: '-50%', worse: null })
+    expect(goalDelta({ unit: 'ratio', value: 0.214, previous: 0.5 }, 2)).toEqual({ text: '-28.6 pp (vs 2 visits)', worse: null })
+    expect(goalDelta({ unit: 'ratio', value: 0.3, previous: 0.2 }, 40)).toEqual({ text: '+10 pp', worse: false })
   })
 })

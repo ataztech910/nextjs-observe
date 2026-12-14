@@ -112,7 +112,13 @@ const BoardsPage = lazyRouteComponent(() => import('@/pages/boards-page'), 'Boar
 const BoardPage = lazyRouteComponent(() => import('@/pages/board-page'), 'BoardPage')
 
 const GoalsPage = lazyRouteComponent(() => import('@/pages/goals-page'), 'GoalsPage')
-const goalsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/goals', component: GoalsPage })
+// `period`: 24h, 7d (the default) or 30d — kept in the address so a goal and a shared link open on the same period.
+const goalPeriod = (search: Record<string, unknown>): { period?: '24h' | '30d' | '7d' } => ({
+  period: search.period === '24h' || search.period === '30d' || search.period === '7d' ? search.period : undefined,
+})
+const goalsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/goals', validateSearch: goalPeriod, component: GoalsPage })
+const GoalPage = lazyRouteComponent(() => import('@/pages/goal-page'), 'GoalPage')
+const goalRoute = createRoute({ getParentRoute: () => rootRoute, path: '/goals/$goalId', validateSearch: goalPeriod, component: () => <GoalPage goalId={goalRoute.useParams().goalId} /> })
 
 const boardsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/boards', component: BoardsPage })
 const boardRoute = createRoute({
@@ -136,7 +142,7 @@ const tasksRoute = createRoute({
   component: () => <TasksPage taskId={tasksRoute.useSearch().task} />,
 })
 
-export const router = createRouter({ routeTree: rootRoute.addChildren([indexRoute, performanceRoute, errorsRoute, checksRoute, tracesRoute, traceRoute, operationRoute, chatRoute, boardsRoute, boardRoute, goalsRoute, semanticRoute, tasksRoute]) })
+export const router = createRouter({ routeTree: rootRoute.addChildren([indexRoute, performanceRoute, errorsRoute, checksRoute, tracesRoute, traceRoute, operationRoute, chatRoute, boardsRoute, boardRoute, goalsRoute, goalRoute, semanticRoute, tasksRoute]) })
 
 declare module '@tanstack/react-router' {
   interface Register {

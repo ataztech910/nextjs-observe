@@ -13,10 +13,10 @@ afterEach(() => { store?.close(); store = undefined })
 type Step = { at: number; route: string; reason?: 'initial' | 'navigation' | 'action'; action?: { type: string; payload?: Record<string, unknown> } }
 
 /** Records one session: its checkpoints in order, from one browser (or none), maybe from an automated browser. */
-function visit(s: SemanticStore, session: string, steps: Step[], opts: { browser?: number; automated?: boolean } = {}) {
+function visit(s: SemanticStore, session: string, steps: Step[], opts: { browser?: number; automated?: boolean; version?: string } = {}) {
   steps.forEach((step, i) => {
     s.append(JSON.stringify({
-      schema: 'next-observer/semantic-checkpoint@1', app: APP, sessionId: session, id: `${session}-${i + 1}`,
+      schema: 'next-observer/semantic-checkpoint@1', app: APP, ...(opts.version ? { appVersion: opts.version } : {}), sessionId: session, id: `${session}-${i + 1}`,
       previousId: i ? `${session}-${i}` : null, sequence: i + 1, timestamp: step.at,
       reason: step.reason ?? (i === 0 ? 'initial' : step.action ? 'action' : 'navigation'),
       state: { route: step.route, components: [] }, ...(step.action ? { action: step.action } : {}),
@@ -157,8 +157,9 @@ describe('the catalog of what an application records', () => {
       { route: '/markets/btc-100k', views: 1, sessions: 1 },
     ])
     expect(catalog.events).toEqual([
-      { type: 'market.open-venue', count: 3, sessions: 1, fields: ['venue'] },
-      { type: 'market.watch', count: 1, sessions: 1, fields: [] },
+      // The values of each field, most frequent first: what a payload condition can be set to.
+      { type: 'market.open-venue', count: 3, sessions: 1, fields: ['venue'], values: { venue: ['kalshi', 'polymarket'] } },
+      { type: 'market.watch', count: 1, sessions: 1, fields: [], values: {} },
     ])
   })
 })
@@ -195,5 +196,37 @@ describe('goal regular expressions', () => {
     const started = performance.now()
     report(store)
     expect(performance.now() - started).toBeLessThan(200)
+  })
+})
+
+describe('one goal up close', () => {
+  it('breaks the conversion down by version and entry page, says where it was reached, and lists converted visits first', () => {
+    store = new SemanticStore(':memory:')
+    const venue = { type: 'market.open-venue', payload: { venue: 'kalshi' } }
+    visit(store, 'v1-yes', [{ at: T0 + 1000, route: '/markets/btc' }, { at: T0 + 4000, route: '/markets/btc', action: venue }, { at: T0 + 60_000, route: '/markets/btc', action: venue }], { version: 'v1', browser: 1 })
+    visit(store, 'v1-no', [{ at: T0 + 2000, route: '/' }], { version: 'v1', browser: 2 })
+    visit(store, 'v2-yes', [{ at: T0 + 3000, route: '/' }, { at: T0 + 5000, route: '/markets/eth' }, { at: T0 + 9000, route: '/markets/eth', action: venue }], { version: 'v2', browser: 3 })
+    visit(store, 'v2-no', [{ at: T0 + 6000, route: '/markets/eth' }], { version: 'v2', browser: 4 })
+    visit(store, 'v2-no-2', [{ at: T0 + 7000, route: '/' }], { version: 'v2' })
+    const g = goal(store, { kind: 'event', name: 'Venue', conditions: [{ on: 'event', op: 'equals', value: 'market.open-venue' }] })
+    const detail = store.goals.detail(g.id, T0, T0 + HOUR, HOUR)
+    expect(detail.result).toMatchObject({ sessions: 5, convertedSessions: 2, conversion: 0.4 })
+    expect(detail.byVersion).toEqual([
+      { version: 'v2', sessions: 3, convertedSessions: 1, conversion: 0.3333 },
+      { version: 'v1', sessions: 2, convertedSessions: 1, conversion: 0.5 },
+    ])
+    expect(detail.byEntry).toEqual([
+      { route: '/', sessions: 3, convertedSessions: 1, conversion: 0.3333 },
+      { route: '/markets/btc', sessions: 1, convertedSessions: 1, conversion: 1 },
+      { route: '/markets/eth', sessions: 1, convertedSessions: 0, conversion: 0 },
+    ])
+    expect(detail.byPage).toEqual([{ route: '/markets/btc', reaches: 2 }, { route: '/markets/eth', reaches: 1 }])
+    // The first reach, not the last: how long it took to get there.
+    expect(detail.visits.find((v) => v.session === 'v1-yes')?.firstReachMs).toBe(T0 + 4000)
+    expect(detail.visits.map((v) => [v.session, v.reached])).toEqual([
+      ['v2-yes', true], ['v1-yes', true], ['v2-no-2', false], ['v2-no', false], ['v1-no', false],
+    ])
+    expect(detail.visits[0]).toMatchObject({ entry: '/', pages: 2, version: 'v2', firstReachMs: T0 + 9000 })
+    expect(() => store!.goals.detail('0123456789abcdef', T0, T0 + HOUR, HOUR)).toThrow('goal not found')
   })
 })

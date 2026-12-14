@@ -178,3 +178,39 @@ describe('board chat API', () => {
     expect(res.status).toBe(503)
   })
 })
+
+describe('board builder and product goals', () => {
+  it('lists goals, reads what the app records, creates a goal and puts the Conversions report on the board', async () => {
+    const { SemanticStore } = await import('../src/collector/semantic.js')
+    const semantic = new SemanticStore(':memory:')
+    const now = Date.now()
+    semantic.append(JSON.stringify({ schema: 'next-observer/semantic-checkpoint@1', app: 'site', sessionId: 's', id: 's-1', previousId: null, sequence: 1, timestamp: now - 1000, reason: 'initial', state: { route: '/markets/btc', components: [] } }))
+    semantic.append(JSON.stringify({ schema: 'next-observer/semantic-checkpoint@1', app: 'site', sessionId: 's', id: 's-2', previousId: 's-1', sequence: 2, timestamp: now - 500, reason: 'action', state: { route: '/markets/btc', components: [] }, action: { type: 'market.open-venue', payload: { venue: 'kalshi' } } }))
+    const boards = new Boards(new MemoryBoardStore())
+    const board = boards.create({ title: 'Product' })
+    const llm = new ScriptedLlm([
+      { call: 'list_goals', args: {} },
+      { call: 'goal_catalog', args: { app: 'site' } },
+      { call: 'create_goal', args: { goal: { app: 'site', kind: 'event', name: 'Went to Kalshi', conditions: [{ on: 'event', op: 'equals', value: 'market.open-venue', payload: { field: 'venue', equals: 'kalshi' } }] } } },
+      { call: 'create_goal', args: { goal: { app: 'site', kind: 'event', name: 'Bad', conditions: [{ on: 'event', op: 'starts', value: 'x' }] } } },
+      { call: 'add_blocks', args: { blocks: [{ title: 'Conversions', source: { kind: 'goals', app: 'site', window: '7d' } }] } },
+      { text: 'Created the goal and added the Conversions report.' },
+    ])
+    const builder = createBoardBuilder({ boards, sources: { storage: new MemoryStorage(), now: () => now, goals: semantic.goals }, model: llm })
+    await builder.turn(board.id, 'заведи цель переход на Kalshi и покажи конверсии', { emit: () => {} })
+    const [listed, catalog, created, refused] = llm.responses() as [{ goals: unknown[] }, { events: { type: string; fields: string[] }[] }, { id: string }, { error: string }]
+    expect(listed.goals).toEqual([])
+    expect(catalog.events).toEqual([{ type: 'market.open-venue', count: 1, sessions: 1, fields: ['venue'], values: { venue: ['kalshi'] } }])
+    expect(created.id).toMatch(/^[0-9a-f]{16}$/)
+    expect(refused.error).toBeTruthy()
+    expect(semantic.goals.list('site').map((g) => g.name)).toEqual(['Went to Kalshi'])
+    expect(boards.get(board.id).blocks).toMatchObject([{ source: { kind: 'goals', app: 'site' }, view: 'table' }])
+    semantic.close()
+  })
+
+  it('tells the model goals are not available without Semantic', async () => {
+    const t = await setup([{ call: 'list_goals', args: {} }, { text: 'No goals here.' }])
+    await t.builder.turn(t.board.id, 'goals?', { emit: t.emit })
+    expect(t.llm.responses()[0]).toEqual({ error: expect.stringContaining('--semantic-db') })
+  })
+})
