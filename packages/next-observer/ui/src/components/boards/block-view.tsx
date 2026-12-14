@@ -5,6 +5,7 @@ import { api, type Block, type BlockData, type Board } from '@/api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { renderInline } from '@/lib/inline-markdown'
+import { FunnelView } from '@/components/goals/funnel-view'
 import { ACCENT, delta, effectiveSize, formatMs, formatValue, goalDelta, gridPlace, noteParts, statSize, textSize } from '@/lib/boards'
 import { cn } from '@/lib/utils'
 
@@ -84,6 +85,8 @@ function BlockBody({ block, data, size, accentText }: { block: Block; data: Bloc
         </div>
       )
     }
+    case 'funnel':
+      return <FunnelView steps={data.steps} visits={data.visits} compact />
     case 'goals':
       return empty(data.rows, 'No goals for this application yet.') ?? (
         <Table head={['Goal', 'Conversion', 'Change', 'Visits']} small={small}>

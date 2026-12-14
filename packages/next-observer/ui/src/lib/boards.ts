@@ -16,6 +16,12 @@ export function formatMs(ms: number): string {
   return `${(ms / 3_600_000).toFixed(1)} h`
 }
 
+/** How long a step took, in words: "right at the start" rather than "0µs" when a visit begins with the first step. */
+export function stepTime(ms: number, first: boolean): string {
+  if (ms < 1000) return first ? 'usually right at the start of the visit' : 'usually right after the step before'
+  return `median ${formatMs(ms)} ${first ? 'into the visit' : 'from the step before'}`
+}
+
 export function formatValue(unit: OperationData['unit'], value: number | null): string {
   if (value === null) return '—'
   if (unit === 'ms') return formatMs(value)

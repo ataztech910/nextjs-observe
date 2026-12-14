@@ -15,6 +15,7 @@ import { blankCondition, conversionChange, goalWords, KIND_LABEL, percent, PERIO
 import { cn } from '@/lib/utils'
 
 type Condition = Extract<GoalInput, { conditions: unknown }>['conditions'][number]
+type Step = Extract<GoalInput, { kind: 'steps' }>['steps'][number]
 
 /** Goals and conversions, the way Yandex Metrica reports them — over the sessions Semantic records. */
 export function GoalsPage() {
@@ -153,19 +154,21 @@ export function GoalForm({ app, goal, range, onDone }: { app: string; goal?: Goa
   const [name, setName] = useState(goal?.name ?? '')
   const [kind, setKind] = useState<GoalInput['kind']>(goal?.kind ?? 'event')
   const [depth, setDepth] = useState(goal?.kind === 'depth' ? goal.depth : 3)
-  const [conditions, setConditions] = useState<Condition[]>(goal && goal.kind !== 'depth' ? goal.conditions : [blankCondition('event')])
+  const [conditions, setConditions] = useState<Condition[]>(goal && goal.kind !== 'depth' && goal.kind !== 'steps' ? goal.conditions : [blankCondition('event')])
+  // A funnel starts with two steps: usually a page, then an action on it.
+  const [steps, setSteps] = useState<Step[]>(goal?.kind === 'steps' ? goal.steps : [{ name: 'Step 1', conditions: [blankCondition('page')] }, { name: 'Step 2', conditions: [blankCondition('event')] }])
   useEffect(() => {
     // A page goal has page conditions, an event goal event ones; "any of these" keeps what there is.
     if (kind === 'page' || kind === 'event') setConditions((list) => list.map((c) => ((kind === 'page') === (c.on === 'route') ? c : blankCondition(kind))))
   }, [kind])
   const save = useMutation({
     mutationFn: () => {
-      const input = (kind === 'depth' ? { app, kind, name, depth } : { app, kind, name, conditions }) as GoalInput
+      const input = (kind === 'depth' ? { app, kind, name, depth } : kind === 'steps' ? { app, kind, name, steps } : { app, kind, name, conditions }) as GoalInput
       return goal ? api.changeGoal(goal.id, 'update', input) : api.createGoal(input)
     },
     onSuccess: onDone,
   })
-  const set = (i: number, next: Partial<Condition>) => setConditions((list) => list.map((c, j) => (j === i ? ({ ...c, ...next } as Condition) : c)))
+  const setStep = (i: number, next: Partial<Step>) => setSteps((list) => list.map((s, j) => (j === i ? { ...s, ...next } : s)))
 
   return (
     <Card className="gap-4 px-4 py-4" data-testid="goal-form">
@@ -182,12 +185,23 @@ export function GoalForm({ app, goal, range, onDone }: { app: string; goal?: Goa
         </div>
         {kind === 'depth' ? (
           <label className="flex items-center gap-2 text-sm">A visit views <Input type="number" min={2} max={1000} value={depth} onChange={(event) => setDepth(Number(event.target.value))} className="w-24" /> pages or more</label>
-        ) : (
-          <div className="space-y-2">
-            {conditions.map((c, i) => <ConditionRow key={i} condition={c} kind={kind} catalog={catalog.data} onChange={(next) => set(i, next)}
-              onRemove={conditions.length > 1 ? () => setConditions(conditions.filter((_, j) => j !== i)) : undefined} first={i === 0} />)}
-            {conditions.length < 10 && <Button type="button" variant="ghost" size="sm" onClick={() => setConditions([...conditions, blankCondition(kind === 'page' ? 'page' : 'event')])}><Plus aria-hidden /> or…</Button>}
+        ) : kind === 'steps' ? (
+          <div className="space-y-3" data-testid="funnel-steps">
+            <p className="text-xs text-muted-foreground">The steps must happen in this order in one visit; other pages and actions in between are fine.</p>
+            {steps.map((step, i) => (
+              <div key={i} className="space-y-2 rounded-lg border p-3">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs text-muted-foreground">{i + 1}.</span>
+                  <Input aria-label={`Step ${i + 1} name`} value={step.name} maxLength={200} onChange={(event) => setStep(i, { name: event.target.value })} className="max-w-72" />
+                  {steps.length > 2 && <Button type="button" variant="ghost" size="icon-xs" aria-label={`Remove step ${i + 1}`} onClick={() => setSteps(steps.filter((_, j) => j !== i))}><Trash2 aria-hidden /></Button>}
+                </div>
+                <ConditionList conditions={step.conditions} kind="any" catalog={catalog.data} onChange={(next) => setStep(i, { conditions: next })} />
+              </div>
+            ))}
+            {steps.length < 5 && <Button type="button" variant="ghost" size="sm" onClick={() => setSteps([...steps, { name: `Step ${steps.length + 1}`, conditions: [blankCondition('event')] }])}><Plus aria-hidden /> Add a step</Button>}
           </div>
+        ) : (
+          <ConditionList conditions={conditions} kind={kind} catalog={catalog.data} onChange={setConditions} />
         )}
         {save.error && <p role="alert" className="whitespace-pre-wrap text-sm text-destructive">{save.error.message}</p>}
         <div className="flex gap-2">
@@ -197,6 +211,18 @@ export function GoalForm({ app, goal, range, onDone }: { app: string; goal?: Goa
         </div>
       </form>
     </Card>
+  )
+}
+
+/** Conditions combined with OR: a goal's, or one funnel step's. */
+function ConditionList({ conditions, kind, catalog, onChange }: { conditions: Condition[]; kind: GoalInput['kind']; catalog?: GoalCatalog; onChange: (next: Condition[]) => void }) {
+  const set = (i: number, next: Partial<Condition>) => onChange(conditions.map((c, j) => (j === i ? ({ ...c, ...next } as Condition) : c)))
+  return (
+    <div className="space-y-2">
+      {conditions.map((c, i) => <ConditionRow key={i} condition={c} kind={kind} catalog={catalog} onChange={(next) => set(i, next)}
+        onRemove={conditions.length > 1 ? () => onChange(conditions.filter((_, j) => j !== i)) : undefined} first={i === 0} />)}
+      {conditions.length < 10 && <Button type="button" variant="ghost" size="sm" onClick={() => onChange([...conditions, blankCondition(kind === 'page' ? 'page' : 'event')])}><Plus aria-hidden /> or…</Button>}
+    </div>
   )
 }
 

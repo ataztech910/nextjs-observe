@@ -37,6 +37,7 @@ export const CATALOG = `Sources (source.kind) — every block has exactly one:
 - note {text ≤ 2000} — text for the board. Views: text.
 - goal {goalId, window, metric: conversion|reaches|converted|visits} — a product goal's number (conversion = visits that reached it ÷ visits) with its change against the window before. Views: stat.
 - goals {app, window} — the Conversions report: every goal of an application. Views: table.
+- funnel {goalId (a goal of kind steps), window} — visits per step of a funnel and the drop-off between steps. Views: funnel (typical size 6×5).
 window is one of ${Object.keys(WINDOWS).join(', ')} (always "the last …"; nothing older than 14 days exists).
 Time series (a line over time) are not available yet: say so when asked, and offer a number with its change instead.`
 
@@ -69,6 +70,7 @@ export function previewOf(data: BlockData): unknown {
     case 'checks': return { rows: data.rows.length, checks: data.rows.map((c) => ({ name: c.name, ok: c.ok })) }
     case 'services': return { rows: data.rows.length, services: data.rows.map((s) => ({ name: s.name, silent: s.silent, version: s.versions.at(-1) })) }
     case 'goal': return { name: data.name, value: data.value, previous: data.previous, unit: data.unit, visits: data.visits }
+    case 'funnel': return { name: data.name, visits: data.visits, steps: data.steps.map((st) => ({ name: st.name, visits: st.sessions, conversion: st.conversion })) }
     case 'goals': return { rows: data.rows.length, goals: data.rows.slice(0, 20).map((r) => ({ name: r.name, conversion: r.conversion, visits: r.sessions })) }
   }
 }
@@ -79,6 +81,7 @@ export const GOAL_RULES = `Product goals (what a visit should achieve), counted 
 - kind "event": an action the app records; conditions [{on: "event", op: equals|contains|regex, value, payload?: {field, equals}}] — e.g. market.open-venue with payload {field: "venue", equals: "kalshi"}.
 - kind "depth": {depth: N ≥ 2} pages or more in a visit.
 - kind "any": conditions of both kinds; any one of them reaches the goal.
+- kind "steps" (a funnel): {steps: [{name, conditions}, …]} — 2 to 5 steps that must happen in this order in one visit (other pages and actions in between are fine). Its report shows how many visits took each step and where they dropped off.
 Up to 10 conditions, combined with OR. A regex may not repeat a group or use lookarounds, and has at most 2 open-ended repetitions. A goal counts the visits recorded before it existed too.`
 
 const instruction = `You build live monitoring boards in an observability tool. The person describes what they want to watch or how the board should look; you change the board with the tools. Data comes only from the sources below — you never make up numbers.
@@ -130,7 +133,7 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
         execute: async () => {
           step('list_goals')
           if (!goals) return noGoals
-          return { goals: goals.list().map((g) => ({ id: g.id, app: g.app, name: g.name, kind: g.kind, ...(g.kind === 'depth' ? { depth: g.depth } : { conditions: g.conditions }) })) }
+          return { goals: goals.list().map((g) => ({ id: g.id, app: g.app, name: g.name, kind: g.kind, ...(g.kind === 'depth' ? { depth: g.depth } : g.kind === 'steps' ? { steps: g.steps } : { conditions: g.conditions }) })) }
         },
       }),
       new FunctionTool({

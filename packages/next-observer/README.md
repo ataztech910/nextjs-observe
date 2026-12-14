@@ -102,7 +102,10 @@ visitors and the change against the period before; automated browsers and the ob
 A goal counts the visits recorded before it existed, too. A goal's page shows its trend, conversion by app version and
 by entry page, where it is reached, and the visits behind it, each one link away from its replay in Semantic. Goals go
 on boards too (a goal's number, the Conversions table), and the board chat creates them: it reads which routes, events
-and payload values the app really records first. Funnels and the link to traces follow (docs/specs/product-analytics.md).
+and payload values the app really records first. A **funnel** is a goal of 2–5 steps that must happen in this order in one visit (anything in between is fine): its
+page shows how many visits took each step, the conversion from the step before, the drop-off with the visits that
+stopped there (each a replay away) and how long each step took; on a board it is a funnel block. The link to traces
+follows (docs/specs/product-analytics.md).
 `--demo` with `--semantic-db` adds a week of shop visits and three goals.
 
 **One operation up close** — its latency distribution, and a note when the calls fall into two clearly separate speeds

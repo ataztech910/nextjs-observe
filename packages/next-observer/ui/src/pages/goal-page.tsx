@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { conversionChange, goalWords, KIND_LABEL, percent, PERIODS, type PeriodKey } from '@/lib/goals'
 import { GoalForm } from '@/pages/goals-page'
+import { FunnelView } from '@/components/goals/funnel-view'
 import { cn } from '@/lib/utils'
 
 const goalRoute = getRouteApi('/goals/$goalId')
@@ -28,7 +29,7 @@ export function GoalPage({ goalId }: { goalId: string }) {
   if (detail.error || !detail.data) {
     return <div className="space-y-2"><p role="alert" className="text-sm text-destructive">{detail.error?.message ?? 'Goal not found'}</p><Link to="/goals" className="text-sm underline">All goals</Link></div>
   }
-  const { goal, result, byVersion, byEntry, byPage, visits, bucketMs } = detail.data
+  const { goal, result, byVersion, byEntry, byPage, visits, bucketMs, funnel } = detail.data
   const change = conversionChange(result.conversion, result.previous.conversion, result.previous.sessions)
 
   return (
@@ -58,6 +59,13 @@ export function GoalPage({ goalId }: { goalId: string }) {
         <Kpi label="Reaches" value={String(result.reaches)} note={result.reachesPerUser !== null ? `${result.reachesPerUser} per visitor who reached it` : '—'} />
         <Kpi label="Visitors" value={`${result.convertedBrowsers} / ${result.browsers}`} note={result.sessionsWithoutBrowser ? `${result.sessionsWithoutBrowser} visits without a browser id are not here` : 'browsers that reached it / all browsers'} />
       </div>
+
+      {funnel && (
+        <Card className="gap-3 px-4 py-4">
+          <h2 className="text-sm font-medium">Funnel <span className="font-normal text-muted-foreground">— {result.sessions} visits; each step in this order, in one visit</span></h2>
+          <FunnelView steps={funnel} visits={result.sessions} app={goal.app} />
+        </Card>
+      )}
 
       <Card className="gap-3 px-4 py-4">
         <h2 className="text-sm font-medium">Visits and conversions by {bucketMs < 86_400_000 ? 'hour' : 'day'}</h2>

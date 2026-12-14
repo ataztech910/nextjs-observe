@@ -28,3 +28,12 @@ describe('goals, as the Goals page shows them', () => {
     expect(blankCondition('any')).toEqual({ on: 'event', op: 'equals', value: '' })
   })
 })
+
+describe('a funnel step, in words', () => {
+  it('says "right at the start" instead of 0µs, and the median otherwise', async () => {
+    const { stepTime } = await import('../ui/src/lib/boards.js')
+    expect(stepTime(0, true)).toBe('usually right at the start of the visit')
+    expect(stepTime(400, false)).toBe('usually right after the step before')
+    expect(stepTime(41_580, false)).toBe('median 41.58s from the step before')
+  })
+})
