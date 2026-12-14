@@ -89,7 +89,10 @@ with the last deploy, and the services" becomes numbers, lists and tiles that ke
 own. Then change it the same way, in the board's chat: "make the numbers bigger", "put the services on top", "add
 errors of /api/markets for a week". The board builder is an agent on the observer's model (`OBSERVE_AI=real`: Kitana or
 Gemini) whose tools can only make valid blocks: sources from the observer's own data, a 12-column grid, size and
-accent tokens — no CSS, no code. **Pin to board** under any card an investigation finds turns that card into a block too.
+accent tokens — no CSS, no code. Charts over time too, as a line or bars: an operation's p50, p95, calls or error rate
+(one line per version when asked: "checkout p95 by version for the week"), or a goal's conversion, converted visits or
+visits ("conversion to Paid by hour for a day, as bars"). About 60 points whatever the window; a stretch without calls
+or visits is a gap, not a fall to zero. **Pin to board** under any card an investigation finds turns that card into a block too.
 **Add to Overview** puts a board on the Overview tab next to the standard overview: as two tabs, one after the other,
 or with either of them collapsed (or say so in the board's chat). With `--trace-db` boards, their chats and this choice
 are kept in the same file.

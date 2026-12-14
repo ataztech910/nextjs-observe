@@ -37,9 +37,11 @@ export const CATALOG = `Sources (source.kind) — every block has exactly one:
 - note {text ≤ 2000} — text for the board. Views: text.
 - goal {goalId, window, metric: conversion|reaches|converted|visits} — a product goal's number (conversion = visits that reached it ÷ visits) with its change against the window before. Views: stat.
 - goals {app, window} — the Conversions report: every goal of an application. Views: table.
+- series {operation (exact name), service?, window, metric: p50|p95|count|errorRate, byVersion?} — one operation over time; byVersion draws one line per version that served calls in the window (a bucket without calls is a gap, not zero). Views: line, bar (typical size 6×4).
+- trend {goalId, window, metric: conversion|converted|visits} — a goal over time (conversion has no point for a bucket without visits). Views: line, bar.
 - funnel {goalId (a goal of kind steps), window} — visits per step of a funnel and the drop-off between steps. Views: funnel (typical size 6×5).
 window is one of ${Object.keys(WINDOWS).join(', ')} (always "the last …"; nothing older than 14 days exists).
-Time series (a line over time) are not available yet: say so when asked, and offer a number with its change instead.`
+`
 
 export const LAYOUT_RULES = `Layout: a ${COLUMNS}-column grid; layout {x, y, w, h} in cells, x + w ≤ ${COLUMNS}; one row ≈ 4 rem high. Leave layout out and the block is placed in the first free spot. Typical sizes: stat 3×2, status 6×3, table/list 6×5, text 4×2; a full-width row is w ${COLUMNS}.
 Style tokens only: style {size: S|M|L|XL, accent: ${ACCENTS.join('|')}, emphasis: normal|highlight}; board theme {scale: S|M|L|XL (every block one step bigger or smaller), density: compact|comfortable, mode: auto|light|dark}. No fonts, CSS, colours outside the accents, images or code — say so when asked and offer the nearest token.
@@ -71,6 +73,8 @@ export function previewOf(data: BlockData): unknown {
     case 'services': return { rows: data.rows.length, services: data.rows.map((s) => ({ name: s.name, silent: s.silent, version: s.versions.at(-1) })) }
     case 'goal': return { name: data.name, value: data.value, previous: data.previous, unit: data.unit, visits: data.visits }
     case 'funnel': return { name: data.name, visits: data.visits, steps: data.steps.map((st) => ({ name: st.name, visits: st.sessions, conversion: st.conversion })) }
+    case 'series':
+    case 'trend': return { lines: data.lines.map((l) => ({ name: l.name, points: l.points.length, last: l.points.at(-1)?.v ?? null })), unit: data.unit }
     case 'goals': return { rows: data.rows.length, goals: data.rows.slice(0, 20).map((r) => ({ name: r.name, conversion: r.conversion, visits: r.sessions })) }
   }
 }

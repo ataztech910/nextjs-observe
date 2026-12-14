@@ -7,6 +7,9 @@ export type WindowKey = keyof typeof WINDOWS
 const windowKey = z.enum(Object.keys(WINDOWS) as [WindowKey, ...WindowKey[]])
 export const windowMinutes = (window: WindowKey) => WINDOWS[window]
 
+/** The width of one point of a chart over a window: about 60 points, whatever the window. */
+export const SERIES_BUCKET_MS: Record<WindowKey, number> = { '15m': 15_000, '1h': 60_000, '6h': 300_000, '24h': 900_000, '7d': 3_600_000, '14d': 7_200_000 }
+
 /** How often a block's data is asked for again: a short window changes fast, a week does not. */
 export function refreshMs(window: WindowKey | undefined): number {
   if (window === undefined || window === '15m' || window === '1h') return 15_000
@@ -32,11 +35,14 @@ export const sourceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('goals'), app: name, window: windowKey }),
   // A funnel goal (kind "steps"): how many visits took each step, and the drop-off.
   z.strictObject({ kind: z.literal('funnel'), goalId: z.string().regex(/^[0-9a-f]{16}$/), window: windowKey }),
+  // Over time: one operation (a line per version when asked), or a goal.
+  z.strictObject({ kind: z.literal('series'), service, operation: name, window: windowKey, metric: z.enum(['p50', 'p95', 'count', 'errorRate']).default('p95'), byVersion: z.boolean().optional() }),
+  z.strictObject({ kind: z.literal('trend'), goalId: z.string().regex(/^[0-9a-f]{16}$/), window: windowKey, metric: z.enum(['conversion', 'converted', 'visits']).default('conversion') }),
 ])
 export type Source = z.infer<typeof sourceSchema>
 export type SourceKind = Source['kind']
 
-export const VIEWS = ['stat', 'table', 'list', 'status', 'text', 'funnel'] as const
+export const VIEWS = ['stat', 'table', 'list', 'status', 'text', 'funnel', 'line', 'bar'] as const
 export type View = (typeof VIEWS)[number]
 
 /** Which views can show which source; the first one is the default. */
@@ -52,6 +58,8 @@ export const SOURCE_VIEWS: Record<SourceKind, readonly View[]> = {
   goal: ['stat'],
   goals: ['table'],
   funnel: ['funnel'],
+  series: ['line', 'bar'],
+  trend: ['line', 'bar'],
 }
 
 const SIZES = ['S', 'M', 'L', 'XL'] as const
@@ -124,6 +132,8 @@ export const DEFAULT_SIZE: Record<View, { w: number; h: number }> = {
   status: { w: 6, h: 3 },
   text: { w: 4, h: 2 },
   funnel: { w: 6, h: 5 },
+  line: { w: 6, h: 4 },
+  bar: { w: 6, h: 4 },
 }
 
 /** First free place, left to right, top to bottom, for a block of this size. */

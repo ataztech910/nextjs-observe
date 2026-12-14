@@ -114,6 +114,29 @@ export interface OperationStats {
   onlyColdStarts?: boolean
 }
 
+/** One operation over time. */
+export interface SeriesFilter {
+  /** Exact span name. */
+  operation: string
+  service?: string
+  fromMs: number
+  toMs: number
+  bucketMs: number
+  /** A line per service.version: where a deployment changed it. */
+  byVersion?: boolean
+}
+
+/** One bucket of a series. Buckets without calls are left out: no calls is not 0 ms. */
+export interface SeriesPoint {
+  /** Start of the bucket. */
+  t: number
+  version?: string | null
+  count: number
+  errors: number
+  p50Ms: number
+  p95Ms: number
+}
+
 export interface SpanFilter {
   service?: string
   /** Case-insensitive substring match on the span name. */
@@ -144,6 +167,11 @@ export interface StorageAdapter {
   queryTraces(filter?: TraceFilter): Promise<TraceSummary[]>
   getTrace(traceId: string): Promise<NormalizedSpan[]>
   getOperationStats(filter?: OperationFilter): Promise<OperationStats[]>
+  /**
+   * One operation (exact name) over time: a point per bucket, per version when asked — for line and bar charts. Optional:
+   * an adapter without it is served from querySpans (operationSeries in span-aggregates.ts).
+   */
+  getOperationSeries?(filter: SeriesFilter): Promise<SeriesPoint[]>
   /** Most recently received first. */
   querySpans(filter?: SpanFilter): Promise<NormalizedSpan[]>
   getServices(): Promise<ServiceInfo[]>

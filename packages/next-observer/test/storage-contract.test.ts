@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { MemoryStorage, percentile } from '../src/collector/memory-storage.js'
 import { SqliteStorage } from '../src/collector/sqlite-storage.js'
 import type { NormalizedSpan, StorageAdapter } from '../src/collector/types.js'
+import { operationSeries } from '../src/collector/span-aggregates.js'
 
 // Every StorageAdapter answers the same: these run on each of them.
 const stores: [string, () => StorageAdapter][] = [['memory', () => new MemoryStorage()], ['sqlite', () => new SqliteStorage(':memory:')]]
@@ -85,6 +86,32 @@ describe.each(stores)('%s storage', (_name, make) => {
       const storage = make()
       await storage.insertSpans([span({ traceId: T(9), parentSpanId: 'f'.repeat(16), name: 'late child' })])
       expect((await storage.queryTraces())[0].rootName).toBe('late child')
+    })
+  })
+
+  describe('getOperationSeries', () => {
+    it('buckets one operation over time — per version when asked — and leaves empty buckets out', async () => {
+      const storage = make()
+      await storage.insertSpans([
+        span({ traceId: T(1), name: 'GET /a', startTimeMs: 1000, durationMs: 10, serviceVersion: 'v1' }),
+        span({ traceId: T(2), name: 'GET /a', startTimeMs: 1500, durationMs: 30, serviceVersion: 'v1', status: 'error' }),
+        span({ traceId: T(3), name: 'GET /a', startTimeMs: 3500, durationMs: 50, serviceVersion: 'v2' }),
+        span({ traceId: T(4), name: 'GET /a/[id]', startTimeMs: 1200, durationMs: 999 }),
+        span({ traceId: T(5), name: 'GET /a', startTimeMs: 9000, durationMs: 999 }),
+      ])
+      const filter = { operation: 'GET /a', fromMs: 1000, toMs: 5000, bucketMs: 1000 }
+      expect(await operationSeries(storage, filter)).toEqual([
+        { t: 1000, count: 2, errors: 1, p50Ms: 10, p95Ms: 30 },
+        { t: 3000, count: 1, errors: 0, p50Ms: 50, p95Ms: 50 },
+      ])
+      expect(await operationSeries(storage, { ...filter, byVersion: true })).toEqual([
+        { t: 1000, version: 'v1', count: 2, errors: 1, p50Ms: 10, p95Ms: 30 },
+        { t: 3000, version: 'v2', count: 1, errors: 0, p50Ms: 50, p95Ms: 50 },
+      ])
+      expect(await operationSeries(storage, { ...filter, service: 'payments' })).toEqual([])
+      // An adapter without the method gets the same answer from querySpans.
+      const withoutSeries = { querySpans: storage.querySpans.bind(storage) } as unknown as StorageAdapter
+      expect(await operationSeries(withoutSeries, filter)).toEqual(await operationSeries(storage, filter))
     })
   })
 
