@@ -1,4 +1,5 @@
-import { trace } from '@opentelemetry/api'
+import { context, trace, TraceFlags } from '@opentelemetry/api'
+import { BROWSER_PROXY_PATH } from './constants.js'
 
 export const SEMANTIC_SCHEMA = 'next-observer/semantic-checkpoint@1'
 export const MAX_CHECKPOINT_BYTES = 64 * 1024
@@ -199,23 +200,37 @@ export function browserTraceContext(options: {
   const random = options.random ?? crypto
   const id = (bytes: number) => hex(random.getRandomValues(new Uint8Array(bytes)))
   const location = target.location
-  const include = options.include ?? ((url: URL) => url.origin === location?.origin)
+  // next-observe's own span export never joins a visit: it would count as one of the visitor's requests.
+  const own = (url: URL) => url.origin === location?.origin && url.pathname.startsWith(BROWSER_PROXY_PATH + '/')
+  const accepts = options.include ?? ((url: URL) => url.origin === location?.origin)
+  const include = (url: URL) => !own(url) && accepts(url)
   const original = target.fetch
   let current = id(16)
   let taken = false
-  const traced: typeof fetch = function (this: unknown, input, init) {
+  /** The headers to send with the checkpoint's trace, or undefined to leave the request as it is. */
+  function withTrace(input: Parameters<typeof fetch>[0], init: RequestInit | undefined, spanId: string): Headers | undefined {
     try {
       const url = new URL(input instanceof Request ? input.url : String(input), location?.href)
-      if (include(url)) {
-        // fetch(request, { headers }) replaces the request's headers: start from the ones that would be sent.
-        const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
-        if (!headers.has('traceparent')) {
-          headers.set('traceparent', `00-${current}-${id(8)}-01`)
-          return original.call(this, input, { ...init, headers })
-        }
-      }
-    } catch { /* a URL fetch itself would reject: leave it to fetch */ }
-    return original.call(this, input, init)
+      if (!include(url)) return undefined
+      // fetch(request, { headers }) replaces the request's headers: start from the ones that would be sent.
+      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+      if (headers.has('traceparent')) return undefined
+      headers.set('traceparent', `00-${current}-${spanId}-01`)
+      return headers
+    } catch {
+      return undefined // a URL fetch itself would reject: leave it to fetch
+    }
+  }
+  // fetch is called exactly once, outside any try: a request must never be sent twice.
+  const traced: typeof fetch = function (this: unknown, input, init) {
+    const spanId = id(8)
+    const headers = withTrace(input, init, spanId)
+    if (!headers) return original.call(this, input, init)
+    // With OpenTelemetry in the page (next-observe/client), its fetch instrumentation starts a span from the active
+    // context and writes its own traceparent: run it inside the checkpoint's trace, so that span — and the server's
+    // under it — join that trace too. Without a context manager this is a plain call.
+    const parent = trace.setSpanContext(context.active(), { traceId: current, spanId, traceFlags: TraceFlags.SAMPLED, isRemote: true })
+    return context.with(parent, () => original.call(this, input, { ...init, headers }))
   }
   target.fetch = traced
   return {

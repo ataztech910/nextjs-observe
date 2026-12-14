@@ -138,8 +138,12 @@ A browser usually has no active trace. `browserTraceContext()` gives each checkp
 next checkpoint, adds a W3C `traceparent` with it to the page's requests to its own server — the server's spans join
 that trace (OpenTelemetry in Next.js honours an incoming `traceparent`). That is what lets the observer put a goal next
 to the server: conversion by version with the p95 of those visits' requests, visits that met a failure, what failed
-where a funnel lost people. Only the page's own origin gets the header (pass `include` to narrow it further), and a
-request that already has a `traceparent` keeps it.
+where a funnel lost people. Only the page's own origin gets the header (pass `include` to narrow it further), never
+next-observe's own span export, and a request that already has a `traceparent` keeps it. With `next-observe/client` in
+the page, its fetch instrumentation's span joins the checkpoint's trace as well (the request runs in that trace's
+context), so the trace shows what the visitor waited for and, under it, what the server did. Start the context when
+the page loads, before the first checkpoint, or the page's first requests are not part of the visit; it covers `fetch`,
+not `XMLHttpRequest`.
 
 ```ts
 import { browserTraceContext, createSemanticRecorder } from 'next-observe/semantic'
