@@ -134,6 +134,22 @@ Only what the app passes is recorded. Fields named like secrets (`password`, `to
 recorder and refused by the observer, and a checkpoint is at most 64 KiB. Each checkpoint carries the active trace id,
 so the observer links a moment of the visit to the requests it made.
 
+A browser usually has no active trace. `browserTraceContext()` gives each checkpoint a trace id of its own and, until the
+next checkpoint, adds a W3C `traceparent` with it to the page's requests to its own server — the server's spans join
+that trace (OpenTelemetry in Next.js honours an incoming `traceparent`). That is what lets the observer put a goal next
+to the server: conversion by version with the p95 of those visits' requests, visits that met a failure, what failed
+where a funnel lost people. Only the page's own origin gets the header (pass `include` to narrow it further), and a
+request that already has a `traceparent` keeps it.
+
+```ts
+import { browserTraceContext, createSemanticRecorder } from 'next-observe/semantic'
+
+const traceContext = browserTraceContext({
+  include: (url) => url.origin === location.origin && !url.pathname.startsWith('/api/semantic/'),  // not the recorder's own writes
+})
+const recorder = createSemanticRecorder({ app: 'shop', sessionId, publish, traceContext })
+```
+
 ## Your own AI agents
 
 The AI agents run in `next-observer`, not here, and so does their configuration: the built-in specialists and your own
