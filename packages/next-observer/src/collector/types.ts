@@ -47,7 +47,12 @@ export interface NormalizedSpan {
   otlp?: OtlpSpanData
 }
 
+export type TraceCursor = Pick<TraceSummary, 'traceId' | 'startTimeMs'>
+export interface TracePage { traces: TraceSummary[]; nextCursor: string | null }
+
 export interface TraceFilter {
+  /** Open the next page, descending by start time and trace id. */
+  before?: TraceCursor
   service?: string
   /** Case-insensitive substring match on any span name in the trace. */
   operation?: string
@@ -138,6 +143,7 @@ export interface SeriesPoint {
 }
 
 export interface SpanFilter {
+  kind?: SpanKindName
   service?: string
   /** Case-insensitive substring match on the span name. */
   operation?: string

@@ -3,6 +3,7 @@ import type { Context } from '@opentelemetry/api'
 import { BatchSpanProcessor, type ReadableSpan, type Span, type SpanProcessor } from '@opentelemetry/sdk-trace-base'
 import { OTLPHttpJsonTraceExporter, OTLPHttpProtoTraceExporter, registerOTel } from '@vercel/otel'
 import { resolveServerOptions, type Destination, type ObserveServerOptions } from './exporter-config.js'
+import { OBSERVE_PROXY_REQUEST } from './export-paths.js'
 
 export {
   parseOtlpHeaders,
@@ -63,6 +64,11 @@ export class DropSpans implements SpanProcessor {
   }
 }
 
+export function isObserveProxy(span: Pick<ReadableSpan, 'name' | 'attributes'>): boolean {
+  return [span.name, ...['http.url', 'url.full', 'url.path', 'http.target', 'next.route', 'http.route'].map(key => span.attributes[key])]
+    .some(value => typeof value === 'string' && OBSERVE_PROXY_REQUEST.test(value))
+}
+
 export function register(options?: ObserveServerOptions): void {
   const { serviceName, serviceVersion, destinations, endpoint } = resolveServerOptions(options)
   const foreign = destinations.map((d) => d.url).filter((url) => !url.startsWith(`${endpoint}/`))
@@ -70,10 +76,10 @@ export function register(options?: ObserveServerOptions): void {
     serviceName,
     attributes: { 'service.instance.id': INSTANCE_ID, ...(serviceVersion ? { 'service.version': serviceVersion } : {}) },
     // Exporting traces is a fetch too, and so is the /__observe proxy forwarding browser spans — neither is app traffic.
-    instrumentationConfig: { fetch: { ignoreUrls: [`${endpoint}/`, ...foreign] } },
+    instrumentationConfig: { fetch: { ignoreUrls: [`${endpoint}/`, ...foreign, OBSERVE_PROXY_REQUEST] } },
     // One batch processor per destination, every span goes to each. No `traceExporter`, and no 'auto' — @vercel/otel's
     // 'auto' adds its own exporter whenever OTEL_EXPORTER_OTLP_*_ENDPOINT is set, and every span would go twice. Kept only
     // on Vercel with its collector (VERCEL_OTEL_ENDPOINTS: trace drains), where it adds just that.
-    spanProcessors: [...(process.env.VERCEL_OTEL_ENDPOINTS ? (['auto'] as const) : []), ...destinations.map((d) => new DropSpans(new BatchSpanProcessor(exporterFor(d), { scheduledDelayMillis: serverBatchDelayMs() }), isDevNoise))],
+    spanProcessors: [...(process.env.VERCEL_OTEL_ENDPOINTS ? (['auto'] as const) : []), ...destinations.map((d) => new DropSpans(new BatchSpanProcessor(exporterFor(d), { scheduledDelayMillis: serverBatchDelayMs() }), span => isDevNoise(span) || isObserveProxy(span)))],
   })
 }

@@ -12,7 +12,7 @@ import type { TrafficMetric } from '@/components/dashboard/recorded-traffic'
 import { formatDuration } from '@/lib/waterfall'
 
 const RecordedTraffic = lazy(() => import('@/components/dashboard/recorded-traffic').then((module) => ({ default: module.RecordedTraffic })))
-const REFRESH_MS = 2000
+const REFRESH_MS = 15_000
 const dashboardRoute = getRouteApi('/')
 const pct = (n: number) => `${Math.round(n * 100)}%`
 
@@ -26,7 +26,7 @@ export function DashboardPage() {
   const overview = useQuery({
     queryKey: ['overview', windowMs, service, period?.toMs],
     queryFn: () => api.overview(windowMs, service, period?.toMs),
-    refetchInterval: period && period.toMs <= Date.now() ? false : windowMs > OVERVIEW_WINDOWS['24h'] ? 10_000 : REFRESH_MS,
+    refetchInterval: period && period.toMs <= Date.now() ? false : windowMs >= OVERVIEW_WINDOWS['24h'] ? 60_000 : REFRESH_MS,
   })
   const services = useQuery({ queryKey: ['services'], queryFn: api.services, refetchInterval: REFRESH_MS })
   const o = overview.data

@@ -228,3 +228,34 @@ describe('OTLP protobuf and gzip ingest', () => {
     }
   })
 })
+
+it('filters telemetry uploads and their children, then pages distinct traces with tied times', async () => {
+  const { MemoryStorage } = await import('../src/collector/memory-storage.js')
+  const { SqliteStorage } = await import('../src/collector/sqlite-storage.js')
+  for (const storage of [new MemoryStorage(), new SqliteStorage(':memory:')]) {
+    const server = await startCollector({ port: 0, uiDir: false, storage })
+    try {
+      const traceIds = ['a', 'b', 'c'].map(value => value.repeat(32))
+      const span = (traceId: string, spanId: string, name: string, parentSpanId?: string) => ({
+        traceId, spanId, name, ...(parentSpanId ? { parentSpanId } : {}), kind: parentSpanId ? 1 : 2,
+        startTimeUnixNano: '1000000000', endTimeUnixNano: '1020000000',
+      })
+      const transport = 'd'.repeat(16)
+      const spans = [span(traceIds[0], 'e'.repeat(16), 'load route module', transport),
+        span(traceIds[0], transport, 'POST /api/next-observe/[...path]'),
+        ...traceIds.map(id => span(id, 'f'.repeat(16), 'GET /markets'))]
+      expect((await post(JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans }] }] }), undefined, server.url)).ok).toBe(true)
+      expect(await storage.count()).toBe(3)
+      const page = async (path: string) => (await fetch(server.url + path)).json()
+      const first = await page('/api/traces/page?limit=2')
+      expect(first.traces.map((item: { traceId: string }) => item.traceId)).toEqual([traceIds[2], traceIds[1]])
+      const second = await page('/api/traces/page?limit=2&cursor=' + encodeURIComponent(first.nextCursor))
+      expect(second.traces.map((item: { traceId: string }) => item.traceId)).toEqual([traceIds[0]])
+      expect(second.nextCursor).toBeNull()
+      expect(await page('/api/traces?limit=2')).toEqual(first.traces)
+    } finally {
+      await server.close()
+      if (storage instanceof SqliteStorage) storage.close()
+    }
+  }
+})

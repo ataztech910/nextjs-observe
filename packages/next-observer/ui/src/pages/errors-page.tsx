@@ -9,7 +9,7 @@ import { DEFAULT_WINDOW, WINDOWS, WindowPicker } from '@/components/window-picke
 import { defectPrompt } from '@/lib/agent-prompt'
 import { affectedBy, questionFor } from '@/lib/defects'
 
-const REFRESH_MS = 2000
+const REFRESH_MS = 15_000
 const errorsRoute = getRouteApi('/errors')
 
 function ago(ms: number): string {
