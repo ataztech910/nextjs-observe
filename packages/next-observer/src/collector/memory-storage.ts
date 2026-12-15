@@ -80,9 +80,11 @@ export class MemoryStorage implements StorageAdapter {
       if (filter.minDurationMs !== undefined && summary.durationMs < filter.minDurationMs) continue
       if (filter.fromMs !== undefined && summary.startTimeMs < filter.fromMs) continue
       if (filter.toMs !== undefined && summary.startTimeMs > filter.toMs) continue
+      if (filter.before && (summary.startTimeMs > filter.before.startTimeMs ||
+        (summary.startTimeMs === filter.before.startTimeMs && traceId >= filter.before.traceId))) continue
       result.push(summary)
     }
-    return result.sort((a, b) => b.startTimeMs - a.startTimeMs).slice(0, filter.limit ?? 50)
+    return result.sort((a, b) => b.startTimeMs - a.startTimeMs || (b.traceId > a.traceId ? 1 : -1)).slice(0, filter.limit ?? 50)
   }
 
   async getTrace(traceId: string): Promise<NormalizedSpan[]> {
@@ -118,6 +120,7 @@ export class MemoryStorage implements StorageAdapter {
       if (filter.service && s.service !== filter.service) continue
       if (filter.operation && !nameMatches(s.name, filter.operation)) continue
       if (filter.hideFramework && isFrameworkSpan(s)) continue
+      if (filter.kind !== undefined && s.kind !== filter.kind) continue
       if (filter.status && s.status !== filter.status) continue
       if (filter.fromMs !== undefined && s.startTimeMs < filter.fromMs) continue
       if (filter.toMs !== undefined && s.startTimeMs > filter.toMs) continue

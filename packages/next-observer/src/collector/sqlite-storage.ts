@@ -74,6 +74,7 @@ export class SqliteStorage implements StorageAdapter {
       CREATE INDEX IF NOT EXISTS spans_version ON spans(service, service_version, start_ms);
       CREATE TABLE IF NOT EXISTS traces (trace_id TEXT PRIMARY KEY, start_ms REAL NOT NULL, end_ms REAL NOT NULL);
       CREATE INDEX IF NOT EXISTS traces_start ON traces(start_ms);
+      CREATE INDEX IF NOT EXISTS traces_page ON traces(start_ms DESC, trace_id DESC);
       CREATE INDEX IF NOT EXISTS traces_end ON traces(end_ms);
       CREATE TABLE IF NOT EXISTS first_requests (key TEXT PRIMARY KEY, trace_id TEXT NOT NULL, span_id TEXT NOT NULL, start_ms REAL NOT NULL);
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -162,6 +163,7 @@ export class SqliteStorage implements StorageAdapter {
     const params: (string | number)[] = []
     if (filter.fromMs !== undefined) { where.push('t.start_ms >= ?'); params.push(filter.fromMs) }
     if (filter.toMs !== undefined) { where.push('t.start_ms <= ?'); params.push(filter.toMs) }
+    if (filter.before) { where.push('(t.start_ms, t.trace_id) < (?, ?)'); params.push(filter.before.startTimeMs, filter.before.traceId) }
     if (filter.service) { where.push('EXISTS (SELECT 1 FROM spans s WHERE s.trace_id = t.trace_id AND +s.service = ?)'); params.push(filter.service) }
     if (filter.operation) {
       where.push(`EXISTS (SELECT 1 FROM spans s WHERE s.trace_id = t.trace_id AND ${filter.exactOperation ? '+s.name = ?' : 'trace_contains(s.name, ?)'})`)
@@ -170,7 +172,7 @@ export class SqliteStorage implements StorageAdapter {
     if (filter.hasError !== undefined) {
       where.push(`${filter.hasError ? '' : 'NOT '}EXISTS (SELECT 1 FROM spans s WHERE s.trace_id = t.trace_id AND +s.status = 'error')`)
     }
-    const sql = `SELECT t.trace_id FROM traces t ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY t.start_ms DESC, t.rowid ASC`
+    const sql = `SELECT t.trace_id FROM traces t ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY t.start_ms DESC, t.trace_id DESC`
     const limit = filter.limit ?? 50
     const result: TraceSummary[] = []
     if (limit <= 0) return result
@@ -274,6 +276,7 @@ function spanWhere(filter: SpanFilter & OperationFilter): { where: string; param
   if (filter.service) { clauses.push('service = ?'); params.push(filter.service) }
   if (filter.operation) { clauses.push('trace_contains(name, ?)'); params.push(filter.operation) }
   if (filter.hideFramework) clauses.push('framework = 0')
+  if ('kind' in filter && filter.kind !== undefined) { clauses.push('kind = ?'); params.push(filter.kind) }
   if (filter.status) { clauses.push('status = ?'); params.push(filter.status) }
   if (filter.fromMs !== undefined) { clauses.push('start_ms >= ?'); params.push(filter.fromMs) }
   if (filter.toMs !== undefined) { clauses.push('start_ms <= ?'); params.push(filter.toMs) }

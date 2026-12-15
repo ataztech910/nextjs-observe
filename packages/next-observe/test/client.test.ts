@@ -70,3 +70,15 @@ describe('flushWhenHidden', () => {
     await new Promise((r) => setTimeout(r, 0))
   })
 })
+
+describe('export URL exclusions', () => {
+  it('excludes the browser exporter from fetch and XHR instrumentation', async () => {
+    const { exportUrlPattern, OBSERVE_PROXY_REQUEST } = await import('../src/export-paths.js')
+    const proxy = exportUrlPattern('/__observe/v1/traces')
+    expect(proxy.test('https://app.test/__observe/v1/traces?test=1')).toBe(true)
+    expect(proxy.test('https://app.test/__observe/v1/traces-details')).toBe(false)
+    expect(exportUrlPattern('https://otel.test/ingest').test('https://otel.test/ingest')).toBe(true)
+    expect(OBSERVE_PROXY_REQUEST.test('POST /api/next-observe/[...path]')).toBe(true)
+    expect(OBSERVE_PROXY_REQUEST.test('GET /api/orders')).toBe(false)
+  })
+})

@@ -10,7 +10,7 @@ import type { Defect } from '../../src/collector/defects'
 import type { Histogram, OperationDetails, Speed } from '../../src/collector/operation'
 import type { Overview, RouteRow } from '../../src/collector/overview'
 import type { Regression } from '../../src/debug/regression'
-import type { NormalizedSpan, OperationStats, ServiceInfo, TraceSpan, TraceSummary } from '../../src/collector/types'
+import type { NormalizedSpan, OperationStats, ServiceInfo, TracePage, TraceSpan, TraceSummary } from '../../src/collector/types'
 import type { Block, Board, NewBlock, View } from '../../src/boards/spec'
 import type { BlockData } from '../../src/boards/sources'
 import type { BoardMessage, HomeMode } from '../../src/boards/store'
@@ -75,6 +75,7 @@ export const api = {
   health: () => get<{ status: string; spans: number }>('/health'),
   services: () => get<ServiceInfo[]>('/api/services'),
   traces: (search: TraceSearch & { exactOperation?: boolean; fromMs?: number; limit?: number }) => get<TraceSummary[]>(`/api/traces${query({ limit: 200, ...search })}`),
+  tracePage: (search: TraceSearch, cursor?: string) => get<TracePage>(`/api/traces/page${query({ ...search, limit: 50, cursor })}`),
   trace: (traceId: string) => get<{ traceId: string; spans: TraceSpan[]; check?: string }>(`/api/traces/${traceId}`),
   overview: (windowMs: number, service?: string, toMs?: number) => get<Overview>(`/api/overview${query({ windowMs, service, toMs, endExclusive: toMs === undefined ? undefined : true })}`),
   operation: (operation: string, windowMs: number, service?: string, toMs?: number) => get<OperationDetails>(`/api/operation${query({ operation, windowMs, service, toMs })}`),

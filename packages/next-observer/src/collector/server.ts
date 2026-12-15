@@ -35,6 +35,7 @@ import { createBoardRoutes } from '../boards/routes.js'
 import { BoardError } from '../boards/spec.js'
 import { Boards, MemoryBoardStore } from '../boards/store.js'
 import type { ChatEvent, ChatHandler, ProactiveEvent } from './chat.js'
+import { withoutObserveTransport } from './observe-transport.js'
 import { ChatHistory } from './chat-history.js'
 import { InvestigationBudget, MAX_WAITING } from './budget.js'
 import { gunzipSync } from 'node:zlib'
@@ -282,7 +283,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     } else if (signal === 'metrics') {
       await metricStorage!.insertMetrics(decodeOtlpMetrics(payload, options.metricLimits))
     } else {
-      const spans = decodeOtlpJson(payload, options.traceLimits)
+      const spans = withoutObserveTransport(decodeOtlpJson(payload, options.traceLimits))
       const inserted = storage.insertSpansOnce ? await storage.insertSpansOnce(spans) : await storage.insertSpans(spans).then(() => spans)
       // Cold starts and the observer's own checks are stored, but do not train the anomaly detector.
       options.detector?.observe(inserted.filter((s) => !storage.isColdStart(s) && !options.checks?.isCheckTrace?.(s.traceId)))
@@ -678,7 +679,13 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       return send(res, 200, { ...result, quantileMethod: 'explicit-bucket-linear-interpolation', points: result.points.map((m) => ({ ...m, quantiles: m.type === 'histogram' ? histogramQuantiles(m.point) : null })) })
     }
     if (url.pathname === '/api/services') return send(res, 200, await storage.getServices())
-    if (url.pathname === '/api/traces') {
+    if (url.pathname === '/api/traces' || url.pathname === '/api/traces/page') {
+      const paged = url.pathname.endsWith('/page')
+      const limit = numberParam(q, 'limit') ?? 50
+      if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new HttpError(400, 'limit must be an integer from 1 through 200')
+      const cursor = q.get('cursor')
+      const match = cursor === null ? null : /^([0-9]+(?:\.[0-9]+)?)~([0-9a-f]{32})$/.exec(cursor)
+      if (cursor !== null && (!match || !Number.isFinite(Number(match[1])))) throw new HttpError(400, 'invalid trace cursor')
       // 'real': without the observer's own checks; 'checks': only theirs. The filter is applied before the limit.
       const traffic = stringParam(q, 'traffic')
       if (traffic !== undefined && traffic !== 'real' && traffic !== 'checks') throw new HttpError(400, 'traffic must be real or checks')
@@ -692,12 +699,15 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         hasError: booleanParam(q, 'hasError'),
         fromMs: numberParam(q, 'fromMs'),
         toMs: numberParam(q, 'toMs'),
-        limit: numberParam(q, 'limit'),
+        limit: paged ? limit + 1 : limit,
+        before: match ? { startTimeMs: Number(match[1]), traceId: match[2] } : undefined,
       })
-      return send(res, 200, traces.map((t) => {
+      const page = traces.slice(0, limit).map((t) => {
         const check = checkOf(t.traceId)
         return check === undefined ? t : { ...t, check }
-      }))
+      })
+      const last = page.at(-1)
+      return send(res, 200, paged ? { traces: page, nextCursor: traces.length > limit && last ? `${last.startTimeMs}~${last.traceId}` : null } : page)
     }
     const traceMatch = url.pathname.match(/^\/api\/traces\/([0-9a-f]{32})$/)
     if (traceMatch) {
@@ -729,9 +739,12 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       const nowMs = numberParam(q, 'toMs') ?? Date.now()
       if (!Number.isSafeInteger(nowMs)) throw new HttpError(400, 'toMs must be an integer timestamp')
       const endExclusive = isOverview && booleanParam(q, 'endExclusive') === true
+      const service = stringParam(q, 'service')
+      const operation = isOverview ? undefined : stringParam(q, 'operation')
+      if (!isOverview && !operation) throw new HttpError(400, 'operation is required')
       // Two windows: the current one and the one before it, for "since last period".
-      const spans = await storage.querySpans({ fromMs: nowMs - 2 * windowMs, toMs: nowMs, limit: Number.MAX_SAFE_INTEGER })
-      const overviewOptions = { nowMs, windowMs, endExclusive, buckets: OVERVIEW_BUCKETS, service: stringParam(q, 'service'), isColdStart: (s: NormalizedSpan) => storage.isColdStart(s) }
+      const spans = await storage.querySpans({ fromMs: nowMs - 2 * windowMs, toMs: nowMs, service, operation, kind: isOverview ? 'server' : undefined, limit: Number.MAX_SAFE_INTEGER })
+      const overviewOptions = { nowMs, windowMs, endExclusive, buckets: OVERVIEW_BUCKETS, service, isColdStart: (s: NormalizedSpan) => storage.isColdStart(s) }
       if (isOverview) {
         const overview = computeOverview(spans, overviewOptions)
         if (options.semantic) {
@@ -742,9 +755,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         }
         return send(res, 200, overview)
       }
-      const operation = stringParam(q, 'operation')
-      if (!operation) throw new HttpError(400, 'operation is required')
-      return send(res, 200, computeOperation(spans, { ...overviewOptions, operation }))
+      return send(res, 200, computeOperation(spans, { ...overviewOptions, operation: operation! }))
     }
     if (url.pathname === '/api/checks') {
       const report: ChecksReport = { checks: options.checks?.list() ?? [], nowMs: Date.now(), rule: options.checks?.rule ?? CHECK_RULE, investigates: Boolean(options.checks?.anomalies && options.chat) }
@@ -754,18 +765,20 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       const windowMs = numberParam(q, 'windowMs') ?? OVERVIEW_DEFAULT_WINDOW_MS
       if (windowMs < 60_000 || windowMs > 86_400_000) throw new HttpError(400, 'windowMs must be between 60000 (1 min) and 86400000 (24 h)')
       const nowMs = numberParam(q, 'toMs') ?? Date.now()
+      const service = stringParam(q, 'service')
+      const historyComplete = storage.isHistoryComplete()
       // Every failed span stored, not just the window: "first seen" and "new in v2" need the history.
-      const failed = await storage.querySpans({ status: 'error', toMs: nowMs, limit: Number.MAX_SAFE_INTEGER })
+      const failed = await storage.querySpans({ status: 'error', service, toMs: nowMs, limit: Number.MAX_SAFE_INTEGER })
       const deployOrder = new Map((await storage.getServices()).map((s) => [s.name, s.versions]))
       // Only asked when old spans were dropped: is the operation still on record in the version before the latest?
-      const ran = new Set((await storage.getOperationStats({ toMs: nowMs, byVersion: true })).map((s) => `${s.service}\u0000${s.operation}\u0000${s.serviceVersion}`))
+      const ran = new Set((historyComplete ? [] : await storage.getOperationStats({ service, toMs: nowMs, byVersion: true })).map((s) => `${s.service}\u0000${s.operation}\u0000${s.serviceVersion}`))
       const defects = computeDefects(failed, {
         nowMs,
         windowMs,
         buckets: OVERVIEW_BUCKETS,
-        service: stringParam(q, 'service'),
+        service,
         deployOrder,
-        historyComplete: storage.isHistoryComplete(),
+        historyComplete,
         ranIn: (service, operation, version) => ran.has(`${service}\u0000${operation}\u0000${version}`),
       })
       return send(res, 200, defects)

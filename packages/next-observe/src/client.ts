@@ -10,6 +10,7 @@ import { BatchSpanProcessor, WebTracerProvider } from '@opentelemetry/sdk-trace-
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions'
 import { captureBrowserErrors, markFailedFetch, markFailedXhr } from './browser-errors.js'
 import { BROWSER_PROXY_PATH, DEFAULT_SERVICE_NAME } from './constants.js'
+import { exportUrlPattern } from './export-paths.js'
 
 export interface ObserveClientOptions {
   serviceName?: string
@@ -62,15 +63,15 @@ export function registerClient(options?: ObserveClientOptions): WebTracerProvide
     spanProcessors: [new BatchSpanProcessor(new OTLPTraceExporter({ url: exportUrl }), { scheduledDelayMillis: 2000 })],
   })
   provider.register()
+  const ignoreUrls = [NEXT_DEV_REQUESTS, exportUrlPattern(exportUrl)]
   flushWhenHidden(provider, window, document)
   registerInstrumentations({
     instrumentations: [
       new DocumentLoadInstrumentation(),
-      // No ignoreUrls for our own exports: the OTLP exporter already suppresses tracing of its requests (checked e2e).
-      // `/__nextjs_…` is next dev's own traffic (its error overlay asks for source frames) — not the app's.
-      new FetchInstrumentation({ ignoreUrls: [NEXT_DEV_REQUESTS], applyCustomAttributesOnSpan: markFailedFetch }),
+      // Explicitly exclude the exporter fetch: batching and browser flushes can leave its suppression context.
+      new FetchInstrumentation({ ignoreUrls, applyCustomAttributesOnSpan: markFailedFetch }),
       // axios and older code talk to the API through XMLHttpRequest, not fetch.
-      new XMLHttpRequestInstrumentation({ ignoreUrls: [NEXT_DEV_REQUESTS], applyCustomAttributesOnSpan: markFailedXhr }),
+      new XMLHttpRequestInstrumentation({ ignoreUrls, applyCustomAttributesOnSpan: markFailedXhr }),
     ],
   })
   if (options?.errors !== false) {

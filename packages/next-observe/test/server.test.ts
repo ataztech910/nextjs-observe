@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { OBSERVE_PROXY_REQUEST } from '../src/export-paths.js'
 
 const calls = vi.hoisted(() => ({ registerOTel: [] as any[], exporter: [] as any[] }))
 
@@ -50,7 +51,7 @@ describe('register', () => {
   it('does not trace fetches to the collector (the /__observe proxy forwarding browser spans)', () => {
     vi.stubEnv('OBSERVE_ENDPOINT', 'https://observe.example.com/')
     register()
-    expect(calls.registerOTel[0].instrumentationConfig).toEqual({ fetch: { ignoreUrls: ['https://observe.example.com/'] } })
+    expect(calls.registerOTel[0].instrumentationConfig).toEqual({ fetch: { ignoreUrls: ['https://observe.example.com/', OBSERVE_PROXY_REQUEST] } })
   })
 
   it('reads env vars', () => {
@@ -88,7 +89,7 @@ describe('standard OTel exporter env vars', () => {
     register()
     expect(calls.exporter[0].url).toBe('https://api.vendor.io/otlp/traces')
     // The exporter's own fetches to a foreign backend are not traced either.
-    expect(calls.registerOTel[0].instrumentationConfig.fetch.ignoreUrls).toEqual(['http://127.0.0.1:4318/', 'https://api.vendor.io/otlp/traces'])
+    expect(calls.registerOTel[0].instrumentationConfig.fetch.ignoreUrls).toEqual(['http://127.0.0.1:4318/', 'https://api.vendor.io/otlp/traces', OBSERVE_PROXY_REQUEST])
   })
 
   it('options.tracesUrl is the observer destination, used as is', () => {
@@ -162,7 +163,7 @@ describe('several destinations', () => {
       { url: 'https://otlp.vendor.io/v1/traces', headers: { Authorization: 'Bearer vendor' }, protocol: 'http/protobuf' },
     ])
     expect(calls.registerOTel[0].spanProcessors).toHaveLength(2)
-    expect(calls.registerOTel[0].instrumentationConfig.fetch.ignoreUrls).toEqual(['http://127.0.0.1:4318/', 'https://otlp.vendor.io/v1/traces'])
+    expect(calls.registerOTel[0].instrumentationConfig.fetch.ignoreUrls).toEqual(['http://127.0.0.1:4318/', 'https://otlp.vendor.io/v1/traces', OBSERVE_PROXY_REQUEST])
   })
 
   it('the same URL from both sides is one destination with merged headers', () => {
