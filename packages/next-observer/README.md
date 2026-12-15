@@ -110,6 +110,9 @@ and payload values the app really records first. A **funnel** is a goal of 2–5
 page shows how many visits took each step, the conversion from the step before, the drop-off with the visits that
 stopped there (each a replay away) and how long each step took; on a board it is a funnel block.
 
+The application you pick in Goals, Semantic sessions, or Overview is remembered in the current browser.
+A link to a particular application or session keeps its own context.
+
 **Next to the traces** — what Metrica cannot show. Each checkpoint names the trace it was recorded in (`traceId`), so a
 goal's page joins its visits to the server's spans: conversion by app version next to the p95 and failure rate of those
 visits' requests; visits that **met a failure** (an error status or a 5xx, before reaching the goal — a failure after

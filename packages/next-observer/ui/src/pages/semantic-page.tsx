@@ -6,6 +6,7 @@ import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { rememberApplication, usePreferredApplication } from '@/lib/application-preference'
 import { semanticRequest } from '@/lib/semantic-api'
 import { semanticReplayOrigin } from '../../../src/collector/semantic-replay-origin'
 import type { SemanticSessionIndex, SemanticSessionSummary } from '../../../src/collector/semantic-types'
@@ -39,7 +40,7 @@ export function SemanticPage() {
   const navigate = useNavigate({ from: '/semantic' })
   const queryClient = useQueryClient()
   const [offset, setOffset] = useState(0)
-  const [application, setApplication] = useState('')
+  const application = usePreferredApplication()
   const [period, setPeriod] = useState<Period>('all')
   // People by default: a session an automated browser recorded is not what a person did.
   const [traffic, setTraffic] = useState<Traffic>('people')
@@ -101,9 +102,10 @@ export function SemanticPage() {
         </div>
         <div className="grid gap-1 text-xs text-muted-foreground">
           <label htmlFor="semantic-application">Application</label>
-          <select id="semantic-application" className="h-9 rounded-md border bg-card px-2.5 text-sm text-card-foreground" value={application}
-            onChange={(event) => { setApplication(event.target.value); clearSelection() }}>
+          <select id="semantic-application" className="h-9 rounded-md border bg-card px-2.5 text-sm text-card-foreground" value={application ?? ''}
+            onChange={(event) => { rememberApplication(event.target.value || undefined); clearSelection() }}>
             <option value="">All applications</option>
+            {application && !sessions.data?.applications.includes(application) && <option>{application}</option>}
             {sessions.data?.applications.map((name) => <option key={name}>{name}</option>)}
           </select>
         </div>
