@@ -93,16 +93,17 @@ const performanceRoute = createRoute({ getParentRoute: () => rootRoute, path: '/
 
 const SemanticPage = lazyRouteComponent(() => import('@/pages/semantic-page'), 'SemanticPage')
 
+const semanticId = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(value) ? value : undefined
+
 const semanticRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/semantic',
   validateSearch: (search: Record<string, unknown>): { replay?: string; view?: 'feedback'; app?: string; session?: string } => {
-    const id = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(value) ? value : undefined
     return {
       replay: typeof search.replay === 'string' ? search.replay : undefined,
       view: search.view === 'feedback' ? 'feedback' : undefined,
-      app: id(search.app),
-      session: id(search.session),
+      app: semanticId(search.app),
+      session: semanticId(search.session),
     }
   },
   component: SemanticPage,
@@ -116,7 +117,15 @@ const GoalsPage = lazyRouteComponent(() => import('@/pages/goals-page'), 'GoalsP
 const goalPeriod = (search: Record<string, unknown>): { period?: '24h' | '30d' | '7d' } => ({
   period: search.period === '24h' || search.period === '30d' || search.period === '7d' ? search.period : undefined,
 })
-const goalsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/goals', validateSearch: goalPeriod, component: GoalsPage })
+const goalsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/goals',
+  validateSearch: (search: Record<string, unknown>): ReturnType<typeof goalPeriod> & { app?: string } => ({
+    ...goalPeriod(search),
+    app: semanticId(search.app),
+  }),
+  component: GoalsPage,
+})
 const GoalPage = lazyRouteComponent(() => import('@/pages/goal-page'), 'GoalPage')
 const goalRoute = createRoute({ getParentRoute: () => rootRoute, path: '/goals/$goalId', validateSearch: goalPeriod, component: () => <GoalPage goalId={goalRoute.useParams().goalId} /> })
 
