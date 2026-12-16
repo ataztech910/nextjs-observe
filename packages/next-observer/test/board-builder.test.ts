@@ -4,7 +4,7 @@ import { createBoardBuilder, describeBoard, type BoardTurnEvent } from '../src/b
 import { Boards, MemoryBoardStore } from '../src/boards/store.js'
 import { MemoryStorage, startCollector, type Collector, type NormalizedSpan } from '../src/collector/index.js'
 
-type Step = { call: string; args: Record<string, unknown> } | { text: string } | 'hang'
+type Step = { call: string; args: Record<string, unknown> | (() => Record<string, unknown>) } | { text: string } | 'hang'
 
 /** A model that follows a script: each request gets the next step — a function call or the final text. */
 class ScriptedLlm extends BaseLlm {
@@ -17,7 +17,7 @@ class ScriptedLlm extends BaseLlm {
     this.requests.push(request)
     const step = this.steps[this.next++] ?? { text: '(no script)' }
     if (step === 'hang') await new Promise((_, reject) => signal?.addEventListener('abort', () => reject(new Error('aborted'))))
-    else if ('call' in step) yield { content: { role: 'model', parts: [{ functionCall: { name: step.call, args: step.args } }] }, turnComplete: true }
+    else if ('call' in step) yield { content: { role: 'model', parts: [{ functionCall: { name: step.call, args: typeof step.args === 'function' ? step.args() : step.args } }] }, turnComplete: true }
     else yield { content: { role: 'model', parts: [{ text: step.text }] }, turnComplete: true }
   }
   async connect(): Promise<BaseLlmConnection> {
@@ -132,10 +132,31 @@ describe('board builder', () => {
     await expect(t.builder.turn('aaaaaaaaaaaa', 'hi', { emit: t.emit })).rejects.toMatchObject({ status: 404 })
   })
 
-  it('does not show a call the provider could not parse as the answer', async () => {
-    const t = await setup([{ text: '{"tool_call":{"name":"add_blocks","args":{' }])
+  it('retries a leaked JSON call for a text answer without write tools', async () => {
+    const t = await setup([{ text: '{"tool_call":{"name":"add_blocks","args":{' }, { text: 'Which metric should I add?' }])
     await t.builder.turn(t.board.id, 'add something', { emit: t.emit })
-    expect(t.events.at(-1)).toEqual({ type: 'reply', text: 'Done.' })
+    expect(t.events.at(-1)).toEqual({ type: 'reply', text: 'Which metric should I add?' })
+    expect(Object.keys(t.llm.requests.at(-1)!.toolsDict))
+      .toEqual(['list_goals', 'goal_catalog', 'list_sources', 'preview_source'])
+  })
+
+  it('answers a recommendation in chat and leaves the board and goals out of the write path', async () => {
+    const t = await setup([
+      { text: 'Here are the metrics: <invoke name="add_blocks"><parameter name="blocks">[{"title":"Conversions"}' },
+      { text: 'Рекомендую тренд конверсии и число визитов с промптом.' },
+      { call: 'add_blocks', args: { blocks: [p95] } },
+      { text: 'Добавил p95.' },
+    ])
+    await t.builder.turn(t.board.id, 'порекомендуй, но не рендери', { emit: t.emit })
+    expect(t.boards.get(t.board.id)).toEqual(t.board)
+    expect(t.events).toEqual([{ type: 'reply', text: 'Рекомендую тренд конверсии и число визитов с промптом.' }])
+    expect(t.boards.store.messages(t.board.id).at(-1)?.text).not.toContain('<invoke')
+    for (const request of t.llm.requests) {
+      expect(Object.keys(request.toolsDict))
+        .toEqual(['list_goals', 'goal_catalog', 'list_sources', 'preview_source'])
+    }
+    await t.builder.turn(t.board.id, 'добавь p95 на борд', { emit: t.emit })
+    expect(t.boards.get(t.board.id).blocks).toHaveLength(1)
   })
 })
 
@@ -145,7 +166,8 @@ describe('board chat API', () => {
 
   it('streams the turn: steps, the board as it changes, then the answer; keeps the chat', async () => {
     const llm = new ScriptedLlm([{ call: 'add_blocks', args: { blocks: [{ title: 'Services', source: { kind: 'services' } }] } }, { text: 'Added services.' }])
-    collector = await startCollector({ port: 0, uiDir: false, boardModel: llm })
+    const boards = new Boards(new MemoryBoardStore())
+    collector = await startCollector({ port: 0, uiDir: false, boardModel: llm, boards })
     expect(await (await fetch(`${collector.url}/api/boards/builder`)).json()).toEqual({ enabled: true })
     const board = await (await fetch(`${collector.url}/api/boards`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'B' }) })).json() as { id: string }
     const res = await fetch(`${collector.url}/api/boards/${board.id}/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'add services' }) })
@@ -154,6 +176,10 @@ describe('board chat API', () => {
     expect(events.map((e) => e.type)).toEqual(['step', 'board', 'reply'])
     expect(events[1]).toMatchObject({ type: 'board', board: { blocks: [{ title: 'Services' }] } })
     expect(await (await fetch(`${collector.url}/api/boards/${board.id}/messages`)).json()).toMatchObject([{ role: 'user' }, { role: 'assistant', text: 'Added services.' }])
+    boards.store.addMessage(board.id, { role: 'assistant', text: '<invoke name="add_blocks">', atMs: Date.now() })
+    const messages = await (await fetch(`${collector.url}/api/boards/${board.id}/messages`)).text()
+    expect(messages).not.toContain('<invoke')
+    expect(messages).toContain('The model returned an incomplete answer.')
     const foreign = await fetch(`${collector.url}/api/boards/${board.id}/chat`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://evil.example' }, body: JSON.stringify({ message: 'x' }) })
     expect(foreign.status).toBe(403)
   })
@@ -181,7 +207,7 @@ describe('board chat API', () => {
 })
 
 describe('board builder and product goals', () => {
-  it('lists goals, reads what the app records, creates a goal and puts the Conversions report on the board', async () => {
+  it('finds the recorded application, reuses a matching goal and links the new goal to a board block', async () => {
     const { SemanticStore } = await import('../src/collector/semantic.js')
     const semantic = new SemanticStore(':memory:')
     const now = Date.now()
@@ -189,23 +215,27 @@ describe('board builder and product goals', () => {
     semantic.append(JSON.stringify({ schema: 'next-observer/semantic-checkpoint@1', app: 'site', sessionId: 's', id: 's-2', previousId: 's-1', sequence: 2, timestamp: now - 500, reason: 'action', state: { route: '/markets/btc', components: [] }, action: { type: 'market.open-venue', payload: { venue: 'kalshi' } } }))
     const boards = new Boards(new MemoryBoardStore())
     const board = boards.create({ title: 'Product' })
+    const goal = { app: 'site', kind: 'event', name: 'Went to Kalshi', conditions: [{ on: 'event', op: 'equals', value: 'market.open-venue', payload: { field: 'venue', equals: 'kalshi' } }] }
     const llm = new ScriptedLlm([
       { call: 'list_goals', args: {} },
       { call: 'goal_catalog', args: { app: 'site' } },
-      { call: 'create_goal', args: { goal: { app: 'site', kind: 'event', name: 'Went to Kalshi', conditions: [{ on: 'event', op: 'equals', value: 'market.open-venue', payload: { field: 'venue', equals: 'kalshi' } }] } } },
+      { call: 'create_goal', args: { goal } },
+      { call: 'create_goal', args: { goal: { ...goal, name: 'Equivalent definition' } } },
       { call: 'create_goal', args: { goal: { app: 'site', kind: 'event', name: 'Bad', conditions: [{ on: 'event', op: 'starts', value: 'x' }] } } },
-      { call: 'add_blocks', args: { blocks: [{ title: 'Conversions', source: { kind: 'goals', app: 'site', window: '7d' } }] } },
+      { call: 'add_blocks', args: () => ({ blocks: [{ title: 'Conversions', source: { kind: 'goal', goalId: semantic.goals.list('site')[0].id, window: '7d' } }] }) },
       { text: 'Created the goal and added the Conversions report.' },
     ])
-    const builder = createBoardBuilder({ boards, sources: { storage: new MemoryStorage(), now: () => now, goals: semantic.goals }, model: llm })
+    const builder = createBoardBuilder({ boards, sources: { storage: new MemoryStorage(), now: () => now, goals: semantic.goals, recordedApplications: () => semantic.recordedApplications() }, model: llm })
     await builder.turn(board.id, 'заведи цель переход на Kalshi и покажи конверсии', { emit: () => {} })
-    const [listed, catalog, created, refused] = llm.responses() as [{ goals: unknown[] }, { events: { type: string; fields: string[] }[] }, { id: string }, { error: string }]
-    expect(listed.goals).toEqual([])
+    const [listed, catalog, created, reused, refused] = llm.responses() as [{ goals: unknown[]; applications: string[] }, { events: { type: string; fields: string[] }[] }, { id: string; created: boolean }, { id: string; created: boolean }, { error: string }]
+    expect(listed).toEqual({ goals: [], applications: ['site'] })
     expect(catalog.events).toEqual([{ type: 'market.open-venue', count: 1, sessions: 1, fields: ['venue'], values: { venue: ['kalshi'] } }])
     expect(created.id).toMatch(/^[0-9a-f]{16}$/)
+    expect(created.created).toBe(true)
+    expect(reused).toMatchObject({ id: created.id, created: false })
     expect(refused.error).toBeTruthy()
     expect(semantic.goals.list('site').map((g) => g.name)).toEqual(['Went to Kalshi'])
-    expect(boards.get(board.id).blocks).toMatchObject([{ source: { kind: 'goals', app: 'site' }, view: 'table' }])
+    expect(boards.get(board.id).blocks).toMatchObject([{ source: { kind: 'goal', goalId: created.id }, view: 'stat' }])
     semantic.close()
   })
 

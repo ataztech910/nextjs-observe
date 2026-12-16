@@ -3,6 +3,7 @@ import { AgentTool, FunctionTool, InMemorySessionService, LlmAgent, Runner, type
 import { z } from 'zod'
 import type { StorageAdapter } from '../collector/types.js'
 import { createAgentQueries, type QueryOptions } from '../debug/queries.js'
+import { isLeakedToolCall } from './tool-reply.js'
 import { BUILT_IN_SPECIALISTS, orchestratorInstruction, specialistInstruction, type SpecialistSpec, type ToolName } from './specialists.js'
 
 export interface InvestigationStep {
@@ -49,9 +50,7 @@ function isEmptyResult(content: string): boolean {
   }
 }
 
-export function isLeakedToolCall(text: string): boolean {
-  return /^\s*(?:```(?:json)?\s*)?\{\s*"tool_call"\s*:/.test(text)
-}
+export { isLeakedToolCall } from './tool-reply.js'
 
 const APP_NAME = 'next-observe'
 const USER_ID = 'next-observe'

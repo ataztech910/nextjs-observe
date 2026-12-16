@@ -98,6 +98,8 @@ the ones already there (nothing is replaced): as tabs, one after the other, or w
 (or say so in the board's chat). With `--trace-db` boards, their chats and this choice
 are kept in the same file.
 
+Ask for advice without rendering to get recommendations in the board chat without changing the board or its goals.
+
 **Goals** — product conversions the way Yandex Metrica counts them, over the visits Semantic records (`--semantic-db`).
 A goal is a page view (route is / contains / starts with / matches a regular expression), an event — an action the app
 records with `recordAction`, the counterpart of `reachGoal`, optionally narrowed by a payload field — a page depth, or
@@ -105,8 +107,8 @@ any of these. The Conversions report shows per goal the conversion rate (convert
 visitors and the change against the period before; automated browsers and the observer's own checks are never visits.
 A goal counts the visits recorded before it existed, too. A goal's page shows its trend, conversion by app version and
 by entry page, where it is reached, and the visits behind it, each one link away from its replay in Semantic. Goals go
-on boards too (a goal's number, the Conversions table), and the board chat creates them: it reads which routes, events
-and payload values the app really records first. A **funnel** is a goal of 2–5 steps that must happen in this order in one visit (anything in between is fine): its
+on boards too (a goal's number, the Conversions table). Ask the board chat to track a goal and it reuses a matching goal
+for that application or makes one from recorded routes or events, then adds a block linked to it. A **funnel** is a goal of 2–5 steps that must happen in this order in one visit (anything in between is fine): its
 page shows how many visits took each step, the conversion from the step before, the drop-off with the visits that
 stopped there (each a replay away) and how long each step took; on a board it is a funnel block.
 

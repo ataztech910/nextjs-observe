@@ -14,6 +14,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { z } from 'zod'
 import type { BoardBuilder, BoardTurnEvent } from './builder.js'
+import { INCOMPLETE_REPLY, isBoardToolReply } from './reply.js'
 import { blockFromCard, pinnableCard } from './pin.js'
 import { fetchSource, type BlockData, type SourceContext } from './sources.js'
 import { BoardError, makeBlock, refreshMs, type Source } from './spec.js'
@@ -144,7 +145,8 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
       const [, id, what] = talk
       if (what === 'messages' && req.method === 'GET') {
         boards.get(id)
-        return reply(res, 200, boards.store.messages(id))
+        return reply(res, 200, boards.store.messages(id).map((message) =>
+          message.role === 'assistant' && isBoardToolReply(message.text) ? { ...message, text: INCOMPLETE_REPLY } : message))
       }
       if (what === 'chat' && req.method === 'POST') return chat(req, res, id)
       throw new BoardError(404, 'not found')
