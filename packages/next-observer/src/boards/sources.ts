@@ -18,6 +18,7 @@ export interface SourceContext {
   checkOf?: (traceId: string) => string | undefined
   /** Product goals, when the observer records sessions (--semantic-db). */
   goals?: SemanticGoals
+  recordedApplications?: () => string[]
 }
 
 /** A service that sent nothing for this long is shown as silent — the same threshold as the agents' card. */

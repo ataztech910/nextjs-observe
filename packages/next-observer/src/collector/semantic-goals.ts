@@ -3,6 +3,7 @@
 // counterpart of `reachGoal`) — so it applies to the sessions recorded before it existed too. All counting is code over
 // the stored checkpoints; nothing here asks a model.
 import { randomBytes } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { CaptureError } from './run-manifest.js'
@@ -233,7 +234,20 @@ export class SemanticGoals {
   }
 
   create(input: unknown): Goal {
+    return this.insert(parse(input))
+  }
+
+  /** Reuse a matching active definition when a board asks to track a goal. */
+  findOrCreate(input: unknown): { goal: Goal; created: boolean } {
     const parsed = parse(input)
+    const { name: _name, ...definition } = parsed
+    const existing = this.list(parsed.app).find(({ id, version, createdAt, updatedAt, archived, name, ...candidate }) =>
+      isDeepStrictEqual(candidate, definition))
+    if (existing) return { goal: existing, created: false }
+    return { goal: this.insert(parsed), created: true }
+  }
+
+  private insert(parsed: GoalInput): Goal {
     if (this.list(parsed.app, true).length >= MAX_GOALS) throw new CaptureError(409, `an application has at most ${MAX_GOALS} goals`)
     const nowMs = this.now()
     const goal: Goal = { ...parsed, id: randomBytes(8).toString('hex'), version: 1, createdAt: nowMs, updatedAt: nowMs }

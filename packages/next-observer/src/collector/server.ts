@@ -237,7 +237,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const metricStorage = options.metricStorage === false ? undefined : options.metricStorage ?? new MemoryMetricStorage()
   const maxBodyBytes = options.maxBodyBytes ?? 10 * 1024 * 1024
   const boards = options.boards ?? new Boards(new MemoryBoardStore())
-  const sources = { storage, now: Date.now, checks: () => options.checks?.list() ?? [], checkOf: (traceId: string) => options.checks?.checkOf?.(traceId), goals: options.semantic?.goals }
+  const sources = { storage, now: Date.now, checks: () => options.checks?.list() ?? [], checkOf: (traceId: string) => options.checks?.checkOf?.(traceId), goals: options.semantic?.goals, recordedApplications: () => options.semantic?.recordedApplications() ?? [] }
   // The builder pulls in the agent framework: loaded only when there is a model to run it.
   const builder = options.boardModel ? (await import('../boards/builder.js')).createBoardBuilder({ boards, sources, model: options.boardModel }) : undefined
   const boardRoutes = createBoardRoutes({ boards, ...sources, builder })
