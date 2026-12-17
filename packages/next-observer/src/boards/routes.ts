@@ -165,6 +165,7 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
     if (req.method === 'POST') {
       const { version, ...action } = await json(req)
       if (version !== undefined && !Number.isSafeInteger(version)) throw new BoardError(400, 'version must be an integer')
+      if (action.action === 'set_layout' && version === undefined) throw new BoardError(400, 'version is required to save a layout')
       if (action.action === 'delete') {
         boards.remove(id)
         return reply(res, 200, { deleted: id })

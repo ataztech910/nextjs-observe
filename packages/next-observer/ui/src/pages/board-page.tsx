@@ -3,6 +3,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { House, LayoutGrid } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { api, type Board } from '@/api'
+import { BoardLayoutEditor } from '@/components/boards/board-layout-editor'
 import { Grid } from '@/components/boards/board-grid'
 import { BoardChat } from '@/components/boards/board-chat'
 import { Button } from '@/components/ui/button'
@@ -79,9 +80,9 @@ export function BoardPage({ boardId, ask }: { boardId: string; ask?: string }) {
         {change.error && <p role="alert" className="text-sm text-destructive">{change.error.message}</p>}
         {data.blocks.length === 0
           ? <p className="rounded-xl border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">The board is empty. Say in the chat what it should show.</p>
-          : <Grid key={`${boardId}/${editing}`} board={data} saving={change.isPending}
-            onLayout={editing ? async (id, layout, version) => { await change.mutateAsync({ version, action: { action: 'layout', id, layout } }) } : undefined}
-            onRemove={async (id) => {
+          : editing ? <BoardLayoutEditor key={boardId} board={data} saving={change.isPending}
+            onSave={async (positions, version) => { await change.mutateAsync({ version, action: { action: 'set_layout', positions } }) }} />
+          : <Grid board={data} onRemove={async (id) => {
             const block = data.blocks.find((b) => b.id === id)
             if (await confirm({ title: `Remove “${block?.title ?? 'this block'}”?`, body: 'The block leaves the board. Ask in the chat to add it again.', action: 'Remove block' })) change.mutate({ version: data.version, action: { action: 'remove', ids: [id] } })
           }} />}

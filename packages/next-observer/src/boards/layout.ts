@@ -5,7 +5,7 @@ export const MAX_HEIGHT = 24
 export type Layout = { x: number; y: number; w: number; h: number }
 type PositionedBlock = { id: string; layout: Layout }
 
-function overlaps(a: Layout, b: Layout): boolean {
+export function overlaps(a: Layout, b: Layout): boolean {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
 }
 

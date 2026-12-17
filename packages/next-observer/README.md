@@ -99,8 +99,8 @@ the ones already there (nothing is replaced): as tabs, one after the other, or w
 are kept in the same file.
 
 On a desktop-sized screen, choose **Edit layout** to move a block by its grip or resize it by the bottom-right handle.
-Overlapping neighbors move into free space to the right or below. Each completed change is saved to the board.
-The arrow keys move or resize a block when its corresponding handle has focus.
+Overlapping neighbors shift to make room, and the grid closes vertical gaps. Each completed change is saved to the board.
+Use the arrow keys on a move handle to shift the block, or hold Shift while pressing an arrow key to resize it.
 
 Ask for advice without rendering to get recommendations in the board chat without changing the board or its goals.
 On a later turn, ask to move blocks or close a gap to apply the layout change directly.
