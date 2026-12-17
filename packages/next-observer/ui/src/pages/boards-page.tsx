@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { api } from '@/api'
-import { PromptBox, Suggestions } from '@/components/boards/prompt-box'
+import { PromptBox, Suggestions } from '@/components/conversation/prompt-box'
 import { SUGGESTIONS, titleFrom } from '@/lib/boards'
 
 /** Start with what you want to watch: the board is made from the sentence, then refined in its own chat. */

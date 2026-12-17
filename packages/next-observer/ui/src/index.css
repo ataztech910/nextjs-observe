@@ -11,6 +11,7 @@
     --font-sans: 'Geist Variable', sans-serif;
     --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
     --color-signal: var(--signal);
+    --color-conversation: var(--conversation-accent, var(--board-accent));
     --color-warning: var(--warning);
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
@@ -53,6 +54,7 @@
 }
 
 :root {
+    --board-accent: oklch(0.52 0.17 248);
     --signal: oklch(0.55 0.12 210);
     --warning: oklch(0.68 0.16 65);
     --background: oklch(1 0 0);
@@ -107,6 +109,7 @@
     --accent: oklch(0.26 0.01 255);
     --accent-foreground: oklch(0.97 0.003 255);
     --destructive: oklch(0.68 0.2 25);
+    --board-accent: oklch(0.76 0.14 246);
     --signal: oklch(0.82 0.13 195);
     --warning: oklch(0.82 0.15 75);
     --border: oklch(1 0 0 / 8%);
@@ -125,6 +128,10 @@
     --sidebar-accent-foreground: oklch(0.97 0.003 255);
     --sidebar-border: oklch(1 0 0 / 8%);
     --sidebar-ring: oklch(0.82 0.13 195 / 60%);
+}
+
+[data-conversation='incident'] {
+    --conversation-accent: var(--destructive);
 }
 
 @layer base {

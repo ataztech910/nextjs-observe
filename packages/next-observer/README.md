@@ -107,6 +107,9 @@ Use the arrow keys on a move handle to shift the block, or hold Shift while pres
 Ask for advice without rendering to get recommendations in the board chat without changing the board or its goals.
 On a later turn, ask to move blocks or close a gap to apply the layout change directly.
 
+**Investigations** opens the conversation for errors and regressions. Use it to ask the AI agents a question, review
+automatic investigations, and pin evidence to boards. Its red accent distinguishes it from the blue board chat.
+
 **Goals** — product conversions the way Yandex Metrica counts them, over the visits Semantic records (`--semantic-db`).
 A goal is a page view (route is / contains / starts with / matches a regular expression), an event — an action the app
 records with `recordAction`, the counterpart of `reachGoal`, optionally narrowed by a payload field — a page depth, or
