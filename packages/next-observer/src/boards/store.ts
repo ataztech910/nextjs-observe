@@ -2,7 +2,8 @@
 // Every saved board is also kept as a version, so a change can be taken back (the Undo of a later stage).
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { BoardError, DEFAULT_THEME, makeBlock, themeSchema, validBlock, validBoard, type Board, type Block } from './spec.js'
+import { arrangeLayout } from './layout.js'
+import { BoardError, DEFAULT_THEME, layoutSchema, makeBlock, themeSchema, validBlock, validBoard, type Board, type Block } from './spec.js'
 
 /** One line of a board's chat: what the person asked, or what the builder answered (with the board version it left). */
 export interface BoardMessage {
@@ -114,6 +115,7 @@ function blockId(board: Board): string {
 export const boardAction = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('rename'), title: z.string(), description: z.string().optional() }),
   z.strictObject({ action: z.literal('add'), blocks: z.array(z.unknown()).min(1).max(24) }),
+  z.strictObject({ action: z.literal('layout'), id: z.string(), layout: layoutSchema }),
   z.strictObject({ action: z.literal('update'), id: z.string(), patch: z.record(z.string(), z.unknown()) }),
   z.strictObject({ action: z.literal('remove'), ids: z.array(z.string()).min(1) }),
   z.strictObject({ action: z.literal('theme'), theme: themeSchema.partial() }),
@@ -205,6 +207,17 @@ export class Boards {
           added.push(block.id)
         }
         break
+      case 'layout': {
+        if (!blocks.some((block) => block.id === action.id)) throw new BoardError(404, `no block ${action.id} on this board`)
+        const layouts = arrangeLayout(blocks, action.id, action.layout)
+        if (!layouts) throw new BoardError(409, 'There is no space to move the neighboring blocks.')
+        if (layouts.size === 0) return { board: current, added }
+        blocks = blocks.map((block) => {
+          const layout = layouts.get(block.id)
+          return layout ? { ...block, layout } : block
+        })
+        break
+      }
       case 'update': {
         const index = blocks.findIndex((block) => block.id === action.id)
         if (index === -1) throw new BoardError(404, `no block ${action.id} on this board`)
