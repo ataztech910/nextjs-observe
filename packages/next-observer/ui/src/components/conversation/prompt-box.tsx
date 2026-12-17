@@ -2,13 +2,14 @@ import { ArrowUp, Loader2 } from 'lucide-react'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
-/** The one way to tell the board what to do: Enter sends, Shift+Enter is a new line. */
-export function PromptBox({ onSend, busy, placeholder, large, status, autoFocus }: {
+/** Enter sends, Shift+Enter inserts a new line. */
+export function PromptBox({ onSend, busy, placeholder, label = 'What the board should show', large, status, autoFocus }: {
   onSend: (text: string) => void
   busy?: boolean
   placeholder: string
+  label?: string
   large?: boolean
-  /** A line under the box: what the builder is doing, or why it cannot. */
+  /** A line under the box: what the conversation is working on. */
   status?: ReactNode
   autoFocus?: boolean
 }) {
@@ -26,9 +27,9 @@ export function PromptBox({ onSend, busy, placeholder, large, status, autoFocus 
     }
   }
   return (
-    <form className="rounded-2xl border bg-card shadow-sm transition-colors focus-within:border-signal/60" onSubmit={(event) => { event.preventDefault(); send() }}>
+    <form className="rounded-2xl border bg-card shadow-sm transition-colors focus-within:border-conversation/60" onSubmit={(event) => { event.preventDefault(); send() }}>
       <textarea
-        aria-label="What the board should show"
+        aria-label={label}
         value={text}
         maxLength={2000}
         rows={large ? 3 : 2}
@@ -40,7 +41,7 @@ export function PromptBox({ onSend, busy, placeholder, large, status, autoFocus 
       />
       <div className="flex items-center gap-2 px-3 pb-2.5">
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" role="status">{status ?? 'Enter to send · Shift+Enter for a new line'}</span>
-        <button type="submit" aria-label="Send" disabled={busy || !text.trim()} className="rounded-xl bg-signal p-2 text-background transition-opacity disabled:opacity-40">
+        <button type="submit" aria-label="Send" disabled={busy || !text.trim()} className="rounded-xl bg-conversation p-2 text-background transition-opacity focus-visible:ring-2 focus-visible:ring-conversation/60 disabled:opacity-40">
           {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <ArrowUp className="size-4" aria-hidden />}
         </button>
       </div>
@@ -53,7 +54,7 @@ export function Suggestions({ items, onPick, disabled }: { items: string[]; onPi
     <div className="flex flex-wrap gap-2">
       {items.map((item) => (
         <button key={item} type="button" disabled={disabled} onClick={() => onPick(item)}
-          className="rounded-full border bg-card px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:border-signal/50 hover:text-foreground disabled:opacity-50">
+          className="rounded-full border bg-card px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:border-conversation/50 hover:text-foreground disabled:opacity-50">
           {item}
         </button>
       ))}
