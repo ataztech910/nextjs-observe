@@ -107,6 +107,12 @@ Use the arrow keys on a move handle to shift the block, or hold Shift while pres
 Ask for advice without rendering to get recommendations in the board chat without changing the board or its goals.
 On a later turn, ask to move blocks or close a gap to apply the layout change directly.
 
+**Synthetic tests** shows HTTP and Playwright runs. Pause or resume a test, remove it from the schedule, or edit its
+five-field cron expression in UTC. Leave cron empty to return to the test's interval. The CLI keeps these settings
+beside the trace database, or in `.next-observer-checks.json` in the application root without a trace database.
+Import a JSON test definition or an array of definitions. A new HTTP test uses GET or HEAD and a path on the
+monitored application. A Playwright definition can reference a spec already declared in the project's `observe.checks`.
+
 **Investigations** opens the conversation for errors and regressions. Use it to ask the AI agents a question, review
 automatic investigations, and pin evidence to boards. Its red accent distinguishes it from the blue board chat.
 

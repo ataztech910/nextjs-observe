@@ -56,6 +56,8 @@ export interface Check {
   headers: Record<string, string>
   body?: string
   everyMs: number
+  cron?: string
+  paused?: boolean
   timeoutMs: number
   expect: { status?: number[]; maxMs?: number; bodyIncludes?: string }
   /** Present on a Playwright check. */
