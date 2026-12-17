@@ -72,11 +72,7 @@ export function BoardPage({ boardId, ask }: { boardId: string; ask?: string }) {
             if (await confirm({ title: `Delete the board “${data.title}”?`, body: 'Its blocks and its chat go with it. This cannot be undone.', action: 'Delete board' })) remove.mutate()
           }}>Delete</Button>
         </header>
-        {editing && (
-          <p role="status" className="hidden text-xs text-muted-foreground md:block">
-            {change.isPending ? 'Saving layout…' : 'Drag a block by its handle. Select a block to resize it from the bottom-right corner.'}
-          </p>
-        )}
+        {change.isPending && <p role="status" className="sr-only">Saving board…</p>}
         {change.error && <p role="alert" className="text-sm text-destructive">{change.error.message}</p>}
         {data.blocks.length === 0
           ? <p className="rounded-xl border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">The board is empty. Say in the chat what it should show.</p>
