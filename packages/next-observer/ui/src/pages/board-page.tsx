@@ -9,10 +9,11 @@ import { BoardTitle } from '@/components/boards/board-title'
 import { BoardChat } from '@/components/boards/board-chat'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/components/ui/confirm'
+import type { SessionGoalSource } from '../../../src/boards/session-goal'
 import { MAX_HOME_BOARDS } from '@/lib/boards'
 
 /** A board and its chat side by side, like a report in Studio: say what to change on the left, see it on the right. */
-export function BoardPage({ boardId, ask }: { boardId: string; ask?: string }) {
+export function BoardPage({ boardId, ask, goalSource }: { boardId: string; ask?: string; goalSource?: SessionGoalSource }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const board = useQuery({ queryKey: ['board', boardId], queryFn: () => api.board(boardId) })
@@ -62,7 +63,7 @@ export function BoardPage({ boardId, ask }: { boardId: string; ask?: string }) {
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
-      <BoardChat boardId={boardId} empty={data.blocks.length === 0} first={ask} onFirstSent={firstSent} />
+      <BoardChat key={boardId} boardId={boardId} empty={data.blocks.length === 0} first={ask} goalSource={goalSource} onFirstSent={firstSent} />
       <div className="min-w-0 space-y-3">
         <header className="flex flex-wrap items-end gap-3">
           <div className="min-w-0 flex-1">

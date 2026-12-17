@@ -2,6 +2,7 @@
 // Every saved board is also kept as a version, so a change can be taken back (the Undo of a later stage).
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
+import type { SessionGoalSource } from './session-goal.js'
 import { arrangeLayout, overlaps, sameLayout } from './layout.js'
 import { BoardError, DEFAULT_THEME, MAX_BLOCKS, layoutSchema, makeBlock, themeSchema, validBlock, validBoard, type Board, type Block } from './spec.js'
 
@@ -9,6 +10,7 @@ import { BoardError, DEFAULT_THEME, MAX_BLOCKS, layoutSchema, makeBlock, themeSc
 export interface BoardMessage {
   role: 'user' | 'assistant'
   text: string
+  goalSource?: SessionGoalSource
   atMs: number
   /** The board's version after this message — an answer that changed the board names the version it made. */
   version?: number

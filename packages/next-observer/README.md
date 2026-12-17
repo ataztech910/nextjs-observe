@@ -122,6 +122,10 @@ for that application or makes one from recorded routes or events, then adds a bl
 page shows how many visits took each step, the conversion from the step before, the drop-off with the visits that
 stopped there (each a replay away) and how long each step took; on a board it is a funnel block.
 
+From Semantic, use **Create goal on a board** for the session or **Use this event for a goal** in a timeline event.
+Choose a board and finish the draft in its chat before sending. The example supplies the recorded routes and events.
+The goal counts across visits to that application. Studio prompts and completed renders are separate goal signals.
+
 The application you pick in Goals, Semantic sessions, or Overview is remembered in the current browser.
 A link to a particular application or session keeps its own context.
 
