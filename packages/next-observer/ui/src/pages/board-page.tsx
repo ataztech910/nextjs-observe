@@ -2,9 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { House, LayoutGrid } from 'lucide-react'
 import { useCallback, useState } from 'react'
-import { api, type Board } from '@/api'
+import { api, type Board, type BoardSummary, type HomeBoards } from '@/api'
 import { BoardLayoutEditor } from '@/components/boards/board-layout-editor'
 import { Grid } from '@/components/boards/board-grid'
+import { BoardTitle } from '@/components/boards/board-title'
 import { BoardChat } from '@/components/boards/board-chat'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/components/ui/confirm'
@@ -18,8 +19,19 @@ export function BoardPage({ boardId, ask }: { boardId: string; ask?: string }) {
   const [editing, setEditing] = useState(false)
   const change = useMutation({
     mutationFn: ({ version, action }: { version: number; action: Record<string, unknown> }) => api.changeBoard(boardId, version, action),
-    onSuccess: ({ board: next }) => queryClient.setQueryData<Board>(['board', boardId], (current) =>
-      current && current.version > next.version ? current : next),
+    onSuccess: ({ board: next }, { action }) => {
+      queryClient.setQueryData<Board>(['board', boardId], (current) =>
+        current && current.version > next.version ? current : next)
+      if (action.action !== 'rename') return
+      queryClient.setQueryData<BoardSummary[]>(['boards'], (boards) =>
+        boards?.map((summary) => summary.id === next.id ? { ...summary, title: next.title, updatedAt: next.updatedAt } : summary))
+      queryClient.setQueryData<HomeBoards>(['board-home'], (home) => home && {
+        ...home,
+        boards: home.boards.map((current) => current.id === next.id && current.version <= next.version ? next : current),
+      })
+      void queryClient.invalidateQueries({ queryKey: ['boards'] })
+      void queryClient.invalidateQueries({ queryKey: ['board-home'] })
+    },
     // Changed elsewhere in the meantime (the chat, another tab): show the latest instead of overwriting it.
     onError: () => void queryClient.invalidateQueries({ queryKey: ['board', boardId] }),
   })
@@ -54,7 +66,8 @@ export function BoardPage({ boardId, ask }: { boardId: string; ask?: string }) {
       <div className="min-w-0 space-y-3">
         <header className="flex flex-wrap items-end gap-3">
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-2xl font-semibold tracking-tight">{data.title}</h1>
+            <BoardTitle key={boardId} title={data.title} saving={change.isPending}
+              onRename={async (title) => { await change.mutateAsync({ version: data.version, action: { action: 'rename', title } }) }} />
             {data.description && <p className="truncate text-sm text-muted-foreground">{data.description}</p>}
           </div>
           <Button variant={onHome ? 'secondary' : 'outline'} size="sm" disabled={setHome.isPending || home.isLoading || homeFull} onClick={() => setHome.mutate()}
