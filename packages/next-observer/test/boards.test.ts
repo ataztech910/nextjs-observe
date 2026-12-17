@@ -90,6 +90,26 @@ describe.each(stores)('%s board store', (_name, make) => {
     expect(boards.store.versions(second.id)).toEqual([])
   })
 
+  it('saves a resized block and its displaced neighbors in one version', () => {
+    const boards = new Boards(make())
+    const { id } = boards.create({ title: 'Layout' })
+    const { board, added: [left, right, bottom] } = boards.change(id, { action: 'add', blocks: [
+      { title: 'Left', source: operation, layout: { x: 0, y: 0, w: 4, h: 2 } },
+      { title: 'Right', source: operation, layout: { x: 4, y: 0, w: 4, h: 2 } },
+      { title: 'Bottom', source: operation, layout: { x: 0, y: 2, w: 12, h: 2 } },
+    ] })
+    const first = boards.change(id, { action: 'layout', id: left, layout: { x: 0, y: 0, w: 8, h: 2 } }, board.version).board
+    expect(first.version).toBe(board.version + 1)
+    expect(first.blocks.find((block) => block.id === right)?.layout).toEqual({ x: 8, y: 0, w: 4, h: 2 })
+    expect(first.blocks.find((block) => block.id === bottom)).toEqual(board.blocks[2])
+
+    const resize = { action: 'layout', id: left, layout: { x: 0, y: 0, w: 12, h: 2 } }
+    expect(() => boards.change(id, resize, board.version)).toThrow('the board changed')
+    const second = boards.change(id, resize, first.version).board
+    expect(second.blocks.find((block) => block.id === right)?.layout).toEqual({ x: 8, y: 4, w: 4, h: 2 })
+    expect(boards.change(id, resize, second.version).board).toEqual(second)
+  })
+
   it('refuses a change made on an older version, a block that is not there, and a new id', () => {
     const boards = new Boards(make())
     const board = boards.create({ title: 'B' })

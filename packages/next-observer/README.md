@@ -98,6 +98,10 @@ the ones already there (nothing is replaced): as tabs, one after the other, or w
 (or say so in the board's chat). With `--trace-db` boards, their chats and this choice
 are kept in the same file.
 
+On a desktop-sized screen, choose **Edit layout** to move a block by its grip or resize it by the bottom-right handle.
+Overlapping neighbors move into free space to the right or below. Each completed change is saved to the board.
+The arrow keys move or resize a block when its corresponding handle has focus.
+
 Ask for advice without rendering to get recommendations in the board chat without changing the board or its goals.
 On a later turn, ask to move blocks or close a gap to apply the layout change directly.
 
