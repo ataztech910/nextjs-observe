@@ -98,6 +98,8 @@ the ones already there (nothing is replaced): as tabs, one after the other, or w
 (or say so in the board's chat). With `--trace-db` boards, their chats and this choice
 are kept in the same file.
 
+Use the pencil beside a board title to rename it. The same name is shown in Boards and Overview.
+
 On a desktop-sized screen, choose **Edit layout** to move a block by its grip or resize it by the bottom-right handle.
 Entering the editor preserves the saved positions. After an edit, overlapping neighbors shift to make room and the grid closes vertical gaps. Each completed change is saved to the board.
 Use the arrow keys on a move handle to shift the block, or hold Shift while pressing an arrow key to resize it.
