@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { GripVertical, MoveDiagonal2, X } from 'lucide-react'
-import type { ButtonHTMLAttributes } from 'react'
+import { X } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { api, type Block, type BlockData, type Board } from '@/api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -15,14 +15,8 @@ import { cn } from '@/lib/utils'
 const pct = (n: number | null) => (n === null ? '—' : `${Math.round(n * 1000) / 10}%`)
 const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
-export type LayoutControls = Pick<ButtonHTMLAttributes<HTMLButtonElement>,
-  'disabled' | 'onClick' | 'onFocus' | 'onPointerDown' | 'onPointerMove' | 'onPointerUp' |
-  'onPointerCancel' | 'onLostPointerCapture' | 'onKeyDown'>
-
-type BlockEditor = { selected: boolean; select: () => void; move: LayoutControls; resize: LayoutControls }
-
 /** One block: asks the observer for its data on the block's own interval and draws it as its view says. */
-export function BlockView({ board, block, onRemove, editor }: { board: Board; block: Block; onRemove?: () => void; editor?: BlockEditor }) {
+export function BlockView({ board, block, onRemove, editorHandle }: { board: Board; block: Block; onRemove?: () => void; editorHandle?: ReactNode }) {
   const answer = useQuery({
     queryKey: ['board-block', board.id, block.id, JSON.stringify(block.source)],
     queryFn: () => api.blockData(board.id, block.id),
@@ -37,23 +31,15 @@ export function BlockView({ board, block, onRemove, editor }: { board: Board; bl
       data-testid="board-block"
       data-kind={block.source.kind}
       style={gridPlace(block.layout)}
-      onClick={editor?.select}
       className={cn(
         'group flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-card p-3 md:[grid-column:var(--col)] md:[grid-row:var(--row)]',
         accent?.border,
         highlight && 'bg-muted/60 ring-1 ring-inset ring-current/10',
-        editor && 'relative',
-        editor?.selected && 'outline-2 outline-offset-1 outline-signal',
+        editorHandle && 'h-full',
       )}
     >
       <header className="mb-2 flex items-start gap-2">
-        {editor && (
-          <Button type="button" variant="ghost" size="icon-xs" {...editor.move}
-            className="hidden shrink-0 touch-none cursor-grab active:cursor-grabbing md:inline-flex"
-            aria-label={`Move ${block.title}`} title="Drag or use arrow keys to move" aria-pressed={editor.selected}>
-            <GripVertical aria-hidden />
-          </Button>
-        )}
+        {editorHandle}
         {/* The title grows one step at most: a big number is the point of a big block, not a big caption. */}
         <h2 className={cn('min-w-0 flex-1 truncate font-medium', textSize(size === 'XL' ? 'L' : size))} title={block.title}>{block.title}</h2>
         {answer.data && <span className="font-mono text-[0.7rem] text-muted-foreground" title="last updated">{time(answer.data.fetchedAtMs)}</span>}
@@ -68,13 +54,6 @@ export function BlockView({ board, block, onRemove, editor }: { board: Board; bl
         {answer.error && <p role="alert" className="text-sm text-destructive">{answer.error.message}</p>}
         {answer.data && <BlockBody block={block} data={answer.data.data} size={size} accentText={accent?.text} />}
       </div>
-      {editor?.selected && (
-        <Button type="button" variant="outline" size="icon-xs" {...editor.resize}
-          className="absolute right-0 bottom-0 z-10 hidden touch-none cursor-nwse-resize md:inline-flex"
-          aria-label={`Resize ${block.title}`} title="Drag or use arrow keys to resize">
-          <MoveDiagonal2 aria-hidden />
-        </Button>
-      )}
     </section>
   )
 }
