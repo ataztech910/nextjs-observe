@@ -99,6 +99,7 @@ the ones already there (nothing is replaced): as tabs, one after the other, or w
 are kept in the same file.
 
 Ask for advice without rendering to get recommendations in the board chat without changing the board or its goals.
+On a later turn, ask to move blocks or close a gap to apply the layout change directly.
 
 **Goals** — product conversions the way Yandex Metrica counts them, over the visits Semantic records (`--semantic-db`).
 A goal is a page view (route is / contains / starts with / matches a regular expression), an event — an action the app

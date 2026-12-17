@@ -140,6 +140,51 @@ describe('board builder', () => {
       .toEqual(['list_goals', 'goal_catalog', 'list_sources', 'preview_source'])
   })
 
+  it.each([
+    '<invoke name="update_blocks"><parameter name="updates">[',
+    'Nothing has been changed in this reply. Here are several options for the layout.',
+  ])('applies a requested move after an earlier advice turn and a failed first answer: %s', async (firstReply) => {
+    const t = await setup([
+      { text: 'Рекомендую сдвинуть второй блок влево.' },
+      { text: firstReply },
+      { call: 'update_blocks', args: () => ({ updates: [{
+        id: t.boards.get(t.board.id).blocks[1].id,
+        patch: { layout: { x: 4, y: 0, w: 4, h: 2 }, title: 'Unrequested change' },
+      }] }) },
+      { text: 'A very long explanation that would be redundant after the move.' },
+    ])
+    const seeded = t.boards.change(t.board.id, { action: 'add', blocks: [
+      { ...p95, layout: { x: 0, y: 0, w: 4, h: 2 } },
+      { ...p95, title: 'Conversion', layout: { x: 8, y: 0, w: 4, h: 2 } },
+    ] }).board
+    await t.builder.turn(t.board.id, 'Порекомендуй, но не рендери.', { emit: t.emit })
+    await t.builder.turn(t.board.id, 'Сдвинь второй блок влево, не меняй размер.', { emit: t.emit })
+
+    expect(t.llm.requests[1].toolsDict).toHaveProperty('update_blocks')
+    expect(Object.keys(t.llm.requests[2].toolsDict)).toEqual(['update_blocks'])
+    expect(t.llm.prompt(2)).not.toContain('Conversation so far')
+    expect(t.boards.get(t.board.id).blocks).toEqual([
+      seeded.blocks[0],
+      { ...seeded.blocks[1], layout: { x: 4, y: 0, w: 4, h: 2 } },
+    ])
+    expect(t.events.at(-1)).toEqual({ type: 'reply', text: 'Расположение блоков обновлено.' })
+  })
+
+  it('does not retry a move after the coordinates have already been saved', async () => {
+    const t = await setup([
+      { call: 'update_blocks', args: () => ({ updates: [{
+        id: t.boards.get(t.board.id).blocks[0].id,
+        patch: { layout: { x: 4, y: 0, w: 4, h: 2 } },
+      }] }) },
+      { text: '{"tool_call":{"name":"update_blocks","args":{' },
+    ])
+    t.boards.change(t.board.id, { action: 'add', blocks: [{ ...p95, layout: { x: 8, y: 0, w: 4, h: 2 } }] })
+    await t.builder.turn(t.board.id, "Move the block to x=4, don't change its size.", { emit: t.emit })
+    expect(t.llm.requests).toHaveLength(2)
+    expect(t.events.filter((e) => e.type === 'board')).toHaveLength(1)
+    expect(t.events.at(-1)).toEqual({ type: 'reply', text: 'Updated the block layout.' })
+  })
+
   it('answers a recommendation in chat and leaves the board and goals out of the write path', async () => {
     const t = await setup([
       { text: 'Here are the metrics: <invoke name="add_blocks"><parameter name="blocks">[{"title":"Conversions"}' },

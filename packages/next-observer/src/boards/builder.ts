@@ -3,7 +3,7 @@
 // validates it in full, so whatever the model asks for, the board stays a valid spec. Report Studio's pattern.
 import { FunctionTool, InMemorySessionService, LlmAgent, Runner, type BaseLlm } from '@google/adk'
 import { z } from 'zod'
-import { asksForAdviceOnly, INCOMPLETE_REPLY, isBoardToolReply } from './reply.js'
+import { asksForAdviceOnly, asksToEditLayout, INCOMPLETE_REPLY, isBoardToolReply } from './reply.js'
 import { fetchSource, type BlockData, type SourceContext } from './sources.js'
 import { ACCENTS, BoardError, COLUMNS, MAX_BLOCKS, SOURCE_VIEWS, sourceSchema, WINDOWS, type Board } from './spec.js'
 import { HOME_MODES, MAX_HOME_BOARDS, type Boards } from './store.js'
@@ -24,6 +24,7 @@ export const MAX_MESSAGE = 2000
 const CONTEXT_MESSAGES = 8
 const APP = 'next-observer-boards'
 const USER = 'board'
+type ToolMode = 'edit' | 'advice' | 'layout'
 
 /** The catalogue as the model reads it: what each source shows, its parameters, and the views it can take. */
 export const CATALOG = `Sources (source.kind) — every block has exactly one:
@@ -97,7 +98,8 @@ ${CATALOG}
 ${LAYOUT_RULES}
 
 How to work:
-- Read the board in the request first. Change what is asked and keep everything else as it is.
+- Read the board in the request first. The current request decides whether to edit or advise. Earlier requests for advice only do not restrict later edits.
+- A request to move, realign, or close a gap between blocks is an edit. Use update_blocks to apply it immediately. When closing a gap in a row, keep each block's size and move the later block next to the earlier one. Keep its title, style, source, and view. Leave other rows alone unless the person asks for more changes.
 - If the person asks for a recommendation, a plan, or a text-only answer, give it in the chat. "Do not render" / "не рендери" means do not change blocks, board settings, or goals. Read tools are fine. Explain the recommended metrics and blocks in ordinary language and wait for an explicit request to apply them.
 - Operation names must be exact. Before an operation block, or a filter by operation, look the name up with preview_source {kind: "operations"} unless it is already on the board.
 - Use preview_source when unsure whether a block would show anything; an empty block is still fine when the person asked for it.
@@ -114,7 +116,7 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
   const { boards } = options
   const busy = new Set<string>()
 
-  function tools(boardId: string, emit: (event: BoardTurnEvent) => void, readOnly: boolean) {
+  function tools(boardId: string, emit: (event: BoardTurnEvent) => void, mode: ToolMode) {
     const step = (tool: string) => emit({ type: 'step', tool })
     const changed = (board: Board) => emit({ type: 'board', board })
     /** What the Overview tab shows now, for the model to say. */
@@ -182,7 +184,23 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
         },
       }),
     ]
-    if (readOnly) return readTools
+    if (mode === 'advice') return readTools
+    const updateBlocks = new FunctionTool({
+      name: 'update_blocks',
+      description: mode === 'layout'
+        ? 'Move or resize existing blocks. Each update is {id, patch: {layout: {x, y, w, h}}}. Include all four coordinates.'
+        : 'Change blocks. Each update is {id, patch}, which holds only what changes: title, source, view, layout, style. For layout, include x, y, w and h.',
+      parameters: z.object({ updates: z.array(z.object({ id: z.string(), patch: loose })).min(1).max(MAX_BLOCKS) }),
+      execute: async ({ updates }) => {
+        step('update_blocks')
+        const errors = updates.flatMap(({ id, patch }) => {
+          const { error } = apply(() => ({ action: 'update', id, patch: mode === 'layout' ? { layout: patch.layout } : patch }))
+          return error ? [`${id}: ${error}`] : []
+        })
+        return { updated: updates.length - errors.length, errors }
+      },
+    })
+    if (mode === 'layout') return [updateBlocks]
     return [
       ...readTools,
       new FunctionTool({
@@ -220,19 +238,7 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
           return { added, errors }
         },
       }),
-      new FunctionTool({
-        name: 'update_blocks',
-        description: 'Change blocks. Each update: {id, patch} where patch holds only what changes: title, source (the whole source), view, layout, style.',
-        parameters: z.object({ updates: z.array(z.object({ id: z.string(), patch: loose })).min(1).max(MAX_BLOCKS) }),
-        execute: async ({ updates }) => {
-          step('update_blocks')
-          const errors = updates.flatMap(({ id, patch }) => {
-            const { error } = apply(() => ({ action: 'update', id, patch }))
-            return error ? [`${id}: ${error}`] : []
-          })
-          return { updated: updates.length - errors.length, errors }
-        },
-      }),
+      updateBlocks,
       new FunctionTool({
         name: 'remove_blocks',
         description: 'Remove blocks by id.',
@@ -296,8 +302,8 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
           `Request: ${text}`,
         ].filter(Boolean).join('\n\n')
 
-        async function answer(request: string, readOnly: boolean) {
-          const agent = new LlmAgent({ name: 'board_builder', model: options.model, instruction, tools: tools(boardId, emit, readOnly) })
+        async function answer(request: string, mode: ToolMode) {
+          const agent = new LlmAgent({ name: 'board_builder', model: options.model, instruction, tools: tools(boardId, emit, mode) })
           const sessions = new InMemorySessionService()
           const session = await sessions.createSession({ appName: APP, userId: USER })
           const runner = new Runner({ agent, appName: APP, sessionService: sessions })
@@ -311,19 +317,49 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
           return { reply: reply.trim(), failure }
         }
 
+        // Check the saved coordinates. A prose reply or a successful tool call may still leave them unchanged.
+        function layoutChanged() {
+          const current = boards.get(boardId)
+          return board.blocks.some((before) => {
+            const after = current.blocks.find((block) => block.id === before.id)
+            return after && (after.layout.x !== before.layout.x || after.layout.y !== before.layout.y ||
+              after.layout.w !== before.layout.w || after.layout.h !== before.layout.h)
+          })
+        }
+
         const readOnly = asksForAdviceOnly(text)
+        const editLayout = !readOnly && asksToEditLayout(text)
         const advice = 'Reply in the chat with recommendations in plain language. This turn is read-only. Do not apply any changes.'
-        let { reply, failure } = await answer(readOnly ? `${prompt}\n\n${advice}` : prompt, readOnly)
+        const move = 'Apply the requested layout change now with update_blocks. Use the existing block IDs and preserve the size, style, and data unless the current request changes them. After it is saved, confirm in one sentence.'
+        const guidance = readOnly ? advice : editLayout ? move : ''
+        let { reply, failure } = await answer([prompt, guidance].filter(Boolean).join('\n\n'), readOnly ? 'advice' : 'edit')
         if (signal?.aborted) return emit({ type: 'error', message: 'stopped' })
-        if (isBoardToolReply(reply) || isBoardToolReply(failure ?? '') || (!reply && !failure)) {
-          // A malformed call is plain text to the provider. Retry for prose with only read tools, so earlier writes cannot repeat.
-          const retry = await answer(`${prompt}\n\nCurrent state after the first attempt:\n${describeBoard(boards.get(boardId))}\n\n${readOnly ? advice : 'Summarize what was applied and what is pending in plain language. This follow-up is read-only.'}`, true)
+
+        const badReply = isBoardToolReply(reply) || isBoardToolReply(failure ?? '') || (!reply && !failure)
+        const needsLayout = editLayout && !layoutChanged()
+        if (needsLayout && (!failure || badReply)) {
+          // Coordinates are still unchanged. Retry only block updates and omit the conversation that may have asked for advice.
+          const retry = await answer(`${describeBoard(boards.get(boardId))}\n\nRequest: ${text}\n\n${move}`, 'layout')
+          reply = retry.reply
+          failure = retry.failure
+        } else if (badReply && !editLayout) {
+          // Other malformed calls are retried for prose without repeating mutations.
+          const retry = await answer(`${prompt}\n\nCurrent state after the first attempt:\n${describeBoard(boards.get(boardId))}\n\n${readOnly ? advice : 'Summarize what was applied and what is pending in plain language. This follow-up is read-only.'}`, 'advice')
           reply = retry.reply
           failure = retry.failure
         }
+
         if (signal?.aborted) return emit({ type: 'error', message: 'stopped' })
         if (isBoardToolReply(reply)) reply = ''
         if (isBoardToolReply(failure ?? '')) failure = undefined
+        if (editLayout) {
+          const russian = /[а-яё]/i.test(text)
+          if (layoutChanged()) {
+            reply = russian ? 'Расположение блоков обновлено.' : 'Updated the block layout.'
+          } else if (!failure && (reply.length > 180 || !reply.endsWith('?'))) {
+            reply = russian ? 'Расположение блоков не изменилось.' : 'The block layout is unchanged.'
+          }
+        }
         if (!reply && !failure) reply = INCOMPLETE_REPLY
         const version = boards.get(boardId).version
         if (failure && !reply) {
