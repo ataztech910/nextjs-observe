@@ -1,7 +1,8 @@
 // A Playwright check: one of the app's own test files, run as `playwright test` in the app root, judged by its JSON
 // report. The browser lives in a child process group of its own: one that hangs or grows is killed with its group on
 // a timeout or when the runner stops, never inside the observer's process.
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { delimiter, isAbsolute, join, relative } from 'node:path'
 import type { Check } from './spec.js'
@@ -14,6 +15,7 @@ export interface PlaywrightInvocation {
   /** Added to the observer's own environment. */
   env: Record<string, string>
   timeoutMs: number
+  input?: string
   signal?: AbortSignal
 }
 
@@ -40,7 +42,7 @@ export const spawnPlaywright: SpawnPlaywright = (run) =>
     // Aborted before it started (the runner was stopped): an 'abort' listener added now would never fire.
     if (run.signal?.aborted) return resolve({ code: null, stdout: '', stderr: 'stopped before it started', timedOut: false })
     const group = process.platform !== 'win32'
-    const child = spawn(run.command, run.args, { cwd: run.cwd, env: { ...process.env, ...run.env }, detached: group, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(run.command, run.args, { cwd: run.cwd, env: { ...process.env, ...run.env }, detached: group, stdio: [run.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] })
     const out: Buffer[] = []
     let outSize = 0
     let err = ''
@@ -70,11 +72,15 @@ export const spawnPlaywright: SpawnPlaywright = (run) =>
       process.removeListener('exit', kill)
       resolve({ code, stdout: Buffer.concat(out).toString('utf8'), stderr: (err + extra).slice(0, MAX_STDERR), timedOut })
     }
-    child.stdout.on('data', (chunk: Buffer) => {
+    if (child.stdin && run.input !== undefined) {
+      child.stdin.on('error', () => {}) // A failed launch can close stdin before the file has been written.
+      child.stdin.end(run.input)
+    }
+    child.stdout?.on('data', (chunk: Buffer) => {
       outSize += chunk.length
       if (outSize <= MAX_STDOUT) out.push(chunk)
     })
-    child.stderr.on('data', (chunk: Buffer) => {
+    child.stderr?.on('data', (chunk: Buffer) => {
       if (err.length < MAX_STDERR) err += chunk.toString('utf8')
     })
     child.on('error', (error) => finish(null, error.message))
@@ -173,6 +179,15 @@ const FAILED = new Set<PlaywrightTestResult['status']>(['failed', 'timedOut', 'i
  * One run of a Playwright check, judged. `headers` go with every request the tests make (the app's playwright.config
  * reads OBSERVE_CHECK_HEADERS): the trace link and the mark that keeps these requests out of the detector's numbers.
  */
+export const PLAYWRIGHT_RUNNER_IMAGE = 'next-observer-playwright:1.66.0'
+const UPLOAD_LIMITS = 'Docker · 1 GB memory · 1 CPU'
+const CONTAINER_START = [
+  'mkdir -p /tmp/observer-test',
+  'ln -s /runner/node_modules /tmp/observer-test/node_modules',
+  'cat > "/tmp/observer-test/$1"',
+  'exec timeout --signal=KILL "$2" /runner/node_modules/.bin/playwright test --config=/runner/playwright.config.cjs --reporter=json',
+].join(' && ')
+
 export async function runPlaywrightCheck(o: {
   check: Check
   root: string
@@ -185,14 +200,39 @@ export async function runPlaywrightCheck(o: {
   const pw = o.check.playwright!
   const spec = pw.exact ? `(?:^|/)${pw.spec.replaceAll('.', '\\.')}$` : pw.spec
   const args = ['test', spec, '--reporter=json', ...(pw.grep ? ['--grep', pw.grep] : []), ...(pw.project ? ['--project', pw.project] : [])]
-  const command = playwrightCommand(o.root, args, o.env)
-  if (!command) return { ok: false, reason: `Playwright is not installed in the app (${join('node_modules', '.bin', 'playwright')} is missing in ${o.root})` }
-  const run = await o.spawn({
-    command: command.command, args: command.args, cwd: o.root, timeoutMs: o.check.timeoutMs, signal: o.signal,
-    env: { OBSERVE_CHECK_HEADERS: JSON.stringify(o.headers), ...(o.baseUrl ? { PLAYWRIGHT_BASE_URL: o.baseUrl } : {}), FORCE_COLOR: '0' },
-  })
-  const limits = command.limits
-  const report = parseReport(run.stdout, o.root)
+  const runEnv = { OBSERVE_CHECK_HEADERS: JSON.stringify(o.headers), PLAYWRIGHT_BASE_URL: o.baseUrl, FORCE_COLOR: '0' }
+  const upload = o.check.uploadedSource
+  let run: PlaywrightRun | undefined
+  let limits: string
+  if (upload !== undefined) {
+    if (o.env.OBSERVE_PLAYWRIGHT_UPLOADS !== 'on') return { ok: false, reason: 'The isolated Playwright runner is disabled.' }
+    const container = `observer-playwright-${randomUUID()}`
+    const dockerArgs = [
+      'run', '--name', container, '--rm', '--init', '--interactive', '--pull=never',
+      '--user', 'pwuser', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
+      '--memory=1g', '--cpus=1', '--pids-limit=256', '--shm-size=256m', '--tmpfs', '/tmp:rw,size=192m',
+      ...Object.entries(runEnv).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
+      PLAYWRIGHT_RUNNER_IMAGE, '/bin/sh', '-c', CONTAINER_START, 'observer-playwright', pw.spec, `${Math.ceil(o.check.timeoutMs / 1000)}s`,
+    ]
+    limits = UPLOAD_LIMITS
+    try {
+      run = await o.spawn({
+        command: 'docker', args: dockerArgs, cwd: o.root, env: {}, input: upload,
+        timeoutMs: o.check.timeoutMs, signal: o.signal,
+      })
+    } finally {
+      if (o.signal?.aborted || run?.timedOut) {
+        await new Promise<void>((resolve) => execFile('docker', ['rm', '-f', container], { timeout: 5000 }, () => resolve()))
+      }
+    }
+  } else {
+    const command = playwrightCommand(o.root, args, o.env)
+    if (!command) return { ok: false, reason: `Playwright is not installed in the app (${join('node_modules', '.bin', 'playwright')} is missing in ${o.root})` }
+    limits = command.limits
+    run = await o.spawn({ command: command.command, args: command.args, cwd: o.root, timeoutMs: o.check.timeoutMs, signal: o.signal,
+      env: { OBSERVE_CHECK_HEADERS: runEnv.OBSERVE_CHECK_HEADERS, ...(o.baseUrl ? { PLAYWRIGHT_BASE_URL: o.baseUrl } : {}), FORCE_COLOR: '0' } })
+  }
+  const report = parseReport(run.stdout, upload === undefined ? o.root : '/runner')
   if (run.timedOut) {
     return { ok: false, reason: `the run did not finish within ${o.check.timeoutMs} ms and was stopped`, limits, ...(report ? { tests: report.tests } : {}) }
   }
@@ -214,6 +254,6 @@ export async function runPlaywrightCheck(o: {
     ...(reason ? { reason: reason.slice(0, 600) } : {}),
     tests: report.tests,
     limits,
-    ...(report.artifacts.length > 0 ? { artifacts: report.artifacts.slice(0, 20) } : {}),
+    ...(upload === undefined && report.artifacts.length > 0 ? { artifacts: report.artifacts.slice(0, 20) } : {}),
   }
 }

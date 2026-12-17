@@ -114,6 +114,17 @@ Import a JSON test definition or an array of definitions. A new HTTP test uses G
 monitored application. Select one or more local `.spec.ts` or `.test.ts` files to match them to deployed Playwright tests,
 or choose a deployed test from the list. JSON can also reference a spec already declared in `observe.checks`.
 
+To upload standalone Playwright TypeScript files, run `npx next-observer playwright-runner setup` with Docker
+available to the Observer service user. Start Observer with `OBSERVE_PLAYWRIGHT_UPLOADS=on`, `OBSERVE_UI_PASSWORD`
+and an `OBSERVE_APP_URL` reachable from the Docker container. In **Import tests**, choose a file and optionally
+enter a UTC cron schedule. Each file runs hourly by default. If a name is taken, Observer assigns the next
+available suffix such as `auth-flow-2.spec.ts`. Uploaded files are stored with the check configuration.
+
+A standalone file can import `@playwright/test` and use the configured base URL. Project helpers and custom
+Playwright configs are available through the deployed-test path. The upload runner starts a fresh container per
+run with Chromium, Firefox and WebKit, the selected file on temporary storage, and no project or Observer
+filesystem mounts. Use it for your own tests and give its Docker network access to the application under test.
+
 **Investigations** opens the conversation for errors and regressions. Use it to ask the AI agents a question, review
 automatic investigations, and pin evidence to boards. Its red accent distinguishes it from the blue board chat.
 

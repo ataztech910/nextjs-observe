@@ -82,7 +82,7 @@ export const api = {
   operation: (operation: string, windowMs: number, service?: string, toMs?: number) => get<OperationDetails>(`/api/operation${query({ operation, windowMs, service, toMs })}`),
   defects: (windowMs: number, service?: string) => get<Defect[]>(`/api/defects${query({ windowMs, service })}`),
   checks: () => get<ChecksReport>('/api/checks'),
-  playwrightSpecs: () => get<{ specs: string[] }>('/api/checks/playwright-specs'),
+  playwrightSpecs: () => get<{ specs: string[]; uploadsEnabled?: boolean }>('/api/checks/playwright-specs'),
   manageCheck: (action: Record<string, unknown>) => post<{ updated: true }>('/api/checks/manage', action),
   /** "Run now": started, or why not (another browser run, the same check already running). */
   runCheck: (name: string): Promise<CheckRunStart> =>
