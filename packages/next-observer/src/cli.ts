@@ -363,7 +363,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
   // The detector switched off means "no investigations on their own" — for failing checks too. One watch for the whole
   // run: a reload of observe.checks.* keeps its cooldowns.
   const watch = detector ? new CheckWatch() : undefined
-  const management = new CheckManagement(args.traceDb ? `${args.traceDb}.checks.json` : join(args.root, '.next-observer-checks.json'))
+  const management = new CheckManagement(args.traceDb ? `${args.traceDb}.checks.json` : join(args.root, '.next-observer-checks.json'), args.root)
   let current = await loadChecks(args.root, deps.env, args.nextArgs, watch, management)
   let previous: CheckRunner | undefined
   if (current.line) lines.push(current.line)
@@ -389,6 +389,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
     const checks: CollectorOptions['checks'] = {
       list: () => current.runner.list(),
       ...((args.uiPassword || ['127.0.0.1', '::1', 'localhost'].includes(args.host)) ? {
+        playwrightSpecs: () => management.playwrightSpecs(),
         manage: (action: unknown) => {
           management.change(action, current.project, current.runner)
           watch?.discardInactive((name) => current.runner.isActive(name))

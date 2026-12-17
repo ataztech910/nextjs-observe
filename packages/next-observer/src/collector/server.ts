@@ -112,7 +112,7 @@ export interface CollectorOptions {
   /** The model that builds boards from what a person writes; absent → boards are built by hand and pinned from the chat. */
   boardModel?: BaseLlm | string
   /** Scheduled checks (observe.checks.ts) whose results /api/checks reports; absent → none configured. */
-  checks?: Pick<CheckRunner, 'list'> & Partial<Pick<CheckRunner, 'isCheckTrace' | 'checkOf' | 'runNow'>> & { /** Checks that keep failing, as anomalies; taken on the detector's timer. */ anomalies?: () => Anomaly[]; /** The thresholds behind `anomalies`, for the Checks page. */ rule?: CheckRule; manage?: (action: unknown) => void }
+  checks?: Pick<CheckRunner, 'list'> & Partial<Pick<CheckRunner, 'isCheckTrace' | 'checkOf' | 'runNow'>> & { /** Checks that keep failing, as anomalies; taken on the detector's timer. */ anomalies?: () => Anomaly[]; /** The thresholds behind `anomalies`, for the Checks page. */ rule?: CheckRule; manage?: (action: unknown) => void; playwrightSpecs?: () => string[] }
 }
 
 const REPLAY_EVENTS = 200
@@ -770,6 +770,9 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         return send(res, 200, overview)
       }
       return send(res, 200, computeOperation(spans, { ...overviewOptions, operation: operation! }))
+    }
+    if (url.pathname === '/api/checks/playwright-specs') {
+      return send(res, 200, { specs: options.checks?.playwrightSpecs?.() ?? [] })
     }
     if (url.pathname === '/api/checks') {
       const report: ChecksReport = { checks: options.checks?.list() ?? [], nowMs: Date.now(), rule: options.checks?.rule ?? CHECK_RULE, investigates: Boolean(options.checks?.anomalies && options.chat), ...(options.checks?.manage ? { managesChecks: true } : {}) }

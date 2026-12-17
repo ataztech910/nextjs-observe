@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -19,7 +20,7 @@ afterEach(() => {
 function setup() {
   directory = mkdtempSync(join(tmpdir(), 'observe-tests-'))
   const file = join(directory, 'management.json')
-  const management = new CheckManagement(file)
+  const management = new CheckManagement(file, directory)
   const project = [validateCheck({ name: 'Existing', url: '/health', everySeconds: 30 })]
   const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => new Response('ok'))
   runner = new CheckRunner({ checks: management.checks(project), baseUrl: 'http://example.test', fetch, firstDelayMs: 100 })
@@ -60,6 +61,25 @@ describe('synthetic test management', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
+  it('matches uploaded TypeScript by content and adds only a deployed test', () => {
+    const { management, project, runner, file } = setup()
+    const root = directory!
+    mkdirSync(join(root, 'e2e'))
+    const text = '// deployed Playwright smoke test'
+    writeFileSync(join(root, 'e2e', 'flow.spec.ts'), text)
+    writeFileSync(join(root, 'e2e', '._flow.spec.ts'), 'AppleDouble metadata')
+    symlinkSync(join(root, 'e2e', 'flow.spec.ts'), join(root, 'e2e', 'alias.spec.ts'))
+    expect(management.playwrightSpecs()).toEqual(['e2e/flow.spec.ts'])
+    const change = (action: unknown) => management.change(action, project, runner)
+    expect(() => change({ action: 'import_playwright', files: [{ name: 'flow.spec.ts', sha256: '0'.repeat(64) }] })).toThrow('does not match')
+    expect(() => change({ action: 'add_playwright', spec: '../flow.spec.ts' })).toThrow('Choose a deployed')
+    expect(runner.list()).toHaveLength(1)
+    change({ action: 'import_playwright', files: [{ name: 'flow.spec.ts', sha256: createHash('sha256').update(text).digest('hex') }] })
+    expect(runner.list().at(-1)).toMatchObject({ name: 'flow', playwright: { spec: 'e2e/flow.spec.ts', exact: true } })
+    expect(() => change({ action: 'add_playwright', spec: 'e2e/flow.spec.ts' })).toThrow('already scheduled')
+    expect(new CheckManagement(file, root).checks(project)).toHaveLength(2)
+  })
+
   it('rejects invalid schedules and unapproved imports without applying a partial batch', () => {
     const { management, project, runner } = setup()
     const change = (action: unknown) => management.change(action, project, runner)
@@ -67,7 +87,7 @@ describe('synthetic test management', () => {
     expect(() => change({ action: 'import', checks: [
       { name: 'Good', url: '/health' }, { name: 'Outside application', url: 'https://other.example/health' },
     ] })).toThrow('path on the monitored application')
-    expect(() => change({ action: 'import', checks: { name: 'Browser', playwright: 'e2e/example.spec.ts' } })).toThrow('Declare the Playwright spec')
+    expect(() => change({ action: 'import', checks: { name: 'Browser', playwright: 'e2e/example.spec.ts' } })).toThrow('before scheduling it here')
     expect(runner.list().map(({ name }) => name)).toEqual(['Existing'])
   })
 })

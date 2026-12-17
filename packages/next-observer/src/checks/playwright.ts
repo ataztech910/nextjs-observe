@@ -183,7 +183,8 @@ export async function runPlaywrightCheck(o: {
   signal?: AbortSignal
 }): Promise<Omit<CheckResult, 'atMs' | 'durationMs' | 'traceId'>> {
   const pw = o.check.playwright!
-  const args = ['test', pw.spec, '--reporter=json', ...(pw.grep ? ['--grep', pw.grep] : []), ...(pw.project ? ['--project', pw.project] : [])]
+  const spec = pw.exact ? `(?:^|/)${pw.spec.replaceAll('.', '\\.')}$` : pw.spec
+  const args = ['test', spec, '--reporter=json', ...(pw.grep ? ['--grep', pw.grep] : []), ...(pw.project ? ['--project', pw.project] : [])]
   const command = playwrightCommand(o.root, args, o.env)
   if (!command) return { ok: false, reason: `Playwright is not installed in the app (${join('node_modules', '.bin', 'playwright')} is missing in ${o.root})` }
   const run = await o.spawn({
