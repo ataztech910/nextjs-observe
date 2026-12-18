@@ -1,3 +1,4 @@
+import type { FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
@@ -58,14 +59,14 @@ export function ChecksPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="Synthetic tests" count={data ? list.length : undefined} subtitle="Scheduled HTTP tests and Playwright runs." />
-      {data?.managesChecks && <ImportTests />}
+      {data?.managesChecks && <ImportTests scheduled={data.checks.flatMap(({ playwright }) => playwright ? [playwright.spec] : [])} />}
 
       {!data ? (
         <p className="text-muted-foreground">{checks.isError ? 'The observer is not reachable.' : 'Loading…'}</p>
       ) : list.length === 0 ? (
         <Card className="gap-3 px-5 py-8" data-testid="checks-empty">
           <p className="font-medium">No tests yet</p>
-          <p className="text-sm text-muted-foreground">Import a JSON test definition or add tests to <code>observe.checks.ts</code>.</p>
+          <p className="text-sm text-muted-foreground">Import a test definition or add a deployed Playwright spec.</p>
           <pre className="overflow-x-auto rounded-md bg-muted px-4 py-3 font-mono text-xs">{EXAMPLE}</pre>
         </Card>
       ) : (
@@ -214,47 +215,122 @@ function useTestManagement() {
   })
 }
 
-function ImportTests() {
+function ImportTests({ scheduled }: { scheduled: string[] }) {
   const [open, setOpen] = useState(false)
-  const [file, setFile] = useState<File>()
+  const [files, setFiles] = useState<File[]>([])
+  const [spec, setSpec] = useState('')
   const [fileError, setFileError] = useState('')
+  const [schedule, setSchedule] = useState('')
+  const [reading, setReading] = useState(false)
   const upload = useTestManagement()
+  const deployed = useQuery({ queryKey: ['deployed-playwright-tests'], queryFn: api.playwrightSpecs, enabled: open })
 
+  const standalone = deployed.data?.uploadsEnabled === true
+  const busy = reading || upload.isPending
+  const available = deployed.data?.specs.filter((path) => !scheduled.includes(path)) ?? []
   if (!open) return <Button type="button" size="sm" onClick={() => setOpen(true)}>Import tests</Button>
-  return (
-    <form className="space-y-2 rounded-xl border bg-card p-4" onSubmit={async (event) => {
-      event.preventDefault()
-      if (!file || upload.isPending) return
-      setFileError('')
-      if (file.size > 60 * 1024) {
+
+  function close() {
+    setOpen(false)
+    setFiles([])
+    setSchedule('')
+    setSpec('')
+    setFileError('')
+    upload.reset()
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    setReading(true)
+    try {
+      await importSelected()
+    } finally {
+      setReading(false)
+    }
+  }
+
+  async function importSelected() {
+    setFileError('')
+    let action: Record<string, unknown>
+    if (spec) {
+      action = { action: 'add_playwright', spec }
+    } else if (files.length === 1 && /\.json$/i.test(files[0].name)) {
+      if (files[0].size > 60 * 1024) {
         setFileError('Choose a JSON file smaller than 60 KB.')
         return
       }
-      let checks: unknown
       try {
-        checks = JSON.parse(await file.text())
+        action = { action: 'import', checks: JSON.parse(await files[0].text()) }
       } catch {
         setFileError('The file is not valid JSON.')
         return
       }
-      try {
-        await upload.mutateAsync({ action: 'import', checks })
-        setFile(undefined)
-        setOpen(false)
-      } catch {
-        // The API error is shown under the file input.
+    } else if (standalone) {
+      const file = files[0]
+      if (files.length !== 1 || !/\.(spec|test)\.tsx?$/.test(file.name) || !file.size || file.size > 1024 * 1024) {
+        setFileError('Choose one Playwright TypeScript file, up to 1 MB.')
+        return
       }
-    }}>
+      try {
+        action = { action: 'upload_playwright', filename: file.name, source: await file.text(), cron: schedule }
+      } catch {
+        setFileError('Could not read the selected Playwright file.')
+        return
+      }
+    } else if (files.length && files.length <= 25 && files.every((file) => /\.(spec|test)\.tsx?$/.test(file.name) && file.size <= 1024 * 1024)) {
+      try {
+        const [{ sha256 }, { bytesToHex }] = await Promise.all([import('@noble/hashes/sha2.js'), import('@noble/hashes/utils.js')])
+        const references = await Promise.all(files.map(async (file) => ({
+          name: file.name,
+          sha256: bytesToHex(sha256(new Uint8Array(await file.arrayBuffer()))),
+        })))
+        action = { action: 'import_playwright', files: references }
+      } catch {
+        setFileError('Could not read the selected Playwright files.')
+        return
+      }
+    } else {
+      setFileError('Choose one JSON file or up to 25 Playwright TypeScript files, up to 1 MB each.')
+      return
+    }
+    try {
+      await upload.mutateAsync(action)
+      close()
+    } catch {
+      // The API error is shown below the inputs.
+    }
+  }
+
+  return (
+    <form className="space-y-2 rounded-xl border bg-card p-4" onSubmit={(event) => void submit(event)}>
       <div className="flex flex-wrap items-end gap-2">
-        <label className="grid gap-1 text-sm">Test definitions (JSON)
-          <Input type="file" accept=".json,application/json" disabled={upload.isPending}
-            onChange={(event) => { setFile(event.target.files?.[0]); setFileError(''); upload.reset() }} />
+        <label className="grid gap-1 text-sm">Test definitions or Playwright files
+          <Input type="file" accept=".json,.ts,.tsx" multiple={!standalone} disabled={busy || Boolean(spec)}
+            onChange={(event) => { setFiles(Array.from(event.target.files ?? [])); setFileError(''); upload.reset() }} />
         </label>
-        <Button type="submit" size="sm" disabled={!file || upload.isPending}>Import</Button>
-        <Button type="button" size="sm" variant="ghost" disabled={upload.isPending} onClick={() => { setOpen(false); setFile(undefined); setFileError(''); upload.reset() }}>Cancel</Button>
+        {available.length > 0 && (
+          <label className="grid gap-1 text-sm">Deployed Playwright test
+            <select className="h-8 max-w-72 rounded-lg border bg-card px-2 text-sm" disabled={busy}
+              value={spec} onChange={(event) => { setSpec(event.target.value); setFileError(''); upload.reset() }}>
+              <option value="">Choose from the server</option>
+              {available.map((path) => <option key={path} value={path}>{path}</option>)}
+            </select>
+          </label>
+        )}
+        {standalone && !spec && files.length === 1 && /\.(spec|test)\.tsx?$/.test(files[0].name) && (
+          <label className="grid gap-1 text-sm">Schedule (cron)
+            <Input placeholder="Hourly by default" value={schedule} disabled={busy}
+              onChange={(event) => setSchedule(event.target.value)} />
+          </label>
+        )}
+        <Button type="submit" size="sm" disabled={(!spec && !files.length) || busy}>Import</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={close}>Cancel</Button>
       </div>
-      <p className="text-xs text-muted-foreground">Upload one test or a list. Use a URL path on the monitored app or reference an existing Playwright test.</p>
-      {(fileError || upload.error) && <p role="alert" className="text-sm text-destructive">{fileError || upload.error?.message}</p>}
+      <p className="text-xs text-muted-foreground">{standalone
+        ? 'Upload a standalone Playwright file or choose a test deployed with your project.'
+        : 'A TypeScript file is matched against a deployed test. Enable the isolated Playwright runner to upload standalone files.'}</p>
+      {(fileError || upload.error || deployed.error) && <p role="alert" className="text-sm text-destructive">{fileError || upload.error?.message || deployed.error?.message}</p>}
     </form>
   )
 }

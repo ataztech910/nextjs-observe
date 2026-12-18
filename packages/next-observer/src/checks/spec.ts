@@ -60,8 +60,10 @@ export interface Check {
   paused?: boolean
   timeoutMs: number
   expect: { status?: number[]; maxMs?: number; bodyIncludes?: string }
+  /** Only present on a standalone Playwright upload. Never included in the public status. */
+  uploadedSource?: string
   /** Present on a Playwright check. */
-  playwright?: { spec: string; grep?: string; project?: string }
+  playwright?: { spec: string; grep?: string; project?: string; exact?: true }
 }
 
 export const CHECK_DEFAULTS = { everySeconds: 60, timeoutMs: 10_000 }
