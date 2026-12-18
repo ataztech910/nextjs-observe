@@ -114,7 +114,18 @@ Import a JSON test definition or an array of definitions. A new HTTP test uses G
 monitored application. Select one or more local `.spec.ts` or `.test.ts` files to match them to deployed Playwright tests,
 or choose a deployed test from the list. JSON can also reference a spec already declared in `observe.checks`.
 
-To upload standalone Playwright TypeScript files, run `npx next-observer playwright-runner setup` with Docker
+On a Linux host with systemd, the packaged `playwright-runner/systemd` units can run uploaded tests
+under a fresh system user for each job. Install the packaged runner under `/opt/observer-playwright-runner`,
+put Node.js at its `node/bin/node`, and install `@playwright/test@1.66.0` and Chromium there. Set
+`PLAYWRIGHT_BROWSERS_PATH=/opt/observer-playwright-runner/browsers` when installing Chromium.
+Install the socket and service template into `/etc/systemd/system`. Set `SocketUser` to the Observer service
+user if it differs from `observer`, and add an `IPAddressAllow` entry for the project to the service drop-in.
+Enable `observer-playwright.socket`, then configure Observer with
+`OBSERVE_PLAYWRIGHT_RUNNER_SOCKET=/run/observer-playwright.sock`, `OBSERVE_UI_PASSWORD` and
+`OBSERVE_APP_URL`. The service template hides the default Observer data and configuration directories.
+Extend `InaccessiblePaths` when storing Observer files elsewhere. The native runner supports Chromium.
+
+For Docker-based installations, run `npx next-observer playwright-runner setup` with Docker
 available to the Observer service user. Start Observer with `OBSERVE_PLAYWRIGHT_UPLOADS=on`, `OBSERVE_UI_PASSWORD`
 and an `OBSERVE_APP_URL` reachable from the Docker container. In **Import tests**, choose a file and optionally
 enter a UTC cron schedule. Each file runs hourly by default. If a name is taken, Observer assigns the next
