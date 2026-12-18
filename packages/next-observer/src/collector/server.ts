@@ -112,7 +112,7 @@ export interface CollectorOptions {
   /** The model that builds boards from what a person writes; absent → boards are built by hand and pinned from the chat. */
   boardModel?: BaseLlm | string
   /** Scheduled checks (observe.checks.ts) whose results /api/checks reports; absent → none configured. */
-  checks?: Pick<CheckRunner, 'list'> & Partial<Pick<CheckRunner, 'isCheckTrace' | 'checkOf' | 'runNow'>> & { /** Checks that keep failing, as anomalies; taken on the detector's timer. */ anomalies?: () => Anomaly[]; /** The thresholds behind `anomalies`, for the Checks page. */ rule?: CheckRule; manage?: (action: unknown) => void; playwrightSpecs?: () => string[] }
+  checks?: Pick<CheckRunner, 'list'> & Partial<Pick<CheckRunner, 'isCheckTrace' | 'checkOf' | 'runNow'>> & { /** Checks that keep failing, as anomalies; taken on the detector's timer. */ anomalies?: () => Anomaly[]; /** The thresholds behind `anomalies`, for the Checks page. */ rule?: CheckRule; manage?: (action: unknown) => void; playwrightSpecs?: () => string[]; playwrightUploads?: boolean }
 }
 
 const REPLAY_EVENTS = 200
@@ -438,7 +438,8 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   async function manageChecks(req: IncomingMessage, res: ServerResponse) {
     if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}` && req.headers.origin !== `https://${req.headers.host}`) throw new HttpError(403, 'expected same origin')
     if (!options.checks?.manage) throw new HttpError(404, 'test management is unavailable')
-    const body = parseSemanticJson((await readBody(req, 64 * 1024)).toString('utf8'))
+    const maxBytes = options.checks.playwrightUploads ? 6 * 1024 * 1024 + 4096 : 64 * 1024
+    const body = parseSemanticJson((await readBody(req, maxBytes)).toString('utf8'))
     try {
       options.checks.manage(body)
     } catch (error) {
@@ -772,7 +773,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       return send(res, 200, computeOperation(spans, { ...overviewOptions, operation: operation! }))
     }
     if (url.pathname === '/api/checks/playwright-specs') {
-      return send(res, 200, { specs: options.checks?.playwrightSpecs?.() ?? [] })
+      return send(res, 200, { specs: options.checks?.playwrightSpecs?.() ?? [], uploadsEnabled: options.checks?.playwrightUploads === true })
     }
     if (url.pathname === '/api/checks') {
       const report: ChecksReport = { checks: options.checks?.list() ?? [], nowMs: Date.now(), rule: options.checks?.rule ?? CHECK_RULE, investigates: Boolean(options.checks?.anomalies && options.chat), ...(options.checks?.manage ? { managesChecks: true } : {}) }

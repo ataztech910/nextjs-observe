@@ -3,7 +3,7 @@ import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { existsSync, watch as watchDir } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { PerformanceReports, RunCapture, MemoryStorage, startCollector, type Collector, type CollectorOptions, type NormalizedSpan, type SqliteStorage, type StorageAdapter } from './collector/index.js'
 import { seedDemo, startLiveDemo } from './debug/demo.js'
@@ -11,6 +11,7 @@ import { Boards, MemoryBoardStore, type BoardStore } from './boards/store.js'
 import { detectPackageManager, init, installArgs, type InitChange, type PackageManager } from './init.js'
 import { CheckManagement } from './checks/management.js'
 import { CheckRunner } from './checks/runner.js'
+import { PLAYWRIGHT_RUNNER_IMAGE } from './checks/playwright.js'
 import { CheckWatch } from './checks/watch.js'
 import { validateChecks, type Check } from './checks/spec.js'
 import { AnomalyDetector } from './debug/detector.js'
@@ -27,6 +28,9 @@ export const HELP = `Usage:
   next-observer dev [--root <dir>] [--port <n>] [-- <next dev args>]
       Start the collector and \`next dev\` for the app in <dir> (default: current directory).
       Example: next-observer dev --root apps/web -- -p 3100
+
+  next-observer playwright-runner setup
+      Build the isolated Docker runner for uploaded Playwright tests.
 
   next-observer task-worker [--once]
       Process approved local task jobs with Kitana or GitHub CLI.
@@ -363,7 +367,8 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
   // The detector switched off means "no investigations on their own" — for failing checks too. One watch for the whole
   // run: a reload of observe.checks.* keeps its cooldowns.
   const watch = detector ? new CheckWatch() : undefined
-  const management = new CheckManagement(args.traceDb ? `${args.traceDb}.checks.json` : join(args.root, '.next-observer-checks.json'), args.root)
+  const management = new CheckManagement(args.traceDb ? `${args.traceDb}.checks.json` : join(args.root, '.next-observer-checks.json'), args.root,
+    Boolean(args.uiPassword && (deps.env.OBSERVE_PLAYWRIGHT_UPLOADS === 'on' || deps.env.OBSERVE_PLAYWRIGHT_RUNNER_SOCKET?.trim())))
   let current = await loadChecks(args.root, deps.env, args.nextArgs, watch, management)
   let previous: CheckRunner | undefined
   if (current.line) lines.push(current.line)
@@ -390,6 +395,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
       list: () => current.runner.list(),
       ...((args.uiPassword || ['127.0.0.1', '::1', 'localhost'].includes(args.host)) ? {
         playwrightSpecs: () => management.playwrightSpecs(),
+        playwrightUploads: management.uploadsEnabled,
         manage: (action: unknown) => {
           management.change(action, current.project, current.runner)
           watch?.discardInactive((name) => current.runner.isActive(name))
@@ -565,6 +571,19 @@ async function runInit(args: CliArgs, deps: CliDeps): Promise<number> {
 
 export async function run(argv: string[], deps: CliDeps): Promise<number> {
   try {
+    if (argv[0] === 'playwright-runner') {
+      if (argv.length !== 2 || argv[1] !== 'setup') throw new CliError('expected playwright-runner setup')
+      const context = fileURLToPath(new URL('../playwright-runner', import.meta.url))
+      const code = await new Promise<number>((resolveSetup) => {
+        const child = deps.spawn('docker', ['build', '-t', PLAYWRIGHT_RUNNER_IMAGE, context], { stdio: 'inherit' })
+        child.once('exit', (code) => resolveSetup(code ?? 1))
+        child.once('error', () => resolveSetup(1))
+      })
+      deps.log(code === 0
+        ? 'Playwright runner ready. Start Observer with OBSERVE_PLAYWRIGHT_UPLOADS=on and OBSERVE_UI_PASSWORD set.'
+        : 'Playwright runner setup failed. Verify Docker is installed and available to the Observer user.')
+      return code
+    }
     if (argv[0] === 'task-worker') {
       const { runTaskWorker } = await import('./tasks/worker.js')
       return await runTaskWorker(argv.slice(1), deps.env, deps.cwd, deps.log, deps.shutdownSignal)

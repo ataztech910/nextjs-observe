@@ -220,15 +220,20 @@ function ImportTests({ scheduled }: { scheduled: string[] }) {
   const [files, setFiles] = useState<File[]>([])
   const [spec, setSpec] = useState('')
   const [fileError, setFileError] = useState('')
+  const [schedule, setSchedule] = useState('')
+  const [reading, setReading] = useState(false)
   const upload = useTestManagement()
   const deployed = useQuery({ queryKey: ['deployed-playwright-tests'], queryFn: api.playwrightSpecs, enabled: open })
 
+  const standalone = deployed.data?.uploadsEnabled === true
+  const busy = reading || upload.isPending
   const available = deployed.data?.specs.filter((path) => !scheduled.includes(path)) ?? []
   if (!open) return <Button type="button" size="sm" onClick={() => setOpen(true)}>Import tests</Button>
 
   function close() {
     setOpen(false)
     setFiles([])
+    setSchedule('')
     setSpec('')
     setFileError('')
     upload.reset()
@@ -236,7 +241,16 @@ function ImportTests({ scheduled }: { scheduled: string[] }) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (upload.isPending) return
+    if (busy) return
+    setReading(true)
+    try {
+      await importSelected()
+    } finally {
+      setReading(false)
+    }
+  }
+
+  async function importSelected() {
     setFileError('')
     let action: Record<string, unknown>
     if (spec) {
@@ -250,6 +264,18 @@ function ImportTests({ scheduled }: { scheduled: string[] }) {
         action = { action: 'import', checks: JSON.parse(await files[0].text()) }
       } catch {
         setFileError('The file is not valid JSON.')
+        return
+      }
+    } else if (standalone) {
+      const file = files[0]
+      if (files.length !== 1 || !/\.(spec|test)\.tsx?$/.test(file.name) || !file.size || file.size > 1024 * 1024) {
+        setFileError('Choose one Playwright TypeScript file, up to 1 MB.')
+        return
+      }
+      try {
+        action = { action: 'upload_playwright', filename: file.name, source: await file.text(), cron: schedule }
+      } catch {
+        setFileError('Could not read the selected Playwright file.')
         return
       }
     } else if (files.length && files.length <= 25 && files.every((file) => /\.(spec|test)\.tsx?$/.test(file.name) && file.size <= 1024 * 1024)) {
@@ -280,22 +306,30 @@ function ImportTests({ scheduled }: { scheduled: string[] }) {
     <form className="space-y-2 rounded-xl border bg-card p-4" onSubmit={(event) => void submit(event)}>
       <div className="flex flex-wrap items-end gap-2">
         <label className="grid gap-1 text-sm">Test definitions or Playwright files
-          <Input type="file" accept=".json,.ts,.tsx" multiple disabled={upload.isPending || Boolean(spec)}
+          <Input type="file" accept=".json,.ts,.tsx" multiple={!standalone} disabled={busy || Boolean(spec)}
             onChange={(event) => { setFiles(Array.from(event.target.files ?? [])); setFileError(''); upload.reset() }} />
         </label>
         {available.length > 0 && (
           <label className="grid gap-1 text-sm">Deployed Playwright test
-            <select className="h-8 max-w-72 rounded-lg border bg-card px-2 text-sm" disabled={upload.isPending}
+            <select className="h-8 max-w-72 rounded-lg border bg-card px-2 text-sm" disabled={busy}
               value={spec} onChange={(event) => { setSpec(event.target.value); setFileError(''); upload.reset() }}>
               <option value="">Choose from the server</option>
               {available.map((path) => <option key={path} value={path}>{path}</option>)}
             </select>
           </label>
         )}
-        <Button type="submit" size="sm" disabled={(!spec && !files.length) || upload.isPending}>Import</Button>
-        <Button type="button" size="sm" variant="ghost" disabled={upload.isPending} onClick={close}>Cancel</Button>
+        {standalone && !spec && files.length === 1 && /\.(spec|test)\.tsx?$/.test(files[0].name) && (
+          <label className="grid gap-1 text-sm">Schedule (cron)
+            <Input placeholder="Hourly by default" value={schedule} disabled={busy}
+              onChange={(event) => setSchedule(event.target.value)} />
+          </label>
+        )}
+        <Button type="submit" size="sm" disabled={(!spec && !files.length) || busy}>Import</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={close}>Cancel</Button>
       </div>
-      <p className="text-xs text-muted-foreground">A TypeScript file is matched against the deployed Playwright test. You can also choose the server's copy directly.</p>
+      <p className="text-xs text-muted-foreground">{standalone
+        ? 'Upload a standalone Playwright file or choose a test deployed with your project.'
+        : 'A TypeScript file is matched against a deployed test. Enable the isolated Playwright runner to upload standalone files.'}</p>
       {(fileError || upload.error || deployed.error) && <p role="alert" className="text-sm text-destructive">{fileError || upload.error?.message || deployed.error?.message}</p>}
     </form>
   )

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
-const FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.(spec|test)\.tsx?$/
+export const PLAYWRIGHT_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.(spec|test)\.tsx?$/
 const DIRECTORY = /^[A-Za-z0-9_-]+$/
 export const MAX_SPEC_BYTES = 1024 * 1024
 
@@ -13,7 +13,7 @@ export function deployedSpecs(root: string | undefined): string[] {
     for (const entry of readdirSync(join(root!, path), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       if (specs.length >= 250) return
       const child = `${path}/${entry.name}`
-      if (entry.isFile() && FILE.test(entry.name)) specs.push(child)
+      if (entry.isFile() && PLAYWRIGHT_FILE.test(entry.name)) specs.push(child)
       if (depth < 5 && entry.isDirectory() && DIRECTORY.test(entry.name)) scan(child, depth + 1)
     }
   }
