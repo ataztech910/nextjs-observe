@@ -368,7 +368,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
   // run: a reload of observe.checks.* keeps its cooldowns.
   const watch = detector ? new CheckWatch() : undefined
   const management = new CheckManagement(args.traceDb ? `${args.traceDb}.checks.json` : join(args.root, '.next-observer-checks.json'), args.root,
-    Boolean(args.uiPassword && deps.env.OBSERVE_PLAYWRIGHT_UPLOADS === 'on'))
+    Boolean(args.uiPassword && (deps.env.OBSERVE_PLAYWRIGHT_UPLOADS === 'on' || deps.env.OBSERVE_PLAYWRIGHT_RUNNER_SOCKET?.trim())))
   let current = await loadChecks(args.root, deps.env, args.nextArgs, watch, management)
   let previous: CheckRunner | undefined
   if (current.line) lines.push(current.line)

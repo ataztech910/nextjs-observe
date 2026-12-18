@@ -5,6 +5,7 @@ import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { delimiter, isAbsolute, join, relative } from 'node:path'
+import { runPlaywrightOnSocket } from './playwright-socket.js'
 import type { Check } from './spec.js'
 import type { CheckResult, PlaywrightTestResult } from './types.js'
 
@@ -204,7 +205,12 @@ export async function runPlaywrightCheck(o: {
   const upload = o.check.uploadedSource
   let run: PlaywrightRun | undefined
   let limits: string
-  if (upload !== undefined) {
+  const socket = o.env.OBSERVE_PLAYWRIGHT_RUNNER_SOCKET?.trim()
+  if (upload !== undefined && socket) {
+    limits = 'systemd · separate user'
+    run = await runPlaywrightOnSocket(socket, { filename: pw.spec, source: upload, baseUrl: o.baseUrl, headers: o.headers,
+      timeoutMs: o.check.timeoutMs }, o.signal)
+  } else if (upload !== undefined) {
     if (o.env.OBSERVE_PLAYWRIGHT_UPLOADS !== 'on') return { ok: false, reason: 'The isolated Playwright runner is disabled.' }
     const container = `observer-playwright-${randomUUID()}`
     const dockerArgs = [
