@@ -3,15 +3,17 @@ import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { existsSync, watch as watchDir } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { PerformanceReports, RunCapture, MemoryStorage, startCollector, type Collector, type CollectorOptions, type NormalizedSpan, type SqliteStorage, type StorageAdapter } from './collector/index.js'
 import { seedDemo, startLiveDemo } from './debug/demo.js'
 import { Boards, MemoryBoardStore, type BoardStore } from './boards/store.js'
 import { detectPackageManager, init, installArgs, type InitChange, type PackageManager } from './init.js'
+import { CheckManagement } from './checks/management.js'
 import { CheckRunner } from './checks/runner.js'
+import { PLAYWRIGHT_RUNNER_IMAGE } from './checks/playwright.js'
 import { CheckWatch } from './checks/watch.js'
-import { validateChecks } from './checks/spec.js'
+import { validateChecks, type Check } from './checks/spec.js'
 import { AnomalyDetector } from './debug/detector.js'
 import { InvestigationBudget, parseBudget } from './collector/budget.js'
 
@@ -26,6 +28,9 @@ export const HELP = `Usage:
   next-observer dev [--root <dir>] [--port <n>] [-- <next dev args>]
       Start the collector and \`next dev\` for the app in <dir> (default: current directory).
       Example: next-observer dev --root apps/web -- -p 3100
+
+  next-observer playwright-runner setup
+      Build the isolated Docker runner for uploaded Playwright tests.
 
   next-observer task-worker [--once]
       Process approved local task jobs with Kitana or GitHub CLI.
@@ -217,25 +222,25 @@ export function appUrl(env: Env, nextArgs: string[] = []): string {
 }
 
 /** The checks from observe.checks.* in the app root (`export default [{ name, url, expect }]`), ready to run. */
-async function loadChecks(root: string, env: Env, nextArgs: string[], watch: CheckWatch | undefined, fresh = false): Promise<{ runner?: CheckRunner; line?: string }> {
+async function loadChecks(root: string, env: Env, nextArgs: string[], watch: CheckWatch | undefined, management: CheckManagement, fresh = false): Promise<{ runner: CheckRunner; project: Check[]; line?: string }> {
   const { file, exported } = await importProjectFile(root, CHECKS_FILES, fresh)
-  if (!file) return {}
-  let checks
+  let project: Check[]
   try {
-    checks = validateChecks(exported)
+    project = file ? validateChecks(exported) : []
   } catch (error) {
     throw new CliError(`${file}: ${(error as Error).message}`)
   }
-  if (checks.length === 0) return {}
+  const checks = management.checks(project)
   // Playwright checks test the app too: they get its address as PLAYWRIGHT_BASE_URL.
   const own = checks.some((c) => c.url.startsWith('/') || c.playwright)
   // Asked for only when a check needs it: a wrong OBSERVE_APP_URL nobody uses is not a reason to refuse to start.
-  const baseUrl = own ? appUrl(env, nextArgs) : ''
+  let baseUrl = ''
+  try { baseUrl = appUrl(env, nextArgs) } catch (error) { if (own) throw error }
   const runner: CheckRunner = new CheckRunner({ checks, baseUrl, root, env, onResult: (check, result, failures) => watch?.observe(check, result, failures, runner.urlOf(check)) })
   const reaction = watch ? ` → agents investigate one that fails ${watch.options.failuresInRow} times in a row` : ''
   const browser = checks.filter((c) => c.playwright).length
   const kinds = browser > 0 ? ` (${browser} Playwright)` : ''
-  return { runner, line: `  checks     ${file}: ${checks.length} ${checks.length === 1 ? 'check' : 'checks'}${kinds}${own ? ` against ${baseUrl}` : ''}${reaction}` }
+  return { runner, project, line: checks.length ? `  checks     ${file ?? 'Observer'}: ${checks.length} ${checks.length === 1 ? 'check' : 'checks'}${kinds}${own ? ` against ${baseUrl}` : ''}${reaction}` : undefined }
 }
 
 type SpecialistSpec = import('./agents/index.js').SpecialistSpec
@@ -362,7 +367,9 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
   // The detector switched off means "no investigations on their own" — for failing checks too. One watch for the whole
   // run: a reload of observe.checks.* keeps its cooldowns.
   const watch = detector ? new CheckWatch() : undefined
-  let current = await loadChecks(args.root, deps.env, args.nextArgs, watch)
+  const management = new CheckManagement(args.traceDb ? `${args.traceDb}.checks.json` : join(args.root, '.next-observer-checks.json'), args.root,
+    Boolean(args.uiPassword && (deps.env.OBSERVE_PLAYWRIGHT_UPLOADS === 'on' || deps.env.OBSERVE_PLAYWRIGHT_RUNNER_SOCKET?.trim())))
+  let current = await loadChecks(args.root, deps.env, args.nextArgs, watch, management)
   let previous: CheckRunner | undefined
   if (current.line) lines.push(current.line)
   if (args.demo) lines.push('  demo       "shop" scenario: v1 → v2 regression, inventory errors, catalog N+1, an error new in v2 — live v2 traffic every 2 s')
@@ -385,13 +392,21 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
   try {
     // Read through `current` on every call, so the collector follows reloads of observe.checks.*.
     const checks: CollectorOptions['checks'] = {
-      list: () => current.runner?.list() ?? [],
+      list: () => current.runner.list(),
+      ...((args.uiPassword || ['127.0.0.1', '::1', 'localhost'].includes(args.host)) ? {
+        playwrightSpecs: () => management.playwrightSpecs(),
+        playwrightUploads: management.uploadsEnabled,
+        manage: (action: unknown) => {
+          management.change(action, current.project, current.runner)
+          watch?.discardInactive((name) => current.runner.isActive(name))
+        },
+      } : {}),
       // The previous runner's requests are still being exported for a few seconds after a reload — not traffic either.
       isCheckTrace: (traceId) => Boolean(current.runner?.isCheckTrace(traceId) || previous?.isCheckTrace(traceId)),
       checkOf: (traceId) => current.runner?.checkOf(traceId) ?? previous?.checkOf(traceId),
       runNow: (name) => current.runner?.runNow(name) ?? { started: false, reason: `no check named "${name}"` },
       get anomalies() {
-        return watch && current.runner ? () => watch.take() : undefined
+        return watch && current.runner.isActive() ? () => watch.take().filter((anomaly) => !anomaly.check || current.runner.isActive(anomaly.check.name)) : undefined
       },
       ...(watch ? { rule: watch.rule } : {}),
     }
@@ -408,7 +423,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
     let stopped = false
     const reloadChecks = async () => {
       try {
-        const next = await loadChecks(args.root, deps.env, args.nextArgs, watch, true)
+        const next = await loadChecks(args.root, deps.env, args.nextArgs, watch, management, true)
         if (stopped) return // finished loading after stop(): starting it now would leave a timer nobody stops
         current.runner?.stop()
         previous = current.runner ?? previous
@@ -556,6 +571,19 @@ async function runInit(args: CliArgs, deps: CliDeps): Promise<number> {
 
 export async function run(argv: string[], deps: CliDeps): Promise<number> {
   try {
+    if (argv[0] === 'playwright-runner') {
+      if (argv.length !== 2 || argv[1] !== 'setup') throw new CliError('expected playwright-runner setup')
+      const context = fileURLToPath(new URL('../playwright-runner', import.meta.url))
+      const code = await new Promise<number>((resolveSetup) => {
+        const child = deps.spawn('docker', ['build', '-t', PLAYWRIGHT_RUNNER_IMAGE, context], { stdio: 'inherit' })
+        child.once('exit', (code) => resolveSetup(code ?? 1))
+        child.once('error', () => resolveSetup(1))
+      })
+      deps.log(code === 0
+        ? 'Playwright runner ready. Start Observer with OBSERVE_PLAYWRIGHT_UPLOADS=on and OBSERVE_UI_PASSWORD set.'
+        : 'Playwright runner setup failed. Verify Docker is installed and available to the Observer user.')
+      return code
+    }
     if (argv[0] === 'task-worker') {
       const { runTaskWorker } = await import('./tasks/worker.js')
       return await runTaskWorker(argv.slice(1), deps.env, deps.cwd, deps.log, deps.shutdownSignal)

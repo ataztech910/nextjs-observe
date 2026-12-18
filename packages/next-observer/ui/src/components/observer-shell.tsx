@@ -11,7 +11,7 @@ import { showsPerformance } from '@/lib/navigation'
 const destinations = [
   { to: '/', label: 'Overview', icon: LayoutDashboard },
   { to: '/errors', label: 'Errors', icon: TriangleAlert },
-  { to: '/checks', label: 'Checks', icon: ListChecks },
+  { to: '/checks', label: 'Synthetic tests', icon: ListChecks },
   { to: '/traces', label: 'Traces', icon: Activity },
   { to: '/chat', label: 'Investigations', icon: ScanSearch },
   { to: '/boards', label: 'Boards', icon: LayoutGrid },
