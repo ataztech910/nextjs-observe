@@ -112,7 +112,7 @@ export interface CollectorOptions {
   /** The model that builds boards from what a person writes; absent → boards are built by hand and pinned from the chat. */
   boardModel?: BaseLlm | string
   /** Scheduled checks (observe.checks.ts) whose results /api/checks reports; absent → none configured. */
-  checks?: Pick<CheckRunner, 'list'> & Partial<Pick<CheckRunner, 'isCheckTrace' | 'checkOf' | 'runNow'>> & { /** Checks that keep failing, as anomalies; taken on the detector's timer. */ anomalies?: () => Anomaly[]; /** The thresholds behind `anomalies`, for the Checks page. */ rule?: CheckRule }
+  checks?: Pick<CheckRunner, 'list'> & Partial<Pick<CheckRunner, 'isCheckTrace' | 'checkOf' | 'runNow'>> & { /** Checks that keep failing, as anomalies; taken on the detector's timer. */ anomalies?: () => Anomaly[]; /** The thresholds behind `anomalies`, for the Checks page. */ rule?: CheckRule; manage?: (action: unknown) => void; playwrightSpecs?: () => string[]; playwrightUploads?: boolean }
 }
 
 const REPLAY_EVENTS = 200
@@ -239,7 +239,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const boards = options.boards ?? new Boards(new MemoryBoardStore())
   const sources = { storage, now: Date.now, checks: () => options.checks?.list() ?? [], checkOf: (traceId: string) => options.checks?.checkOf?.(traceId), goals: options.semantic?.goals, recordedApplications: () => options.semantic?.recordedApplications() ?? [] }
   // The builder pulls in the agent framework: loaded only when there is a model to run it.
-  const builder = options.boardModel ? (await import('../boards/builder.js')).createBoardBuilder({ boards, sources, model: options.boardModel }) : undefined
+  const builder = options.boardModel ? (await import('../boards/builder.js')).createBoardBuilder({ boards, sources, model: options.boardModel, goalEvidence: (source) => options.semantic?.goalEvidence(source) }) : undefined
   const boardRoutes = createBoardRoutes({ boards, ...sources, builder })
 
   async function ingest(req: IncomingMessage, res: ServerResponse, signal: 'traces' | 'metrics') {
@@ -433,6 +433,20 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (typeof body?.name !== 'string' || body.name === '') throw new HttpError(400, 'name is required')
     const start: CheckRunStart = options.checks.runNow(body.name)
     send(res, start.started ? 202 : start.reason?.startsWith('no check') ? 404 : 409, start)
+  }
+
+  async function manageChecks(req: IncomingMessage, res: ServerResponse) {
+    if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}` && req.headers.origin !== `https://${req.headers.host}`) throw new HttpError(403, 'expected same origin')
+    if (!options.checks?.manage) throw new HttpError(404, 'test management is unavailable')
+    const maxBytes = options.checks.playwrightUploads ? 6 * 1024 * 1024 + 4096 : 64 * 1024
+    const body = parseSemanticJson((await readBody(req, maxBytes)).toString('utf8'))
+    try {
+      options.checks.manage(body)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code) throw new HttpError(500, 'could not save the test configuration')
+      throw new HttpError(400, (error as Error).message)
+    }
+    send(res, 200, { updated: true })
   }
 
   /**
@@ -662,6 +676,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (req.method === 'POST' && url.pathname === '/api/chat') return chat(req, res)
     if (req.method === 'POST' && url.pathname === '/api/chat/stop') return stopProactive(req, res)
     if (req.method === 'POST' && url.pathname === '/api/checks/run') return runCheckNow(req, res)
+    if (req.method === 'POST' && url.pathname === '/api/checks/manage') return manageChecks(req, res)
     if (req.method !== 'GET') throw new HttpError(404, 'not found')
 
     if (url.pathname === '/api/chat/events') return events(req, res)
@@ -757,8 +772,11 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       }
       return send(res, 200, computeOperation(spans, { ...overviewOptions, operation: operation! }))
     }
+    if (url.pathname === '/api/checks/playwright-specs') {
+      return send(res, 200, { specs: options.checks?.playwrightSpecs?.() ?? [], uploadsEnabled: options.checks?.playwrightUploads === true })
+    }
     if (url.pathname === '/api/checks') {
-      const report: ChecksReport = { checks: options.checks?.list() ?? [], nowMs: Date.now(), rule: options.checks?.rule ?? CHECK_RULE, investigates: Boolean(options.checks?.anomalies && options.chat) }
+      const report: ChecksReport = { checks: options.checks?.list() ?? [], nowMs: Date.now(), rule: options.checks?.rule ?? CHECK_RULE, investigates: Boolean(options.checks?.anomalies && options.chat), ...(options.checks?.manage ? { managesChecks: true } : {}) }
       return send(res, 200, report)
     }
     if (url.pathname === '/api/defects') {

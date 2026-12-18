@@ -98,12 +98,13 @@ const semanticId = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9
 const semanticRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/semantic',
-  validateSearch: (search: Record<string, unknown>): { replay?: string; view?: 'feedback'; app?: string; session?: string } => {
+  validateSearch: (search: Record<string, unknown>): { replay?: string; view?: 'feedback'; app?: string; session?: string; checkpoint?: string } => {
     return {
       replay: typeof search.replay === 'string' ? search.replay : undefined,
       view: search.view === 'feedback' ? 'feedback' : undefined,
       app: semanticId(search.app),
       session: semanticId(search.session),
+      checkpoint: semanticId(search.checkpoint),
     }
   },
   component: SemanticPage,
@@ -133,11 +134,20 @@ const boardsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/board
 const boardRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/boards/$boardId',
-  // `ask`: the sentence a new board was started with, sent to its chat once.
-  validateSearch: (search: Record<string, unknown>): { ask?: string } => ({
+  // `ask` starts a normal new board. A session reference opens an editable draft instead.
+  validateSearch: (search: Record<string, unknown>): {
+    ask?: string; goalApp?: string; goalSession?: string; goalCheckpoint?: string
+  } => ({
     ask: typeof search.ask === 'string' && search.ask.trim() ? search.ask.trim().slice(0, 2000) : undefined,
+    goalApp: semanticId(search.goalApp),
+    goalSession: semanticId(search.goalSession),
+    goalCheckpoint: semanticId(search.goalCheckpoint),
   }),
-  component: () => <BoardPage boardId={boardRoute.useParams().boardId} ask={boardRoute.useSearch().ask} />,
+  component: () => {
+    const { ask, goalApp, goalSession, goalCheckpoint } = boardRoute.useSearch()
+    return <BoardPage boardId={boardRoute.useParams().boardId} ask={ask}
+      goalSource={goalApp && goalSession ? { app: goalApp, session: goalSession, checkpoint: goalCheckpoint } : undefined} />
+  },
 })
 
 const TasksPage = lazyRouteComponent(() => import('@/pages/tasks-page'), 'TasksPage')

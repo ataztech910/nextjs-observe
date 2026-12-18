@@ -13,6 +13,7 @@ import type { Regression } from '../../src/debug/regression'
 import type { NormalizedSpan, OperationStats, ServiceInfo, TracePage, TraceSpan, TraceSummary } from '../../src/collector/types'
 import type { Block, Board, NewBlock, View } from '../../src/boards/spec'
 import type { BlockData } from '../../src/boards/sources'
+import type { SessionGoalSource } from '../../src/boards/session-goal'
 import type { BoardMessage, HomeMode } from '../../src/boards/store'
 import type { FunnelStep, Goal, GoalDetail, GoalInput, GoalResult } from '../../src/collector/semantic-goals'
 import type { BoardTurnEvent } from '../../src/boards/builder'
@@ -81,6 +82,8 @@ export const api = {
   operation: (operation: string, windowMs: number, service?: string, toMs?: number) => get<OperationDetails>(`/api/operation${query({ operation, windowMs, service, toMs })}`),
   defects: (windowMs: number, service?: string) => get<Defect[]>(`/api/defects${query({ windowMs, service })}`),
   checks: () => get<ChecksReport>('/api/checks'),
+  playwrightSpecs: () => get<{ specs: string[]; uploadsEnabled?: boolean }>('/api/checks/playwright-specs'),
+  manageCheck: (action: Record<string, unknown>) => post<{ updated: true }>('/api/checks/manage', action),
   /** "Run now": started, or why not (another browser run, the same check already running). */
   runCheck: (name: string): Promise<CheckRunStart> =>
     fetch('/api/checks/run', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) }).then(
@@ -132,8 +135,8 @@ export const api = {
 
   /** `turnId` names the turn on the observer's side too, so its copy in the history is recognised after a reload. */
   /** One request to the board builder: onEvent for every step, every change of the board and the answer. Aborting stops it. */
-  async boardChat(id: string, message: string, onEvent: (event: BoardTurnEvent) => void, signal?: AbortSignal): Promise<void> {
-    const res = await fetch(`/api/boards/${id}/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message }), signal })
+  async boardChat(id: string, message: string, onEvent: (event: BoardTurnEvent) => void, signal?: AbortSignal, goalSource?: SessionGoalSource): Promise<void> {
+    const res = await fetch(`/api/boards/${id}/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message, goalSource }), signal })
     if (!res.ok || !res.body) {
       const body = (await res.json().catch(() => ({}))) as { error?: string }
       onEvent({ type: 'error', message: body.error ?? `the observer answered ${res.status}` })

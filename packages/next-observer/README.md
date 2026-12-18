@@ -40,6 +40,8 @@ find: a deployment that made checkout slower, a failing endpoint, an N+1 query, 
 
 ## What you get
 
+See the [Observer workflows guide](../../docs/OBSERVER_WORKFLOWS.md) for current screenshots and walkthroughs.
+
 **Overview** — requests by status class, latency and 5xx rate, each compared with the period before; the slowest and
 the busiest routes. When the latest deployment made a route slower or more error-prone, a banner says so with the
 measured numbers, and **Investigate** hands the question to the AI agents.
@@ -107,6 +109,18 @@ Use the arrow keys on a move handle to shift the block, or hold Shift while pres
 Ask for advice without rendering to get recommendations in the board chat without changing the board or its goals.
 On a later turn, ask to move blocks or close a gap to apply the layout change directly.
 
+**Synthetic tests** shows HTTP and Playwright runs. Pause or resume a test, remove it from the schedule, or edit its
+five-field cron expression in UTC. Leave cron empty to return to the test's interval. The CLI keeps these settings
+beside the trace database, or in `.next-observer-checks.json` in the application root without a trace database.
+Import a JSON test definition or an array of definitions. A new HTTP test uses GET or HEAD and a path on the
+monitored application. Select one or more local `.spec.ts` or `.test.ts` files to match them to deployed Playwright tests,
+or choose a deployed test from the list. JSON can also reference a spec already declared in `observe.checks`.
+
+With a runner configured, upload a standalone TypeScript test directly. Observer assigns a suffix when the
+name is taken, such as `auth-flow-2.spec.ts`. Uploaded files are stored with the check configuration and run
+hourly unless you set a cron. The [Playwright runner guide](../../docs/OBSERVER_PLAYWRIGHT_RUNNER.md) covers
+starting Observer with the native systemd runner, connecting the test target, and using Docker if available.
+
 **Investigations** opens the conversation for errors and regressions. Use it to ask the AI agents a question, review
 automatic investigations, and pin evidence to boards. Its red accent distinguishes it from the blue board chat.
 
@@ -121,6 +135,10 @@ on boards too (a goal's number, the Conversions table). Ask the board chat to tr
 for that application or makes one from recorded routes or events, then adds a block linked to it. A **funnel** is a goal of 2–5 steps that must happen in this order in one visit (anything in between is fine): its
 page shows how many visits took each step, the conversion from the step before, the drop-off with the visits that
 stopped there (each a replay away) and how long each step took; on a board it is a funnel block.
+
+From Semantic, use **Create goal on a board** for the session or **Use this event for a goal** in a timeline event.
+Choose a board and finish the draft in its chat before sending. The example supplies the recorded routes and events.
+The goal counts across visits to that application. Studio prompts and completed renders are separate goal signals.
 
 The application you pick in Goals, Semantic sessions, or Overview is remembered in the current browser.
 A link to a particular application or session keeps its own context.
@@ -421,7 +439,9 @@ investigated. Questions you ask are not counted. `GET /api/chat` shows how much 
 | `OBSERVE_AI` | `mock` | `mock` \| `real` |
 | `OBSERVE_DETECTOR` | on | `off` disables the anomaly detector |
 | `OBSERVE_AUTO_INVESTIGATIONS` | `5/60m` | investigations the agents start on their own per period: `5`, `5/30m`, `5/2h`; `0` = only when asked |
-| `OBSERVE_APP_URL` | `http://localhost:3000` | where the checks from `observe.checks.ts` are sent |
+| `OBSERVE_APP_URL` | `http://localhost:3000` | target application for HTTP paths and Playwright checks |
+| `OBSERVE_PLAYWRIGHT_RUNNER_SOCKET` | — | Unix socket for the native runner handling uploaded tests, such as `/run/observer-playwright.sock` |
+| `OBSERVE_PLAYWRIGHT_UPLOADS` | off | `on` enables Docker execution for uploaded tests when a socket is not configured |
 | `OBSERVE_PLAYWRIGHT_MEMORY`, `OBSERVE_PLAYWRIGHT_CPU` | — | memory and CPU limits for a Playwright check run (Linux with `systemd-run`): `1G`, `512M`; `100%` |
 | `OBSERVE_KITANA_PROVIDERS` | `claude,codex,ollama,api-key` | the order Kitana tries; on a server without the CLIs `api-key` (with `ANTHROPIC_API_KEY`) |
 | `OBSERVE_KITANA_API_MODEL` | `claude-sonnet-5-5` | the model Kitana asks for through the API key |

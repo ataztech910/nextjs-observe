@@ -14,6 +14,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { z } from 'zod'
 import type { BoardBuilder, BoardTurnEvent } from './builder.js'
+import { sessionGoalSource } from './session-goal.js'
 import { INCOMPLETE_REPLY, isBoardToolReply } from './reply.js'
 import { blockFromCard, pinnableCard } from './pin.js'
 import { fetchSource, type BlockData, type SourceContext } from './sources.js'
@@ -82,6 +83,8 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
     if (!options.builder) throw new BoardError(503, 'Building boards by chat needs a model: start the observer with OBSERVE_AI=real.')
     const body = await json(req)
     if (typeof body.message !== 'string') throw new BoardError(400, 'message is required')
+    const source = sessionGoalSource.optional().safeParse(body.goalSource)
+    if (!source.success) throw new BoardError(400, 'invalid session goal source')
     const stop = new AbortController()
     res.on('close', () => { if (!res.writableEnded) stop.abort() })
     const emit = (event: BoardTurnEvent) => {
@@ -89,7 +92,7 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
       if (!res.writableEnded) res.write(JSON.stringify(event) + '\n')
     }
     try {
-      await options.builder.turn(id, body.message, { emit, signal: stop.signal })
+      await options.builder.turn(id, body.message, { emit, signal: stop.signal, goalSource: source.data })
     } catch (error) {
       if (!res.headersSent) throw error
       emit({ type: 'error', message: error instanceof Error ? error.message : String(error) })

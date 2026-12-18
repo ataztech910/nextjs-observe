@@ -3,7 +3,7 @@ import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
 /** Enter sends, Shift+Enter inserts a new line. */
-export function PromptBox({ onSend, busy, placeholder, label = 'What the board should show', large, status, autoFocus }: {
+export function PromptBox({ onSend, busy, placeholder, label = 'What the board should show', large, status, autoFocus, initialText, requireEdit }: {
   onSend: (text: string) => void
   busy?: boolean
   placeholder: string
@@ -12,11 +12,14 @@ export function PromptBox({ onSend, busy, placeholder, label = 'What the board s
   /** A line under the box: what the conversation is working on. */
   status?: ReactNode
   autoFocus?: boolean
+  initialText?: string
+  requireEdit?: boolean
 }) {
-  const [text, setText] = useState('')
+  const [text, setText] = useState(initialText ?? '')
+  const canSend = Boolean(text.trim()) && (!requireEdit || text.trim() !== initialText?.trim())
   const send = () => {
     const value = text.trim()
-    if (!value || busy) return
+    if (!canSend || busy) return
     onSend(value)
     setText('')
   }
@@ -41,7 +44,7 @@ export function PromptBox({ onSend, busy, placeholder, label = 'What the board s
       />
       <div className="flex items-center gap-2 px-3 pb-2.5">
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" role="status">{status ?? 'Enter to send · Shift+Enter for a new line'}</span>
-        <button type="submit" aria-label="Send" disabled={busy || !text.trim()} className="rounded-xl bg-conversation p-2 text-background transition-opacity focus-visible:ring-2 focus-visible:ring-conversation/60 disabled:opacity-40">
+        <button type="submit" aria-label="Send" disabled={busy || !canSend} className="rounded-xl bg-conversation p-2 text-background transition-opacity focus-visible:ring-2 focus-visible:ring-conversation/60 disabled:opacity-40">
           {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <ArrowUp className="size-4" aria-hidden />}
         </button>
       </div>
