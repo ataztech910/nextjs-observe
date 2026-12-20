@@ -65,6 +65,10 @@ function query(params: Record<string, string | number | boolean | undefined>): s
 }
 
 export const api = {
+  ownerStatus: () => get<{ enabled: false } | { enabled: true; setupRequired: boolean; email?: string }>('/api/auth/status'),
+  enterOwner: (setup: boolean, data: { email: FormDataEntryValue | null; password: FormDataEntryValue | null; returnTo: string | null; code?: FormDataEntryValue | null }) =>
+    post<{ destination: string }>(setup ? '/api/auth/setup' : '/api/auth/login', data),
+  ownerSignOut: () => post<{ signedIn: false }>('/api/auth/logout', {}),
   performanceFeatures: () => get<{ runs: boolean; reports: boolean }>('/api/performance/features'),
   performanceRuns: () => get<{ runs: Omit<RunManifest, 'records'>[] }>('/api/performance/runs'),
   performanceRun: (id: string) => get<RunManifest>(`/api/performance/runs/${encodeURIComponent(id)}`),
