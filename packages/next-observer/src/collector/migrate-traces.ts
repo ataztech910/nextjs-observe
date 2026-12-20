@@ -1,16 +1,26 @@
 import { DatabaseSync } from 'node:sqlite'
-import { ClickHouseStorage, type ClickHouseStorageOptions } from './clickhouse-storage.js'
+import type { ClickHouseStorageOptions } from './clickhouse-storage.js'
 import type { NormalizedSpan } from './types.js'
 
+interface MigrationTarget {
+  insertSpansOnce(spans: NormalizedSpan[]): Promise<NormalizedSpan[]>
+  close(): Promise<void>
+}
+
 export async function migrateSqliteTraces(path: string, options: ClickHouseStorageOptions): Promise<{ read: number; copied: number }> {
+  const { ClickHouseStorage } = await import('./clickhouse-storage.js')
+  return migrateSqliteTracesTo(path, options.retentionDays, () => ClickHouseStorage.connect(options))
+}
+
+export async function migrateSqliteTracesTo(path: string, retentionDays: number | undefined, connect: () => Promise<MigrationTarget>): Promise<{ read: number; copied: number }> {
   const db = new DatabaseSync(path, { readOnly: true })
-  let target: ClickHouseStorage | undefined
+  let target: MigrationTarget | undefined
   try {
     const { last, oldest } = db.prepare('SELECT coalesce(max(seq), 0) AS last, min(start_ms) AS oldest FROM spans').get()!
-    if (oldest !== null && Number(oldest) < Date.now() - (options.retentionDays ?? 14) * 86_400_000) {
-      throw new Error('Part of the SQLite history exceeds the ClickHouse retention. Set OBSERVE_TRACE_RETENTION_DAYS high enough before creating the target tables.')
+    if (oldest !== null && Number(oldest) < Date.now() - (retentionDays ?? 14) * 86_400_000) {
+      throw new Error('Part of the SQLite history exceeds the destination retention. Set OBSERVE_TRACE_RETENTION_DAYS high enough before creating the target tables.')
     }
-    target = await ClickHouseStorage.connect(options)
+    target = await connect()
     let cursor = 0
     let read = 0
     let copied = 0

@@ -272,6 +272,36 @@ checkpoints sends `x-api-key` and `x-observe-session` — the visitor's own sess
 the request — and never exposes the key to the browser. A key-authenticated request reads, writes and leaves or
 confirms feedback only for that session.
 
+## Use your own PostgreSQL
+
+Set `OBSERVE_POSTGRES_URL` to store incoming traces and metrics in PostgreSQL, including a Supabase
+Postgres database. Observer creates its tables and indexes in the `observer_telemetry` schema. The role
+needs permission to create that schema on first start, or to create and modify tables and indexes in
+an existing schema. Use a dedicated schema owner or application role.
+
+For a long-running Observer, use a direct PostgreSQL connection. A Supabase instance on an IPv4-only
+network can use the Session pooler. Put the complete connection URL in the service's secret environment
+and verify the database certificate for remote connections. Set one telemetry backend URL per collector.
+
+```bash
+export OBSERVE_POSTGRES_URL='postgresql://observer@db.example.com:5432/observer?sslmode=verify-full'
+export OBSERVE_TRACE_RETENTION_DAYS=90
+
+npx next-observer collector --trace-db ./traces.sqlite --semantic-db ./semantic.sqlite
+```
+
+Keep your existing SQLite paths to preserve boards, checks, semantic sessions, goals and tasks. Overview
+aggregates are computed in PostgreSQL. Trace retention follows the latest span in each trace, and
+metric retention follows each point's receipt time.
+
+Use the same connection settings to copy traces from an SQLite snapshot. The command keeps trace and span
+IDs and skips spans that were copied by an earlier run. The snapshot stays read-only. Choose a destination
+retention period that covers the oldest source span before importing.
+
+```bash
+npx next-observer migrate-traces --from ./observer-traces-snapshot.sqlite
+```
+
 ## Use your own ClickHouse
 
 Set `OBSERVE_CLICKHOUSE_URL` to an HTTP(S) endpoint to store live traces and metrics in your ClickHouse
@@ -485,7 +515,8 @@ investigated. Questions you ask are not counted. `GET /api/chat` shows how much 
 | `OBSERVE_MODEL_TIMEOUT_MS` | `90000` | how long one model call may take before it is started again |
 | `OBSERVE_API_KEY` | — | require `x-api-key` on ingest (`/v1/traces`) |
 | `OBSERVE_CAPTURE_DIR` | — | opt-in local run capture directory (`--capture-dir`) |
-| `OBSERVE_TRACE_DB` | — | SQLite path for boards and check configuration. Also stores traces when ClickHouse is disabled |
+| `OBSERVE_TRACE_DB` | — | SQLite path for boards and check configuration. Also stores traces when no external telemetry backend is configured |
+| `OBSERVE_POSTGRES_URL` | — | PostgreSQL connection URI for external trace and metric storage |
 | `OBSERVE_CLICKHOUSE_URL` | — | HTTP(S) endpoint for external trace and metric storage |
 | `OBSERVE_CLICKHOUSE_DATABASE`, `OBSERVE_CLICKHOUSE_USER`, `OBSERVE_CLICKHOUSE_PASSWORD` | — | connection settings for the ClickHouse database |
 | `OBSERVE_TRACE_RETENTION_DAYS` | `14` | how long traces are kept on disk (`--trace-retention-days`) |
