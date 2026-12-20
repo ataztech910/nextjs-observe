@@ -30,7 +30,7 @@ export const HELP = `Usage:
       Example: next-observer dev --root apps/web -- -p 3100
 
   next-observer migrate-traces --from <sqlite-file>
-      Copy an Observer SQLite trace database to the configured ClickHouse database.
+      Copy an Observer SQLite trace database to the configured external telemetry database.
 
   next-observer playwright-runner setup
       Build the isolated Docker runner for uploaded Playwright tests.
@@ -338,10 +338,15 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
   let metricStorage: CollectorOptions['metricStorage']
   try {
     let storage: StorageAdapter = new MemoryStorage()
-    const clickhouseUrl = deps.env.OBSERVE_CLICKHOUSE_URL?.trim()
+    const { clickhouseUrl, postgresUrl } = externalStorageUrls(deps.env)
     if (clickhouseUrl) {
       const { ClickHouseStorage } = await import('./collector/clickhouse-storage.js')
       const external = await ClickHouseStorage.connect(clickHouseOptions(deps.env, clickhouseUrl, args.traceRetentionDays))
+      storage = traces = external
+      metricStorage = external.metrics
+    } else if (postgresUrl) {
+      const { PostgresStorage } = await import('./collector/postgres-storage.js')
+      const external = await PostgresStorage.connect({ url: postgresUrl, retentionDays: args.traceRetentionDays })
       storage = traces = external
       metricStorage = external.metrics
     } else if (args.traceDb) {
@@ -349,7 +354,7 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
       const local = new SqliteStorage(args.traceDb, { retentionDays: args.traceRetentionDays })
       storage = traces = local
     }
-    const label = clickhouseUrl ? 'ClickHouse' : args.traceDb
+    const label = clickhouseUrl ? 'ClickHouse' : postgresUrl ? 'PostgreSQL' : args.traceDb
     return await startWith(storage, args, deps, traces, boardStore, label, metricStorage)
   } catch (error) {
     await traces?.close()
@@ -586,6 +591,13 @@ async function runInit(args: CliArgs, deps: CliDeps): Promise<number> {
   return 0
 }
 
+function externalStorageUrls(env: Env) {
+  const clickhouseUrl = env.OBSERVE_CLICKHOUSE_URL?.trim()
+  const postgresUrl = env.OBSERVE_POSTGRES_URL?.trim()
+  if (clickhouseUrl && postgresUrl) throw new CliError('Choose one telemetry backend: OBSERVE_CLICKHOUSE_URL or OBSERVE_POSTGRES_URL.')
+  return { clickhouseUrl, postgresUrl }
+}
+
 function clickHouseOptions(env: Env, url: string, retentionDays?: number) {
   return { url, database: env.OBSERVE_CLICKHOUSE_DATABASE, username: env.OBSERVE_CLICKHOUSE_USER,
     password: env.OBSERVE_CLICKHOUSE_PASSWORD, retentionDays }
@@ -595,12 +607,19 @@ export async function run(argv: string[], deps: CliDeps): Promise<number> {
   try {
     if (argv[0] === 'migrate-traces') {
       const { values } = parseArgs({ args: argv.slice(1), options: { from: { type: 'string' } } })
-      const url = deps.env.OBSERVE_CLICKHOUSE_URL?.trim()
-      if (!values.from || !url) throw new CliError('migrate-traces requires --from and OBSERVE_CLICKHOUSE_URL')
+      const { clickhouseUrl, postgresUrl } = externalStorageUrls(deps.env)
+      if (!values.from || (!clickhouseUrl && !postgresUrl)) throw new CliError('migrate-traces requires --from and an external telemetry URL')
       const retention = deps.env.OBSERVE_TRACE_RETENTION_DAYS
-      const { migrateSqliteTraces } = await import('./collector/migrate-traces.js')
-      const counts = await migrateSqliteTraces(resolve(deps.cwd, values.from),
-        clickHouseOptions(deps.env, url, retention === undefined ? undefined : Number(retention)))
+      const retentionDays = retention === undefined ? undefined : Number(retention)
+      const { migrateSqliteTracesTo } = await import('./collector/migrate-traces.js')
+      const counts = await migrateSqliteTracesTo(resolve(deps.cwd, values.from), retentionDays, async () => {
+        if (clickhouseUrl) {
+          const { ClickHouseStorage } = await import('./collector/clickhouse-storage.js')
+          return ClickHouseStorage.connect(clickHouseOptions(deps.env, clickhouseUrl, retentionDays))
+        }
+        const { PostgresStorage } = await import('./collector/postgres-storage.js')
+        return PostgresStorage.connect({ url: postgresUrl!, retentionDays, migration: true })
+      })
       deps.log(`Read ${counts.read} spans, copied ${counts.copied}, already present ${counts.read - counts.copied}.`)
       return 0
     }
