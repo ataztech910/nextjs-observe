@@ -272,6 +272,46 @@ checkpoints sends `x-api-key` and `x-observe-session` — the visitor's own sess
 the request — and never exposes the key to the browser. A key-authenticated request reads, writes and leaves or
 confirms feedback only for that session.
 
+## Set up the instance owner
+
+A new persistent Observer installation opens the owner setup screen on its first start and creates
+an authentication database next to the trace database. Use `--auth-db` to choose another location
+or to enable owner sign-in on an existing installation. Local demo and in-memory runs can still start
+without an account.
+
+```bash
+npx next-observer collector --auth-db ./observer-auth.sqlite --trace-db ./traces.sqlite
+```
+
+Open the UI and follow **Create the instance owner**. Use the one-time setup code printed in the
+Observer console, enter the owner's email and a password, and submit the form. After setup, the
+screen switches to **Sign in**. The account and active sessions persist across restarts. Store the
+authentication database with your other Observer backups. On a service host, the setup code appears
+in the service logs.
+
+![Observer first-run owner setup](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/observer-owner-setup.png)
+
+### Migrate a server using a shared password
+
+Keep the trace, semantic, and check configuration paths. Add `OBSERVE_AUTH_DB` pointing to a
+persistent file writable by the Observer service account. Set `OBSERVE_PUBLIC_URL` to the external
+HTTPS origin and keep the existing `OBSERVE_API_KEY` for telemetry ingestion. Configure the reverse
+proxy to pass through the public Host header. Restart Observer and create the owner using the console
+code. Once enabled, the UI and user-facing API require an owner cookie. The telemetry ingest key
+and the task worker key continue to authenticate their own endpoints.
+
+### Reset the owner's password
+
+On the machine running Observer, use the same authentication database and service account as the
+collector. The command reads the new password from stdin and revokes existing browser sessions.
+
+```bash
+IFS= read -r -s -p 'New owner password: ' observer_new_password
+printf '\n'
+printf '%s\n' "$observer_new_password" | npx next-observer owner reset-password --auth-db ./observer-auth.sqlite
+unset observer_new_password
+```
+
 ## Use your own PostgreSQL
 
 Set `OBSERVE_POSTGRES_URL` to store incoming traces and metrics in PostgreSQL, including a Supabase
@@ -520,7 +560,9 @@ investigated. Questions you ask are not counted. `GET /api/chat` shows how much 
 | `OBSERVE_CLICKHOUSE_URL` | — | HTTP(S) endpoint for external trace and metric storage |
 | `OBSERVE_CLICKHOUSE_DATABASE`, `OBSERVE_CLICKHOUSE_USER`, `OBSERVE_CLICKHOUSE_PASSWORD` | — | connection settings for the ClickHouse database |
 | `OBSERVE_TRACE_RETENTION_DAYS` | `14` | how long traces are kept on disk (`--trace-retention-days`) |
-| `OBSERVE_UI_PASSWORD` | — | require a password for the UI, the query API and the chat (browser login, any user name) |
+| `OBSERVE_UI_PASSWORD` | — | shared browser password when an authentication database is not configured |
+| `OBSERVE_AUTH_DB` | — | persistent SQLite file for owner setup and browser sessions (`--auth-db`) |
+| `OBSERVE_PUBLIC_URL` | — | external HTTPS origin for owner authentication on a public installation |
 | `OBSERVE_PORT`, `OBSERVE_HOST`, `OBSERVE_ROOT` | `4318`, `127.0.0.1`, `.` | same as `--port`, `--host`, `--root` |
 
 Accepts OTLP/HTTP traces from any OpenTelemetry SDK or Collector: `application/json` and `application/x-protobuf`,

@@ -1,7 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link, Outlet } from '@tanstack/react-router'
-import { useState } from 'react'
-import { Activity, ClipboardList, Gauge, Layers3, LayoutDashboard, LayoutGrid, ListChecks, Menu, ScanSearch, Target, TriangleAlert, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Activity, ClipboardList, Gauge, Layers3, LayoutDashboard, LayoutGrid, ListChecks, LogOut, Menu, ScanSearch, Target, TriangleAlert, X } from 'lucide-react'
 import { LiveIndicator } from './live-indicator'
 import { ObserverOffline } from './observer-offline'
 import { RegressionBanner } from './regression-banner'
@@ -23,6 +23,17 @@ const destinations = [
 
 export function ObserverShell() {
   const [menuOpen, setMenuOpen] = useState(false)
+  const owner = useQuery({ queryKey: ['owner-session'], queryFn: api.ownerStatus, retry: false, refetchInterval: 30_000 })
+  const signOut = useMutation({
+    mutationFn: api.ownerSignOut,
+    onSuccess: () => window.location.replace('/login'),
+  })
+  useEffect(() => {
+    if (owner.data?.enabled && !owner.data.email) {
+      const returnTo = window.location.pathname + window.location.search + window.location.hash
+      window.location.replace(`${owner.data.setupRequired ? '/setup' : '/login'}?returnTo=${encodeURIComponent(returnTo)}`)
+    }
+  }, [owner.data])
   const ToggleIcon = menuOpen ? X : Menu
   // Same query as the Performance page, so opening it does not ask again.
   const features = useQuery({ queryKey: ['performance-features'], queryFn: api.performanceFeatures, staleTime: Infinity })
@@ -50,6 +61,17 @@ export function ObserverShell() {
           </Link>
         ))}
       </nav>
+      {owner.data?.enabled && owner.data.email && (
+        <div className={`${menuOpen ? 'block' : 'hidden'} space-y-1 border-t border-sidebar-border px-3 py-2 md:block`}>
+          <p className="truncate px-2 text-xs text-muted-foreground" title={owner.data.email}>{owner.data.email}</p>
+          <button type="button" disabled={signOut.isPending} onClick={() => signOut.mutate()}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-xs text-sidebar-accent-foreground hover:bg-sidebar-accent">
+            <LogOut aria-hidden className="size-3.5" />
+            Sign out
+          </button>
+          {signOut.error && <p role="alert" className="px-2 text-xs text-destructive">Could not sign out. Try again.</p>}
+        </div>
+      )}
       <div className={`${menuOpen ? 'flex' : 'hidden'} shrink-0 items-center border-t border-sidebar-border px-4 py-4 md:flex`}>
         <LiveIndicator />
       </div>

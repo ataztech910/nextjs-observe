@@ -161,7 +161,15 @@ describe('run collector with --trace-db', () => {
     await until(first.collectorUrl)
     expect(first.logs[0]).toContain(`traces     ${db} · kept 14 days`)
     expect(first.logs[0]).toContain('boards     /boards · kept with the traces')
-    const board = await fetch(`${first.collectorUrl()}/api/boards`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Kept board' }) })
+    const code = first.logs[0].match(/one-time code: ([A-Za-z0-9_-]+)/)?.[1]
+    expect(code).toBeTruthy()
+    const origin = first.collectorUrl()!
+    const owner = await fetch(`${origin}/api/auth/setup`, { method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ code, email: 'owner@example.test', password: 'a long fixture password' }) })
+    expect(owner.status).toBe(200)
+    const cookie = owner.headers.get('set-cookie')!.split(';')[0]
+    const board = await fetch(`${origin}/api/boards`, { method: 'POST', headers: { 'content-type': 'application/json', origin, cookie }, body: JSON.stringify({ title: 'Kept board' }) })
     expect(board.status).toBe(201)
     const sent = await fetch(`${first.collectorUrl()}/v1/traces`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(trace) })
     expect(sent.status).toBe(200)
@@ -171,9 +179,9 @@ describe('run collector with --trace-db', () => {
     const second = harness()
     const again = run(['collector', '--port', '0', '--trace-db', db], second.deps)
     await until(second.collectorUrl)
-    const traces = (await (await fetch(`${second.collectorUrl()}/api/traces`)).json()) as { traceId: string; rootName: string; durationMs: number }[]
+    const traces = (await (await fetch(`${second.collectorUrl()}/api/traces`, { headers: { cookie } })).json()) as { traceId: string; rootName: string; durationMs: number }[]
     expect(traces).toMatchObject([{ traceId: 'ab'.repeat(16), rootName: 'GET /checkout', durationMs: 250 }])
-    expect(await (await fetch(`${second.collectorUrl()}/api/boards`)).json()).toMatchObject([{ title: 'Kept board' }])
+    expect(await (await fetch(`${second.collectorUrl()}/api/boards`, { headers: { cookie } })).json()).toMatchObject([{ title: 'Kept board' }])
     second.stop()
     expect(await again).toBe(0)
   })

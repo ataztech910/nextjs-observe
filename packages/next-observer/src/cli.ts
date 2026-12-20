@@ -15,6 +15,8 @@ import { PLAYWRIGHT_RUNNER_IMAGE } from './checks/playwright.js'
 import { CheckWatch } from './checks/watch.js'
 import { validateChecks, type Check } from './checks/spec.js'
 import { AnomalyDetector } from './debug/detector.js'
+import { ownerTransport } from './auth/protocol.js'
+import type { OwnerAuthStore } from './auth/owner-store.js'
 import { InvestigationBudget, parseBudget } from './collector/budget.js'
 
 // Type-only: the agents module (and @google/adk behind it) is loaded lazily, so `next-observer --help` stays instant.
@@ -32,6 +34,9 @@ export const HELP = `Usage:
   next-observer migrate-traces --from <sqlite-file>
       Copy an Observer SQLite trace database to the configured external telemetry database.
 
+  next-observer owner reset-password [--auth-db <file>]
+      Read the owner's new password from stdin and revoke current sign-ins.
+
   next-observer playwright-runner setup
       Build the isolated Docker runner for uploaded Playwright tests.
 
@@ -41,6 +46,8 @@ export const HELP = `Usage:
   next-observer collector [--host <host>] [--port <n>] [--api-key <key>] [--ui-password <password>] [--demo]
       Start only the collector (e.g. on a server). Reads OBSERVE_HOST, OBSERVE_PORT, OBSERVE_API_KEY, OBSERVE_UI_PASSWORD.
       --api-key protects ingest (x-api-key); --ui-password protects the UI, API and chat (browser login).
+      --auth-db <file> (or OBSERVE_AUTH_DB) enables owner setup and login. A public instance also needs HTTPS
+      OBSERVE_PUBLIC_URL and an ingest key.
       --trace-db <file> (or OBSERVE_TRACE_DB) keeps traces on disk (SQLite), so they outlive a restart; without it they
       live in memory. --trace-retention-days <n> (or OBSERVE_TRACE_RETENTION_DAYS, default 14) is how long they are kept.
       --semantic-db <file> enables semantic checkpoints: on a loopback collector, or with both --api-key and --ui-password.
@@ -67,6 +74,8 @@ export interface CliArgs {
   host: string
   apiKey?: string
   uiPassword?: string
+  authDb?: string
+  publicUrl?: string
   captureDir?: string
   semanticDb?: string
   traceDb?: string
@@ -93,6 +102,7 @@ export function parseCliArgs(argv: string[], env: Env, cwd: string): CliArgs {
         host: { type: 'string' },
         'api-key': { type: 'string' },
         'ui-password': { type: 'string' },
+        'auth-db': { type: 'string' },
         'capture-dir': { type: 'string' },
         'semantic-db': { type: 'string' },
         'trace-db': { type: 'string' },
@@ -115,7 +125,13 @@ export function parseCliArgs(argv: string[], env: Env, cwd: string): CliArgs {
   const port = Number(rawPort)
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new CliError(`invalid port "${rawPort}"`)
 
-  const traceDb = values['trace-db'] ?? env.OBSERVE_TRACE_DB
+  const rawTraceDb = values['trace-db'] ?? env.OBSERVE_TRACE_DB
+  const traceDb = rawTraceDb ? resolve(cwd, rawTraceDb) : undefined
+  const uiPassword = values['ui-password'] ?? env.OBSERVE_UI_PASSWORD
+  const existingAuth = traceDb ? `${traceDb}.auth.sqlite` : undefined
+  const authDb = values['auth-db'] ?? env.OBSERVE_AUTH_DB ?? (
+    existingAuth && (existsSync(existingAuth) || (!values.demo && !uiPassword && !existsSync(traceDb!))) ? existingAuth : undefined
+  )
   const rawRetention = values['trace-retention-days'] ?? env.OBSERVE_TRACE_RETENTION_DAYS
   const traceRetentionDays = rawRetention === undefined ? undefined : Number(rawRetention)
   if (traceRetentionDays !== undefined && !(traceRetentionDays > 0)) throw new CliError(`invalid trace retention "${rawRetention}": a positive number of days`)
@@ -126,11 +142,12 @@ export function parseCliArgs(argv: string[], env: Env, cwd: string): CliArgs {
     port,
     host: values.host ?? env.OBSERVE_HOST ?? '127.0.0.1',
     apiKey: values['api-key'] ?? env.OBSERVE_API_KEY,
-    uiPassword: values['ui-password'] ?? env.OBSERVE_UI_PASSWORD,
+    uiPassword,
+    ...(authDb ? { authDb: resolve(cwd, authDb), publicUrl: env.OBSERVE_PUBLIC_URL } : {}),
     ...((values['capture-dir'] ?? env.OBSERVE_CAPTURE_DIR) ? { captureDir: resolve(cwd, (values['capture-dir'] ?? env.OBSERVE_CAPTURE_DIR)!) } : {}),
     ...((values['performance-report-dir'] ?? env.OBSERVE_PERFORMANCE_REPORT_DIR) ? { performanceReportDir: resolve(cwd, (values['performance-report-dir'] ?? env.OBSERVE_PERFORMANCE_REPORT_DIR)!) } : {}),
     ...(values['semantic-db'] ? { semanticDb: resolve(cwd, values['semantic-db']) } : {}),
-    ...(traceDb ? { traceDb: resolve(cwd, traceDb) } : {}),
+    ...(traceDb ? { traceDb } : {}),
     ...(traceRetentionDays !== undefined ? { traceRetentionDays } : {}),
     demo: values.demo ?? false,
     proxy: values.proxy ?? false,
@@ -142,6 +159,7 @@ export interface CliDeps {
   env: Env
   cwd: string
   log: (line: string) => void
+  readOwnerPassword?: () => Promise<string>
   spawn: (command: string, args: string[], options: SpawnOptions) => ChildProcess
   /** Resolves when the CLI should stop (SIGINT/SIGTERM in real use). */
   shutdownSignal: Promise<string>
@@ -332,11 +350,20 @@ async function boardModelFor(deps: CliDeps) {
 }
 
 async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collector; chatLine: string; stop: () => Promise<void> }> {
+  if (args.authDb) {
+    try { ownerTransport(args.host, args.publicUrl, args.apiKey) }
+    catch (error) { throw new CliError((error as Error).message) }
+  }
   // The trace database path also locates the board and check configuration when traces use an external backend.
   const boardStore = args.traceDb ? new (await import('./boards/sqlite-store.js')).SqliteBoardStore(args.traceDb) : undefined
   let traces: { close(): void | Promise<void> } | undefined
   let metricStorage: CollectorOptions['metricStorage']
+  let ownerAuth: OwnerAuthStore | undefined
   try {
+    if (args.authDb) {
+      const { OwnerAuthStore } = await import('./auth/owner-store.js')
+      ownerAuth = new OwnerAuthStore(args.authDb)
+    }
     let storage: StorageAdapter = new MemoryStorage()
     const { clickhouseUrl, postgresUrl } = externalStorageUrls(deps.env)
     if (clickhouseUrl) {
@@ -355,8 +382,9 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
       storage = traces = local
     }
     const label = clickhouseUrl ? 'ClickHouse' : postgresUrl ? 'PostgreSQL' : args.traceDb
-    return await startWith(storage, args, deps, traces, boardStore, label, metricStorage)
+    return await startWith(storage, args, deps, traces, boardStore, label, metricStorage, ownerAuth)
   } catch (error) {
+    ownerAuth?.close()
     await traces?.close()
     boardStore?.close()
     throw error
@@ -365,6 +393,7 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
 
 async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
   traces: { close(): void | Promise<void> } | undefined, boardStore: BoardStore | undefined, traceLabel?: string, metricStorage?: CollectorOptions['metricStorage'],
+  ownerAuth?: OwnerAuthStore,
 ): Promise<{ collector: Collector; chatLine: string; stop: () => Promise<void> }> {
   if (args.demo) await seedDemo(storage)
   const first = await loadChat(storage, args.root, deps)
@@ -390,7 +419,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
   // run: a reload of observe.checks.* keeps its cooldowns.
   const watch = detector ? new CheckWatch() : undefined
   const management = new CheckManagement(args.traceDb ? `${args.traceDb}.checks.json` : join(args.root, '.next-observer-checks.json'), args.root,
-    Boolean(args.uiPassword && (deps.env.OBSERVE_PLAYWRIGHT_UPLOADS === 'on' || deps.env.OBSERVE_PLAYWRIGHT_RUNNER_SOCKET?.trim())))
+    Boolean((args.uiPassword || ownerAuth) && (deps.env.OBSERVE_PLAYWRIGHT_UPLOADS === 'on' || deps.env.OBSERVE_PLAYWRIGHT_RUNNER_SOCKET?.trim())))
   let current = await loadChecks(args.root, deps.env, args.nextArgs, watch, management)
   let previous: CheckRunner | undefined
   if (current.line) lines.push(current.line)
@@ -401,6 +430,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
   const boardModel = first.chat?.mode === 'real' ? await boardModelFor(deps) : undefined
   if (!boardModel) lines.push('             building boards by chat needs a model (OBSERVE_AI=real)')
   if (args.semanticDb) lines.push('  semantic   enabled · /semantic')
+  if (ownerAuth?.setupCode) lines.push(`  owner setup  open /setup and enter this one-time code: ${ownerAuth.setupCode}`)
   const line = lines.join('\n')
   const taskWorkflow = args.semanticDb && deps.env.OBSERVE_TASK_WORKER_KEY ? (await import('./tasks/worker.js')).taskWorkflowConfig(deps.env) : undefined
   const semantic = args.semanticDb ? new (await import('./collector/semantic.js')).SemanticStore(args.semanticDb) : undefined
@@ -415,7 +445,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
     // Read through `current` on every call, so the collector follows reloads of observe.checks.*.
     const checks: CollectorOptions['checks'] = {
       list: () => current.runner.list(),
-      ...((args.uiPassword || ['127.0.0.1', '::1', 'localhost'].includes(args.host)) ? {
+      ...((ownerAuth || args.uiPassword || ['127.0.0.1', '::1', 'localhost'].includes(args.host)) ? {
         playwrightSpecs: () => management.playwrightSpecs(),
         playwrightUploads: management.uploadsEnabled,
         manage: (action: unknown) => {
@@ -435,7 +465,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
     const capture = args.captureDir ? new RunCapture(args.captureDir) : undefined
     if (args.performanceReportDir && !capture) throw new CliError('--performance-report-dir requires --capture-dir')
     const performanceReports = args.performanceReportDir && capture ? new PerformanceReports(args.performanceReportDir, capture) : undefined
-    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, storage, metricStorage, chat, detector, budget, checks, boards: new Boards(boardStore ?? new MemoryBoardStore()), ...(boardModel ? { boardModel } : {}), ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
+    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, ownerAuth, publicUrl: args.publicUrl, storage, metricStorage, chat, detector, budget, checks, boards: new Boards(boardStore ?? new MemoryBoardStore()), ...(boardModel ? { boardModel } : {}), ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
     current.runner?.start()
     const stopDemo = args.demo ? startLiveDemo({ storage, detector }) : undefined
 
@@ -479,7 +509,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
         stopWatching()
         stopDemo?.()
         current.runner?.stop()
-        try { await collector.close() } finally { semantic?.close(); await traces?.close(); boardStore?.close?.() }
+        try { await collector.close() } finally { ownerAuth?.close(); semantic?.close(); await traces?.close(); boardStore?.close?.() }
       },
     }
   } catch (error) {
@@ -494,12 +524,13 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
 
 /** What protects the collector — and a warning when it listens beyond this machine with an open UI. */
-export function authLines(args: Pick<CliArgs, 'host' | 'apiKey' | 'uiPassword'>): string[] {
+export function authLines(args: Pick<CliArgs, 'host' | 'apiKey' | 'uiPassword' | 'authDb'>): string[] {
   const lines: string[] = []
   if (args.apiKey) lines.push('  auth       ingest: x-api-key required')
-  if (args.uiPassword) lines.push('  auth       UI, API and chat: password required')
+  if (args.authDb) lines.push('  auth       UI and API: owner sign-in required')
+  else if (args.uiPassword) lines.push('  auth       UI, API and chat: password required')
   if (!LOCAL_HOSTS.has(args.host)) {
-    if (!args.uiPassword) lines.push(`  WARNING    listening on ${args.host}: the UI, traces and chat are open to anyone who can reach it — set --ui-password`)
+    if (!args.uiPassword && !args.authDb) lines.push(`  WARNING    listening on ${args.host}: the UI, traces and chat are open to anyone who can reach it — set --ui-password`)
     if (!args.apiKey) lines.push(`  WARNING    listening on ${args.host}: anyone can send traces — set --api-key`)
   }
   return lines
@@ -605,6 +636,26 @@ function clickHouseOptions(env: Env, url: string, retentionDays?: number) {
 
 export async function run(argv: string[], deps: CliDeps): Promise<number> {
   try {
+    if (argv[0] === 'owner') {
+      if (argv[1] !== 'reset-password') throw new CliError('expected owner reset-password')
+      const { values } = parseArgs({ args: argv.slice(2), options: { 'auth-db': { type: 'string' } } })
+      const authDb = values['auth-db'] ?? deps.env.OBSERVE_AUTH_DB
+      if (!authDb) throw new CliError('Set OBSERVE_AUTH_DB or pass --auth-db for the existing owner database.')
+      const path = resolve(deps.cwd, authDb)
+      if (!existsSync(path)) throw new CliError('The specified owner database does not exist.')
+      if (!deps.readOwnerPassword) throw new CliError('Pipe the new password to this command.')
+      const { OwnerAuthStore } = await import('./auth/owner-store.js')
+      const owner = new OwnerAuthStore(path)
+      try {
+        await owner.resetPassword(await deps.readOwnerPassword())
+      } catch (error) {
+        throw new CliError((error as Error).message)
+      } finally {
+        owner.close()
+      }
+      deps.log('Owner password updated. Existing sessions were revoked.')
+      return 0
+    }
     if (argv[0] === 'migrate-traces') {
       const { values } = parseArgs({ args: argv.slice(1), options: { from: { type: 'string' } } })
       const { clickhouseUrl, postgresUrl } = externalStorageUrls(deps.env)
