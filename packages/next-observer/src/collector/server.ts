@@ -233,7 +233,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     throw new Error('semantic recording on a non-loopback host needs both an ingest key (--api-key) and a UI password (--ui-password)')
   }
   const replayOrigin = semanticReplayOrigin(options.semanticReplayUrl)
-  const storage = options.storage ?? new MemoryStorage()
+  const storage: StorageAdapter = options.storage ?? new MemoryStorage()
   const metricStorage = options.metricStorage === false ? undefined : options.metricStorage ?? new MemoryMetricStorage()
   const maxBodyBytes = options.maxBodyBytes ?? 10 * 1024 * 1024
   const boards = options.boards ?? new Boards(new MemoryBoardStore())
@@ -758,10 +758,12 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       const operation = isOverview ? undefined : stringParam(q, 'operation')
       if (!isOverview && !operation) throw new HttpError(400, 'operation is required')
       // Two windows: the current one and the one before it, for "since last period".
-      const spans = await storage.querySpans({ fromMs: nowMs - 2 * windowMs, toMs: nowMs, service, operation, kind: isOverview ? 'server' : undefined, limit: Number.MAX_SAFE_INTEGER })
-      const overviewOptions = { nowMs, windowMs, endExclusive, buckets: OVERVIEW_BUCKETS, service, isColdStart: (s: NormalizedSpan) => storage.isColdStart(s) }
+      const query = { nowMs, windowMs, endExclusive, buckets: OVERVIEW_BUCKETS, service }
+      const overviewOptions = { ...query, isColdStart: (s: NormalizedSpan) => storage.isColdStart(s) }
       if (isOverview) {
-        const overview = computeOverview(spans, overviewOptions)
+        const overview = storage.getOverview
+          ? await storage.getOverview(query)
+          : computeOverview(await storage.querySpans({ fromMs: nowMs - 2 * windowMs, toMs: nowMs, service, kind: 'server', limit: Number.MAX_SAFE_INTEGER }), overviewOptions)
         if (options.semantic) {
           overview.recordedVisits = options.semantic.recordedTraffic(overview.fromMs, overview.toMs, OVERVIEW_BUCKETS, {
             app: overviewOptions.service, endExclusive,
@@ -770,6 +772,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         }
         return send(res, 200, overview)
       }
+      const spans = await storage.querySpans({ fromMs: nowMs - 2 * windowMs, toMs: nowMs, service, operation, limit: Number.MAX_SAFE_INTEGER })
       return send(res, 200, computeOperation(spans, { ...overviewOptions, operation: operation! }))
     }
     if (url.pathname === '/api/checks/playwright-specs') {

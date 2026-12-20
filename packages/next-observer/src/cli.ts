@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { PerformanceReports, RunCapture, MemoryStorage, startCollector, type Collector, type CollectorOptions, type NormalizedSpan, type SqliteStorage, type StorageAdapter } from './collector/index.js'
+import { PerformanceReports, RunCapture, MemoryStorage, startCollector, type Collector, type CollectorOptions, type NormalizedSpan, type StorageAdapter } from './collector/index.js'
 import { seedDemo, startLiveDemo } from './debug/demo.js'
 import { Boards, MemoryBoardStore, type BoardStore } from './boards/store.js'
 import { detectPackageManager, init, installArgs, type InitChange, type PackageManager } from './init.js'
@@ -28,6 +28,9 @@ export const HELP = `Usage:
   next-observer dev [--root <dir>] [--port <n>] [-- <next dev args>]
       Start the collector and \`next dev\` for the app in <dir> (default: current directory).
       Example: next-observer dev --root apps/web -- -p 3100
+
+  next-observer migrate-traces --from <sqlite-file>
+      Copy an Observer SQLite trace database to the configured ClickHouse database.
 
   next-observer playwright-runner setup
       Build the isolated Docker runner for uploaded Playwright tests.
@@ -329,21 +332,35 @@ async function boardModelFor(deps: CliDeps) {
 }
 
 async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collector; chatLine: string; stop: () => Promise<void> }> {
-  // Loaded only when asked for, like the semantic store: node:sqlite prints an experimental warning when imported.
-  const traces = args.traceDb ? new (await import('./collector/sqlite-storage.js')).SqliteStorage(args.traceDb, { retentionDays: args.traceRetentionDays }) : undefined
-  // Boards live in the same file: a board is small configuration, retention does not touch it.
+  // The trace database path also locates the board and check configuration when traces use an external backend.
   const boardStore = args.traceDb ? new (await import('./boards/sqlite-store.js')).SqliteBoardStore(args.traceDb) : undefined
-  const storage: StorageAdapter = traces ?? new MemoryStorage()
+  let traces: { close(): void | Promise<void> } | undefined
+  let metricStorage: CollectorOptions['metricStorage']
   try {
-    return await startWith(storage, args, deps, traces, boardStore)
+    let storage: StorageAdapter = new MemoryStorage()
+    const clickhouseUrl = deps.env.OBSERVE_CLICKHOUSE_URL?.trim()
+    if (clickhouseUrl) {
+      const { ClickHouseStorage } = await import('./collector/clickhouse-storage.js')
+      const external = await ClickHouseStorage.connect(clickHouseOptions(deps.env, clickhouseUrl, args.traceRetentionDays))
+      storage = traces = external
+      metricStorage = external.metrics
+    } else if (args.traceDb) {
+      const { SqliteStorage } = await import('./collector/sqlite-storage.js')
+      const local = new SqliteStorage(args.traceDb, { retentionDays: args.traceRetentionDays })
+      storage = traces = local
+    }
+    const label = clickhouseUrl ? 'ClickHouse' : args.traceDb
+    return await startWith(storage, args, deps, traces, boardStore, label, metricStorage)
   } catch (error) {
-    traces?.close()
+    await traces?.close()
     boardStore?.close()
     throw error
   }
 }
 
-async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, traces: SqliteStorage | undefined, boardStore: BoardStore | undefined): Promise<{ collector: Collector; chatLine: string; stop: () => Promise<void> }> {
+async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
+  traces: { close(): void | Promise<void> } | undefined, boardStore: BoardStore | undefined, traceLabel?: string, metricStorage?: CollectorOptions['metricStorage'],
+): Promise<{ collector: Collector; chatLine: string; stop: () => Promise<void> }> {
   if (args.demo) await seedDemo(storage)
   const first = await loadChat(storage, args.root, deps)
   const chatLine = first.line
@@ -373,7 +390,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
   let previous: CheckRunner | undefined
   if (current.line) lines.push(current.line)
   if (args.demo) lines.push('  demo       "shop" scenario: v1 → v2 regression, inventory errors, catalog N+1, an error new in v2 — live v2 traffic every 2 s')
-  lines.push(traces ? `  traces     ${args.traceDb} · kept ${args.traceRetentionDays ?? 14} days` : '  traces     in memory, lost on restart (--trace-db <file> keeps them)')
+  lines.push(traceLabel ? `  traces     ${traceLabel} · kept ${args.traceRetentionDays ?? 14} days` : '  traces     in memory, lost on restart (--trace-db <file> keeps them)')
   lines.push(boardStore ? '  boards     /boards · kept with the traces' : '  boards     /boards · in memory, lost on restart (--trace-db <file> keeps them)')
   // Building boards by chat runs on the same model as the agents; with the mock model boards are made by hand.
   const boardModel = first.chat?.mode === 'real' ? await boardModelFor(deps) : undefined
@@ -413,7 +430,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
     const capture = args.captureDir ? new RunCapture(args.captureDir) : undefined
     if (args.performanceReportDir && !capture) throw new CliError('--performance-report-dir requires --capture-dir')
     const performanceReports = args.performanceReportDir && capture ? new PerformanceReports(args.performanceReportDir, capture) : undefined
-    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, storage, chat, detector, budget, checks, boards: new Boards(boardStore ?? new MemoryBoardStore()), ...(boardModel ? { boardModel } : {}), ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
+    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, storage, metricStorage, chat, detector, budget, checks, boards: new Boards(boardStore ?? new MemoryBoardStore()), ...(boardModel ? { boardModel } : {}), ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
     current.runner?.start()
     const stopDemo = args.demo ? startLiveDemo({ storage, detector }) : undefined
 
@@ -457,7 +474,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
         stopWatching()
         stopDemo?.()
         current.runner?.stop()
-        try { await collector.close() } finally { semantic?.close(); traces?.close(); boardStore?.close?.() }
+        try { await collector.close() } finally { semantic?.close(); await traces?.close(); boardStore?.close?.() }
       },
     }
   } catch (error) {
@@ -569,8 +586,24 @@ async function runInit(args: CliArgs, deps: CliDeps): Promise<number> {
   return 0
 }
 
+function clickHouseOptions(env: Env, url: string, retentionDays?: number) {
+  return { url, database: env.OBSERVE_CLICKHOUSE_DATABASE, username: env.OBSERVE_CLICKHOUSE_USER,
+    password: env.OBSERVE_CLICKHOUSE_PASSWORD, retentionDays }
+}
+
 export async function run(argv: string[], deps: CliDeps): Promise<number> {
   try {
+    if (argv[0] === 'migrate-traces') {
+      const { values } = parseArgs({ args: argv.slice(1), options: { from: { type: 'string' } } })
+      const url = deps.env.OBSERVE_CLICKHOUSE_URL?.trim()
+      if (!values.from || !url) throw new CliError('migrate-traces requires --from and OBSERVE_CLICKHOUSE_URL')
+      const retention = deps.env.OBSERVE_TRACE_RETENTION_DAYS
+      const { migrateSqliteTraces } = await import('./collector/migrate-traces.js')
+      const counts = await migrateSqliteTraces(resolve(deps.cwd, values.from),
+        clickHouseOptions(deps.env, url, retention === undefined ? undefined : Number(retention)))
+      deps.log(`Read ${counts.read} spans, copied ${counts.copied}, already present ${counts.read - counts.copied}.`)
+      return 0
+    }
     if (argv[0] === 'playwright-runner') {
       if (argv.length !== 2 || argv[1] !== 'setup') throw new CliError('expected playwright-runner setup')
       const context = fileURLToPath(new URL('../playwright-runner', import.meta.url))
