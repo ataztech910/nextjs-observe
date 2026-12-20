@@ -272,6 +272,43 @@ checkpoints sends `x-api-key` and `x-observe-session` — the visitor's own sess
 the request — and never exposes the key to the browser. A key-authenticated request reads, writes and leaves or
 confirms feedback only for that session.
 
+## Use your own ClickHouse
+
+Set `OBSERVE_CLICKHOUSE_URL` to an HTTP(S) endpoint to store live traces and metrics in your ClickHouse
+database. Observer computes Overview aggregates in ClickHouse and uses the same trace IDs for the waterfall,
+boards, and links from recorded sessions. Without this setting, the default storage behavior applies.
+A file-backed SQLite installation also calculates Overview on a read-only worker so long time windows
+can run while the collector serves other pages.
+
+Create a database for one Observer installation. Its account needs permission to create tables and a
+materialized view in that database, insert telemetry, and read the tables. Export the connection settings
+in the Observer service environment. Credentials belong in the service's secret configuration.
+
+```bash
+export OBSERVE_CLICKHOUSE_URL=https://clickhouse.example.com:8443
+export OBSERVE_CLICKHOUSE_DATABASE=observer
+export OBSERVE_CLICKHOUSE_USER=observer
+# Set OBSERVE_CLICKHOUSE_PASSWORD through the service environment.
+export OBSERVE_TRACE_RETENTION_DAYS=90
+
+npx next-observer collector --trace-db ./traces.sqlite --semantic-db ./semantic.sqlite
+```
+
+With ClickHouse configured, keep `--trace-db` set to the existing SQLite path to retain boards and
+scheduled test configuration. The semantic SQLite path still holds recorded sessions, goals and tasks.
+ClickHouse manages telemetry retention with table TTLs. Choose the span retention when creating the
+tables, and update the database TTL explicitly if you later change the retention configuration.
+Run one writing Observer instance per ClickHouse database.
+
+To migrate existing traces, take a consistent snapshot of the SQLite database and import it with
+the same ClickHouse environment. The command keeps original trace and span IDs, skips duplicates
+on retry, and leaves the SQLite file untouched. Set the destination retention long enough to include
+the oldest timestamp in the snapshot. Switch the collector after the copied history is verified.
+
+```bash
+npx next-observer migrate-traces --from ./observer-traces-snapshot.sqlite
+```
+
 ## Models for the AI agents
 
 | `OBSERVE_AI` | Model |
@@ -448,7 +485,9 @@ investigated. Questions you ask are not counted. `GET /api/chat` shows how much 
 | `OBSERVE_MODEL_TIMEOUT_MS` | `90000` | how long one model call may take before it is started again |
 | `OBSERVE_API_KEY` | — | require `x-api-key` on ingest (`/v1/traces`) |
 | `OBSERVE_CAPTURE_DIR` | — | opt-in local run capture directory (`--capture-dir`) |
-| `OBSERVE_TRACE_DB` | — | keep traces in this SQLite file instead of memory (`--trace-db`) |
+| `OBSERVE_TRACE_DB` | — | SQLite path for boards and check configuration. Also stores traces when ClickHouse is disabled |
+| `OBSERVE_CLICKHOUSE_URL` | — | HTTP(S) endpoint for external trace and metric storage |
+| `OBSERVE_CLICKHOUSE_DATABASE`, `OBSERVE_CLICKHOUSE_USER`, `OBSERVE_CLICKHOUSE_PASSWORD` | — | connection settings for the ClickHouse database |
 | `OBSERVE_TRACE_RETENTION_DAYS` | `14` | how long traces are kept on disk (`--trace-retention-days`) |
 | `OBSERVE_UI_PASSWORD` | — | require a password for the UI, the query API and the chat (browser login, any user name) |
 | `OBSERVE_PORT`, `OBSERVE_HOST`, `OBSERVE_ROOT` | `4318`, `127.0.0.1`, `.` | same as `--port`, `--host`, `--root` |
