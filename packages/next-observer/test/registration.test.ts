@@ -40,7 +40,7 @@ it('emails the activation key to the owner, binds it to the installation and wor
     })
     owner = new OwnerAuthStore(database)
     const email = 'owner@büro.example'
-    const session = await owner.setup(owner.setupCode, email, 'a long fixture password')
+    const session = await owner.setup(owner.setupCode, email, 'A long fixture password 7')
     const cookie = 'observer_session=' + session
     const registration = await InstallationRegistration.connect(owner, origin, publicKey)
     collector = await startCollector({ port: 0, ownerAuth: owner, registration, apiKey: 'ingest' })
