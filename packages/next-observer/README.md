@@ -223,6 +223,7 @@ Metric collection in Observe, experiment run partitions/capture and metric visua
 ## Commands
 
 ```bash
+next-observer [start]                                             # standalone, persistent
 next-observer init [--root <dir>] [--proxy]                          # connect a Next.js app (see below)
 next-observer dev [--root <dir>] [--port <n>] [-- <next dev args>]   # the observer + your app's `next dev`
 next-observer collector [--host <h>] [--port <n>] [--api-key <k>] [--ui-password <p>] [--demo]   # the observer alone
@@ -250,29 +251,48 @@ the AI agents have something to find without an app.
 
 ## On a server
 
-The observer started with `--host 0.0.0.0` is reachable from outside — protect both doors:
+Run standalone Observer behind an HTTPS reverse proxy on the same host. Set the public origin and the
+ingest key in the service environment. The proxy preserves the public Host header and sets
+`X-Forwarded-Proto: https`. The setup form is available until the first owner is created, so restrict
+access during initial deployment.
 
-```bash
-next-observer collector --host 0.0.0.0 --api-key <ingest key> --ui-password <password> --trace-db /var/lib/observer/traces.sqlite
+```dotenv
+OBSERVE_PUBLIC_URL=https://observer.example.com
+OBSERVE_API_KEY=replace-with-ingest-key
+OBSERVE_DATA_DIR=/var/lib/next-observer
 ```
 
-`--api-key` is for the apps sending traces (`OBSERVE_API_KEY` in the app), `--ui-password` for the people opening the
-UI and the chat (the browser asks for it). `/health` stays open for uptime checks. Without them the banner warns.
+```bash
+npx next-observer start
+```
 
-**Traces on a server** belong on disk (`--trace-db`): an upgrade or a restart then keeps the history, and the comparison
-of versions still sees the version before the last deployment. Traces that ended longer ago than the retention are
-deleted as new ones arrive. About a million spans (two weeks of a small site) take some 700 MB; listing and filtering
-traces stays in milliseconds, statistics for the last hour or day in well under a second.
+By default Observer listens on loopback. The app uses the reachable collector address and the same
+ingest key. `/health` stays available for uptime checks. The `collector` command still supports
+`--ui-password` for installations using a shared password. To switch to a persistent owner account,
+follow [the migration steps below](#migrate-a-server-using-a-shared-password).
 
-**Semantic sessions on a server** (`--semantic-db`) need both: they are what real visitors did. The app's own server
-sends them with the ingest key — record a checkpoint, read one session back for replay, leave feedback; nothing else
-opens with the key — and the people reading them use the UI password. Without both, the observer refuses to start with
-`--semantic-db` on anything but a loopback address. The app's side: the server route that forwards the page's
-checkpoints sends `x-api-key` and `x-observe-session` — the visitor's own session, taken from their cookie, never from
-the request — and never exposes the key to the browser. A key-authenticated request reads, writes and leaves or
-confirms feedback only for that session.
+Use persistent storage for the telemetry and application state. The trace retention setting
+controls how long previous versions are available for comparison. On a public collector, the
+app's server sends semantic checkpoints with `x-api-key` and `x-observe-session` set to the
+visitor's recorded session. This permits writing the checkpoint, replaying that session and
+recording its feedback. The ingest key stays on the app's server.
+
 
 ## Set up the instance owner
+
+For a standalone installation, run:
+
+```bash
+npx next-observer
+```
+
+Open `http://127.0.0.1:4318` if the browser did not open automatically. On a direct local connection,
+you create the owner by entering an email and password. The form shows the rules, a strength bar,
+and a button to reveal the password. Then request a free activation key from the setup screen.
+[Follow the illustrated setup and activation guide](../../docs/OBSERVER_WORKFLOWS.md#start-observer-and-create-the-owner). Observer keeps local application data in `~/.next-observer` by default.
+Set `OBSERVE_DATA_DIR` to choose another directory.
+
+### Operate a collector directly
 
 A new persistent Observer installation opens the owner setup screen on its first start and creates
 an authentication database next to the trace database. Use `--auth-db` to choose another location
@@ -283,21 +303,36 @@ without an account.
 npx next-observer collector --auth-db ./observer-auth.sqlite --trace-db ./traces.sqlite
 ```
 
-Open the UI and follow **Create the instance owner**. Use the one-time setup code printed in the
-Observer console, enter the owner's email and a password, and submit the form. After setup, the
-screen switches to **Sign in**. The account and active sessions persist across restarts. Store the
-authentication database with your other Observer backups. On a service host, the setup code appears
-in the service logs.
+On the first interactive local start, Observer opens the one-time setup link in your browser.
+You can also open the link shown in the startup output. On a service host, the startup link
+uses the configured public HTTPS address. Keep the link private until the owner account is created.
+
+Enter an email address and password to create the owner. On later visits, use **Sign in**.
+The account and active sessions persist across restarts. Store the authentication database
+with your other Observer backups. If registration is configured, Observer then offers to
+email the owner a free activation key.
 
 ![Observer first-run owner setup](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/observer-owner-setup.png)
+
+### Provision a public deployment
+
+Behind an HTTPS reverse proxy on the same host, the standalone command shows the email and
+password form until the first owner is created. Restrict access to the site during setup. The proxy
+must preserve the public Host and set `X-Forwarded-Proto: https`.
+
+Set `OBSERVE_PUBLIC_URL` to the external HTTPS origin before exposing Observer through a reverse
+proxy, even when the collector listens on loopback. With that origin and the ingest key configured,
+the deployment can provision the first owner before Observer starts serving requests. Set `OBSERVE_OWNER_EMAIL` and mount the owner's initial
+password as a secret file, then set `OBSERVE_OWNER_PASSWORD_FILE` to that file's path. The first
+visit opens **Sign in**, and the owner can request the activation email after signing in.
+Provisioning applies only when the owner database has no owner. Later starts keep the existing account.
 
 ### Migrate a server using a shared password
 
 Keep the trace, semantic, and check configuration paths. Add `OBSERVE_AUTH_DB` pointing to a
 persistent file writable by the Observer service account. Set `OBSERVE_PUBLIC_URL` to the external
 HTTPS origin and keep the existing `OBSERVE_API_KEY` for telemetry ingestion. Configure the reverse
-proxy to pass through the public Host header. Restart Observer and create the owner using the console
-code. Once enabled, the UI and user-facing API require an owner cookie. The telemetry ingest key
+proxy to pass through the public Host header. Restart Observer and open the one-time setup link from the startup output to create the owner. Once enabled, the UI and user-facing API require an owner cookie. The telemetry ingest key
 and the task worker key continue to authenticate their own endpoints.
 
 ### Reset the owner's password
@@ -316,9 +351,10 @@ unset observer_new_password
 
 A configured registration service adds an **Activate your free copy** step after owner setup.
 The owner requests a free key for their account email, receives the activation key in the email
-and pastes it into Observer. The key is tied to that installation and owner email. Observer verifies it
-locally and keeps it in the authentication database. The collector can restart and keep working
-when the registration service is offline.
+and pastes it into Observer. In the hosted email, select **Copy activation key** and then **Copy key**
+in the browser, or select the key shown in the message. The key is tied to that installation and owner
+email. Observer verifies it locally and keeps it in the authentication database. The collector can
+restart and keep working when the registration service is offline.
 
 ![Observer's free activation page with the email request and activation key field](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/observer-activation.png)
 
@@ -368,7 +404,8 @@ and apply a new key.
 ## Use your own PostgreSQL
 
 Set `OBSERVE_POSTGRES_URL` to store incoming traces and metrics in PostgreSQL, including a Supabase
-Postgres database. Observer creates its tables and indexes in the `observer_telemetry` schema. The role
+Postgres database. Owner accounts and sessions continue to use Observer's local SQLite database. Observer
+creates its telemetry tables and indexes in the `observer_telemetry` schema. The role
 needs permission to create that schema on first start, or to create and modify tables and indexes in
 an existing schema. Use a dedicated schema owner or application role.
 

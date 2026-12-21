@@ -27,7 +27,18 @@ async function readOwnerPassword(): Promise<string> {
   return Buffer.concat(chunks).toString('utf8').replace(/\r?\n$/, '')
 }
 
-run(process.argv.slice(2), { env: process.env, cwd: process.cwd(), log: (line) => console.log(line), spawn, shutdownSignal, readOwnerPassword }).then(
+function openOwnerSetup(url: string): void {
+  if (!process.stdin.isTTY || !process.stdout.isTTY || process.env.CI || process.env.SSH_CONNECTION || process.env.SSH_TTY) return
+  const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer.exe' : 'xdg-open'
+  const browser = spawn(command, [url], { stdio: 'ignore' })
+  // The setup link is already visible in the terminal if a browser isn't available.
+  browser.on('error', () => {})
+  browser.unref()
+}
+
+run(process.argv.slice(2), {
+  env: process.env, cwd: process.cwd(), log: (line) => console.log(line), spawn, shutdownSignal, readOwnerPassword, openOwnerSetup,
+}).then(
   (code) => process.exit(code),
   (error: unknown) => {
     console.error(error)

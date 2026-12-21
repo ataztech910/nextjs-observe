@@ -1,4 +1,5 @@
 import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -7,7 +8,7 @@ import { ownerCookie, safeReturnTo } from '../src/auth/protocol.js'
 import { startCollector, type Collector } from '../src/collector/server.js'
 import { SemanticStore } from '../src/collector/semantic.js'
 
-const credentials = { email: 'owner@example.test', password: 'a local test password' }
+const credentials = { email: 'owner@example.test', password: 'A local test password 7' }
 const stores: OwnerAuthStore[] = []
 const semanticStores: SemanticStore[] = []
 const collectors: Collector[] = []
@@ -36,6 +37,8 @@ describe('Observer instance owner', () => {
     expect(first.status()).toEqual({ setupRequired: true })
     await expect(first.setup('wrong', credentials.email, credentials.password)).rejects.toMatchObject({ status: 401 })
     const code = first.setupCode
+    await expect(first.setup(code, credentials.email, 'all lower case password')).rejects.toMatchObject({ status: 400 })
+    expect(first.status()).toEqual({ setupRequired: true })
     const parallel = await Promise.allSettled([
       first.setup(code, credentials.email, credentials.password),
       first.setup(code, 'another@example.test', credentials.password),
@@ -57,7 +60,7 @@ describe('Observer instance owner', () => {
     now += 7 * 24 * 60 * 60 * 1000
     expect(reopened.status(session)).toEqual({ setupRequired: false })
     const another = await reopened.signIn(credentials.email, credentials.password)
-    const replacement = 'a different local test password'
+    const replacement = 'A different local test password 48'
     await first.resetPassword(replacement)
     expect(reopened.status(another)).toEqual({ setupRequired: false })
     await expect(reopened.signIn(credentials.email, credentials.password)).rejects.toMatchObject({ status: 401 })
@@ -107,6 +110,46 @@ describe('Observer instance owner', () => {
     expect((await request('/api/auth/logout', 'POST', {}, cookie)).status).toBe(200)
     expect((await request('/api/boards', 'GET', undefined, cookie)).status).toBe(401)
     expect((await request('/goals?app=demo')).headers.get('location')).toBe('/login?returnTo=%2Fgoals%3Fapp%3Ddemo')
+  })
+
+  it('allows the first public setup through the local HTTPS proxy without a timeout and only until the owner exists', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'observe-setup-window-'))
+    directories.push(directory)
+    const file = join(directory, 'auth.sqlite')
+    let now = Date.now()
+    const auth = store(file, () => now)
+    const site = 'https://observer.example.test'
+    const collector = await startCollector({ port: 0, ownerAuth: auth, apiKey: 'ingest', publicUrl: site, standaloneOwnerSetup: true })
+    collectors.push(collector)
+    const proxyHeaders = { host: 'observer.example.test', 'x-forwarded-proto': 'https' }
+    const proxyRequest = (path: string, body?: object, headers?: Record<string, string>) =>
+      new Promise<{ status: number; cookie: string; body: string }>((resolve, reject) => {
+        const input = body && JSON.stringify(body)
+        const req = httpRequest(collector.url + path, { method: input ? 'POST' : 'GET', headers: {
+          ...(input ? { origin: site, 'content-type': 'application/json', 'content-length': Buffer.byteLength(input) } : {}),
+          ...headers,
+        } }, async (res) => {
+          try {
+            const chunks = []
+            for await (const chunk of res) chunks.push(chunk as Buffer)
+            resolve({ status: res.statusCode ?? 0, cookie: res.headers['set-cookie']?.[0] ?? '', body: Buffer.concat(chunks).toString() })
+          } catch (error) { reject(error) }
+        })
+        req.on('error', reject).end(input)
+      })
+    expect(JSON.parse((await proxyRequest('/api/auth/status')).body)).not.toHaveProperty('setupWithoutCode')
+    expect(JSON.parse((await proxyRequest('/api/auth/status', undefined, proxyHeaders)).body)).toMatchObject({ setupWithoutCode: true })
+    expect((await proxyRequest('/api/auth/setup', credentials)).status).toBe(401)
+    now += 60 * 60_000
+    expect(JSON.parse((await proxyRequest('/api/auth/status', undefined, proxyHeaders)).body)).toMatchObject({ setupWithoutCode: true })
+    const accepted = await proxyRequest('/api/auth/setup', credentials, proxyHeaders)
+    expect(accepted.status).toBe(200)
+    expect(accepted.cookie).toContain('Secure')
+    expect((await proxyRequest('/api/auth/setup', credentials, proxyHeaders)).status).toBe(409)
+
+    const reopened = store(file, () => now)
+    expect(reopened.status()).toEqual({ setupRequired: false })
+    expect(reopened.setupCode).toBeUndefined()
   })
 
   it('requires HTTPS and an ingest key for public owner sessions and keeps redirects local', async () => {
