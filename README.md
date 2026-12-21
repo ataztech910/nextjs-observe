@@ -20,6 +20,7 @@ Next.js app + next-observe ── 'use observe', @vercel/otel, browser OTel ─�
 | [`packages/next-observe`](packages/next-observe) | instrumentation for the app — see its [README](packages/next-observe/README.md) |
 | [`packages/next-observer`](packages/next-observer) | the observer: collector, UI, detector, agents — see its [README](packages/next-observer/README.md) |
 | [Observer workflows](docs/OBSERVER_WORKFLOWS.md) | screenshots and walkthroughs for setup, activation, storage, traffic, sessions, goals, boards, investigations, tasks and synthetic tests |
+| [Flows monitoring plan](docs/specs/flows-monitoring.md) | implementation tasks and status for n8n, MCP, assistant skills and MQTT |
 | [Start Observer with a Playwright runner](docs/OBSERVER_PLAYWRIGHT_RUNNER.md) | systemd setup, standalone TypeScript uploads and schedules |
 | [`docs/WORKSHOP_LOG.md`](docs/WORKSHOP_LOG.md) | every step: what was built, how it was tested, what we learned (Russian) |
 | [`docs/WORKSHOP_PLAN.md`](docs/WORKSHOP_PLAN.md) | the 3.5-hour workshop plan |
