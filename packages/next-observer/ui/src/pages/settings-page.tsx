@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/page-header'
-import { api, type AiSettingsView, type TelemetrySettingsView } from '@/api'
+import { api, type AiSettingsView, type CatalogProvider, type TelemetrySettingsView } from '@/api'
 
 const control = 'h-9 w-full rounded-md border bg-background px-3 text-sm'
 const panel = 'space-y-4 rounded-xl border bg-card p-5'
@@ -89,62 +89,151 @@ function DatabaseForm({ initial }: { initial: TelemetrySettingsView }) {
   </form>
 }
 
+const pricingPages: Record<CatalogProvider, string> = {
+  gemini: 'https://ai.google.dev/gemini-api/docs/pricing',
+  anthropic: 'https://platform.claude.com/docs/en/about-claude/pricing',
+  openai: 'https://developers.openai.com/api/docs/pricing',
+}
+
+const priceFields = ['input', 'output', 'cached'] as const
+const priceInputs = (rates?: AiSettingsView['rates']) => ({
+  input: rates ? String(rates.input) : '', output: rates ? String(rates.output) : '',
+  cached: rates?.cached === undefined ? '' : String(rates.cached),
+})
+const CUSTOM = '__custom__'
+
 function AiForm({ initial }: { initial: AiSettingsView }) {
   const cache = useQueryClient()
   const [provider, setProvider] = useState(initial.provider)
-  const hasModel = provider !== 'environment' && provider !== 'mock'
-  const needsKey = hasModel && provider !== 'kitana'
+  const [model, setModel] = useState(initial.model)
+  const [manual, setManual] = useState(false)
+  const [secret, setSecret] = useState('')
+  const [rates, setRates] = useState(priceInputs(initial.rates))
+  const [referenceApplied, setReferenceApplied] = useState(false)
+  const direct = provider === 'gemini' || provider === 'anthropic' || provider === 'openai' ? provider : undefined
+  const catalog = useQuery({
+    queryKey: ['model-catalog', direct],
+    queryFn: () => api.aiModels(direct!),
+    enabled: Boolean(direct),
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+  const loadModels = useMutation({
+    mutationFn: ({ provider, token }: { provider: CatalogProvider; token: string }) => api.aiModels(provider, token || undefined),
+    gcTime: 0,
+  })
+  const list = loadModels.variables?.provider === direct && loadModels.data ? loadModels.data : catalog.data
+  const options = list?.models ?? []
+  const selected = options.find(option => option.id === model)
+  const loading = catalog.isFetching || loadModels.isPending
   const save = useMutation({
     mutationFn: api.saveAiSettings,
     onSuccess: data => {
       cache.setQueryData(['ai-settings'], data)
       void cache.invalidateQueries({ queryKey: ['chat-info'] })
       void cache.invalidateQueries({ queryKey: ['board-builder'] })
+      void cache.invalidateQueries({ queryKey: ['model-catalog', direct] })
+      loadModels.reset()
+      setSecret('')
     },
   })
+
+  function selectProvider(next: AiSettingsView['provider']) {
+    setProvider(next)
+    setModel(next === initial.provider ? initial.model : next === 'kitana' ? 'auto' : '')
+    setRates(priceInputs(next === initial.provider ? initial.rates : undefined))
+    setReferenceApplied(false)
+    setManual(false)
+    setSecret('')
+    loadModels.reset()
+    save.reset()
+  }
+
+  function selectModel(next: string) {
+    setModel(next)
+    const sameAsSaved = provider === initial.provider && next === initial.model
+    const suggested = options.find(option => option.id === next)?.rates
+    setRates(priceInputs(sameAsSaved && initial.rates ? initial.rates : suggested))
+    setReferenceApplied(Boolean(suggested && !(sameAsSaved && initial.rates)))
+    save.reset()
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const form = event.currentTarget
-    const values = new FormData(form)
-    const key = String(values.get('key') ?? '').trim()
-    const input = values.get('input')
-    const output = values.get('output')
-    const cached = values.get('cached')
-    const rates = input && output ? { input: Number(input), output: Number(output), ...(cached ? { cached: Number(cached) } : {}) } : undefined
-    save.mutate({ provider, model: String(values.get('model') ?? ''), ...(key ? { key } : {}), rates }, {
-      onSuccess: () => { const field = form.elements.namedItem('key'); if (field instanceof HTMLInputElement) field.value = '' },
+    const key = secret.trim()
+    save.mutate({
+      provider, model: model.trim(), ...(key ? { key } : {}),
+      rates: provider !== 'mock' && rates.input !== '' && rates.output !== '' ? {
+        input: Number(rates.input), output: Number(rates.output), ...(rates.cached !== '' ? { cached: Number(rates.cached) } : {}),
+      } : undefined,
     })
   }
+  const hasRates = priceFields.some(field => rates[field] !== '')
   return <form onSubmit={submit} className={panel}>
     <h2 className="text-lg font-semibold">Model for Investigations and Boards</h2>
     <fieldset disabled={save.isPending} className="grid gap-4 sm:grid-cols-2">
       <label className="grid gap-1 text-sm">Provider
-        <select className={control} value={provider} onChange={event => { setProvider(event.target.value as typeof provider); save.reset() }}>
+        <select className={control} value={provider} onChange={event => selectProvider(event.target.value as typeof provider)}>
           {Object.entries(providers).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
         </select>
       </label>
-      {hasModel && <label className="grid gap-1 text-sm">Model ID
-        <input key={provider} className={control} name="model" defaultValue={provider === initial.provider ? initial.model : ''} required />
+      {direct && <label className="grid gap-1 text-sm">API key
+        <input className={control} value={secret} onChange={event => { setSecret(event.target.value); loadModels.reset() }}
+          type="password" autoComplete="new-password" placeholder={provider === initial.provider && initial.hasKey ? 'Key configured · enter a replacement' : 'Enter a key or use the server key'} />
       </label>}
-      {needsKey && <label className="grid gap-1 text-sm">API key
-        <input key={provider} className={control} name="key" type="password" autoComplete="new-password" placeholder={provider === initial.provider && initial.hasKey ? 'Key configured · enter a replacement' : 'Enter a key or use the server key'} />
+      {direct && <label className="grid gap-1 text-sm">Model
+        <select className={control} value={manual ? CUSTOM : model} required
+          onChange={event => {
+            const value = event.target.value
+            setManual(value === CUSTOM)
+            selectModel(value === CUSTOM ? '' : value)
+          }}>
+          <option value="">{loading && !options.length ? 'Loading models…' : 'Choose a model'}</option>
+          {!manual && model && !selected && <option value={model}>{model}</option>}
+          {options.map(option => <option key={option.id} value={option.id}>
+            {option.name}{option.name !== option.id ? ` (${option.id})` : ''}{option.rates ? ` · $${option.rates.input} / $${option.rates.output}` : ''}
+          </option>)}
+          <option value={CUSTOM}>Enter a model ID manually</option>
+        </select>
       </label>}
+      {(manual || provider === 'kitana') && <label className="grid gap-1 text-sm">Model ID
+        <input className={control} value={model} maxLength={120} required onChange={event => {
+          if (manual) selectModel(event.target.value)
+          else setModel(event.target.value)
+        }} />
+      </label>}
+      {direct && <div className="space-y-2 sm:col-span-2">
+        <Button type="button" size="sm" variant="outline" disabled={loading}
+          onClick={() => loadModels.mutate({ provider: direct, token: secret.trim() })}>
+          {loadModels.isPending ? 'Loading…' : 'Load models with API key'}
+        </Button>
+        {list && <p className="text-xs text-muted-foreground">
+          {options.length ? (list.source === 'provider' ? 'Models from the provider.' : 'Models from the public reference catalog.')
+            : 'No models to display. You can enter the model ID manually.'}
+          {list.problem === 'key-rejected' ? ' The provider rejected the key for model listing.' : list.problem ? ' The provider model list is unavailable.' : ''}
+        </p>}
+        {(catalog.error || loadModels.error) && <p role="alert" className="text-sm text-destructive">Could not load models. You can enter the model ID manually.</p>}
+      </div>}
     </fieldset>
     {provider !== 'mock' && <fieldset disabled={save.isPending} className="rounded-lg border p-3">
       <legend className="px-1 text-sm font-medium">Estimated USD per million tokens</legend>
       <div className="grid gap-3 sm:grid-cols-3">
-        {(['input', 'output', 'cached'] as const).map(field => <label key={field} className="grid gap-1 text-sm">
+        {priceFields.map(field => <label key={field} className="grid gap-1 text-sm">
           {{ input: 'Input', output: 'Output', cached: 'Cached input' }[field]}
-          <input key={provider} className={control} name={field} type="number" min="0" max="1000000" step="any" defaultValue={provider === initial.provider ? initial.rates?.[field] : undefined}
-            onChange={event => {
-              const form = event.currentTarget.form
-              if (!form) return
-              const fields = ['input', 'output', 'cached'].map(name => form.elements.namedItem(name) as HTMLInputElement)
-              const any = fields.some(input => input.value !== '')
-              for (const field of fields.slice(0, 2)) field.required = any
-            }} />
+          <input className={control} type="number" min="0" max="1000000" step="any"
+            required={field !== 'cached' && hasRates} value={rates[field]}
+            onChange={event => { setRates({ ...rates, [field]: event.target.value }); setReferenceApplied(false) }} />
         </label>)}
       </div>
+      {direct && <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
+        {referenceApplied ? <span>Reference rates from LiteLLM. Verify your provider's actual rates.</span>
+          : model && !selected?.rates ? <span>No reference rates found for this model.</span> : null}
+        <a className="underline" href={pricingPages[direct]} target="_blank" rel="noreferrer">Provider pricing</a>
+        {selected?.rates && !referenceApplied && <Button type="button" size="sm" variant="ghost" onClick={() => {
+          setRates(priceInputs(selected.rates))
+          setReferenceApplied(true)
+        }}>Use reference rates</Button>}
+      </div>}
     </fieldset>}
     <p className="text-sm text-muted-foreground">Saving starts new investigation conversations. Board chat history stays available.</p>
     {save.error && <p role="alert" className="text-sm text-destructive">{save.error.message}</p>}

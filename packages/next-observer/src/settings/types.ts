@@ -32,3 +32,15 @@ export interface TelemetrySettingsView {
   canMigrate: boolean
   sqliteAvailable: boolean
 }
+
+export type CatalogProvider = Extract<AiSettingsView['provider'], 'gemini' | 'anthropic' | 'openai'>
+export interface ModelOption {
+  id: string
+  name: string
+  rates?: NonNullable<AiSettingsView['rates']>
+}
+export interface ModelCatalogView {
+  models: ModelOption[]
+  source: 'provider' | 'reference'
+  problem?: 'key-rejected' | 'provider-unavailable'
+}
