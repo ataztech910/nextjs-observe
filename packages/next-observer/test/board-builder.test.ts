@@ -85,6 +85,7 @@ describe('board builder', () => {
     expect(blocks).toMatchObject([{ view: 'line', source: trend }, { view: 'stat', source: p95 }])
     expect(await fetchSource(blocks[0].source, sources)).toMatchObject({ lines: [{ points: [{ v: 2 }] }] })
     expect(await fetchSource(blocks[1].source, sources)).toMatchObject({ unit: 'ms', value: 120 })
+    expect(await fetchSource({ ...p95, days: 30 }, sources)).toMatchObject({ days: 7 })
   })
 
 

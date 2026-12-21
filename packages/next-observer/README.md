@@ -593,6 +593,7 @@ Use **Open in n8n** to inspect error messages and execution data with your n8n a
 execution custom data includes a `traceId` or `trace_id` and that trace is retained in Observer,
 the run and draft also link to the trace. To build a board, ask the board chat for an n8n
 workflow by name and project, for example “Graph failures in Order intake over the last 7 days.”
+Board blocks use the portion of the requested period covered by that instance’s import window.
 
 To receive a Telegram notification, add an **n8n workflow failed** rule in **Alerts**, choose
 the n8n instance and optionally one monitored workflow, and enable the Telegram destination.
