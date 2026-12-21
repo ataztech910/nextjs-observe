@@ -1,8 +1,9 @@
 // `next-observer` CLI — the observer for apps instrumented with next-observe. Pure logic lives here; bin.ts wires real process I/O.
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { existsSync, watch as watchDir } from 'node:fs'
 import { createRequire } from 'node:module'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -16,8 +17,9 @@ import { PLAYWRIGHT_RUNNER_IMAGE } from './checks/playwright.js'
 import { CheckWatch } from './checks/watch.js'
 import { validateChecks, type Check } from './checks/spec.js'
 import { AnomalyDetector } from './debug/detector.js'
-import { ownerTransport } from './auth/protocol.js'
+import { OwnerAuthError, ownerTransport } from './auth/protocol.js'
 import type { InstallationRegistration } from './registration/client.js'
+import { DEFAULT_REGISTRATION_PUBLIC_KEY, DEFAULT_REGISTRATION_URL } from './registration/default-issuer.js'
 import type { OwnerAuthStore } from './auth/owner-store.js'
 import { InvestigationBudget, parseBudget } from './collector/budget.js'
 
@@ -25,6 +27,9 @@ import { InvestigationBudget, parseBudget } from './collector/budget.js'
 type AgentsModule = typeof import('./agents/index.js')
 
 export const HELP = `Usage:
+  next-observer [start]
+      Start a standalone Observer with persistent storage. The first local visit creates the owner in the browser.
+
   next-observer init [--root <dir>] [--proxy]
       Connect a Next.js app to next-observe: install it, wrap next.config in withObserve(), add instrumentation.ts and
       instrumentation-client.ts, and an "observe" script. Safe to run again. --proxy also adds the runtime proxy route.
@@ -73,7 +78,8 @@ export class CliError extends Error {}
 export type Env = Record<string, string | undefined>
 
 export interface CliArgs {
-  command: 'init' | 'dev' | 'collector' | 'help'
+  command: 'start' | 'init' | 'dev' | 'collector' | 'help'
+  dataDirectory?: string
   root: string
   port: number
   host: string
@@ -123,19 +129,20 @@ export function parseCliArgs(argv: string[], env: Env, cwd: string): CliArgs {
   }
   const { values, positionals } = parsed
 
-  const command = values.help || positionals.length === 0 ? 'help' : positionals[0]
-  if (command !== 'init' && command !== 'dev' && command !== 'collector' && command !== 'help') throw new CliError(`unknown command "${command}"`)
+  const command = values.help ? 'help' : positionals[0] ?? 'start'
+  if (command !== 'start' && command !== 'init' && command !== 'dev' && command !== 'collector' && command !== 'help') throw new CliError(`unknown command "${command}"`)
 
   const rawPort = values.port ?? env.OBSERVE_PORT ?? '4318'
   const port = Number(rawPort)
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new CliError(`invalid port "${rawPort}"`)
 
-  const rawTraceDb = values['trace-db'] ?? env.OBSERVE_TRACE_DB
+  const dataDirectory = command === 'start' ? resolve(cwd, env.OBSERVE_DATA_DIR || join(homedir(), '.next-observer')) : undefined
+  const rawTraceDb = values['trace-db'] ?? env.OBSERVE_TRACE_DB ?? (dataDirectory && join(dataDirectory, 'traces.sqlite'))
   const traceDb = rawTraceDb ? resolve(cwd, rawTraceDb) : undefined
   const uiPassword = values['ui-password'] ?? env.OBSERVE_UI_PASSWORD
   const existingAuth = traceDb ? `${traceDb}.auth.sqlite` : undefined
   const authDb = values['auth-db'] ?? env.OBSERVE_AUTH_DB ?? (
-    existingAuth && (existsSync(existingAuth) || (!values.demo && !uiPassword && !existsSync(traceDb!))) ? existingAuth : undefined
+    existingAuth && (existsSync(existingAuth) || (!values.demo && !uiPassword && (dataDirectory || !existsSync(traceDb!)))) ? existingAuth : undefined
   )
   const rawRetention = values['trace-retention-days'] ?? env.OBSERVE_TRACE_RETENTION_DAYS
   const traceRetentionDays = rawRetention === undefined ? undefined : Number(rawRetention)
@@ -143,6 +150,7 @@ export function parseCliArgs(argv: string[], env: Env, cwd: string): CliArgs {
 
   return {
     command,
+    ...(dataDirectory ? { dataDirectory } : {}),
     root: resolve(cwd, values.root ?? env.OBSERVE_ROOT ?? '.'),
     port,
     host: values.host ?? env.OBSERVE_HOST ?? '127.0.0.1',
@@ -151,7 +159,8 @@ export function parseCliArgs(argv: string[], env: Env, cwd: string): CliArgs {
     ...(authDb ? { authDb: resolve(cwd, authDb), publicUrl: env.OBSERVE_PUBLIC_URL } : {}),
     ...((values['capture-dir'] ?? env.OBSERVE_CAPTURE_DIR) ? { captureDir: resolve(cwd, (values['capture-dir'] ?? env.OBSERVE_CAPTURE_DIR)!) } : {}),
     ...((values['performance-report-dir'] ?? env.OBSERVE_PERFORMANCE_REPORT_DIR) ? { performanceReportDir: resolve(cwd, (values['performance-report-dir'] ?? env.OBSERVE_PERFORMANCE_REPORT_DIR)!) } : {}),
-    ...(values['semantic-db'] ? { semanticDb: resolve(cwd, values['semantic-db']) } : {}),
+    ...(values['semantic-db'] ? { semanticDb: resolve(cwd, values['semantic-db']) }
+      : dataDirectory ? { semanticDb: join(dataDirectory, 'semantic.sqlite') } : {}),
     ...(traceDb ? { traceDb } : {}),
     ...(traceRetentionDays !== undefined ? { traceRetentionDays } : {}),
     demo: values.demo ?? false,
@@ -360,11 +369,17 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
     try { ownerTransport(args.host, args.publicUrl, args.apiKey) }
     catch (error) { throw new CliError((error as Error).message) }
   }
-  const registrationUrl = deps.env.OBSERVE_REGISTRATION_URL
+  const issuerUrl = deps.env.OBSERVE_REGISTRATION_URL
   const publicKeyFile = deps.env.OBSERVE_REGISTRATION_PUBLIC_KEY_FILE
-  if ((registrationUrl || publicKeyFile) && !(args.authDb && registrationUrl && publicKeyFile)) {
+  if ((issuerUrl || publicKeyFile) && !(args.authDb && issuerUrl && publicKeyFile)) {
     throw new CliError('Free registration requires owner authentication, OBSERVE_REGISTRATION_URL and OBSERVE_REGISTRATION_PUBLIC_KEY_FILE.')
   }
+  const ownerEmail = deps.env.OBSERVE_OWNER_EMAIL
+  const ownerPasswordFile = deps.env.OBSERVE_OWNER_PASSWORD_FILE
+  if ((ownerEmail || ownerPasswordFile) && !(args.authDb && ownerEmail && ownerPasswordFile)) {
+    throw new CliError('To provision an owner at startup, enable owner authentication and set OBSERVE_OWNER_EMAIL and OBSERVE_OWNER_PASSWORD_FILE.')
+  }
+  if (args.dataDirectory) await mkdir(args.dataDirectory, { recursive: true, mode: 0o700 })
   // The trace database path also locates the board and check configuration when traces use an external backend.
   const boardStore = args.traceDb ? new (await import('./boards/sqlite-store.js')).SqliteBoardStore(args.traceDb) : undefined
   let traces: { close(): void | Promise<void> } | undefined
@@ -375,9 +390,24 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
     if (args.authDb) {
       const { OwnerAuthStore } = await import('./auth/owner-store.js')
       ownerAuth = new OwnerAuthStore(args.authDb)
-      if (registrationUrl && publicKeyFile) {
+      const registrationUrl = issuerUrl ?? (args.command === 'start' ? DEFAULT_REGISTRATION_URL : undefined)
+      if (registrationUrl) {
         const { InstallationRegistration } = await import('./registration/client.js')
-        registration = await InstallationRegistration.connect(ownerAuth, registrationUrl, await readFile(resolve(deps.cwd, publicKeyFile), 'utf8'))
+        const pem = publicKeyFile ? await readFile(resolve(deps.cwd, publicKeyFile), 'utf8') : DEFAULT_REGISTRATION_PUBLIC_KEY
+        registration = await InstallationRegistration.connect(ownerAuth, registrationUrl, pem)
+      }
+      const code = ownerAuth.setupCode
+      if (code && ownerEmail && ownerPasswordFile) {
+        const password = await readFile(resolve(deps.cwd, ownerPasswordFile), 'utf8').catch(() => {
+          throw new CliError('Could not read the initial owner password from OBSERVE_OWNER_PASSWORD_FILE.')
+        })
+        try {
+          const session = await ownerAuth.setup(code, ownerEmail, password.replace(/\r?\n$/, ''))
+          ownerAuth.signOut(session)
+        } catch (error) {
+          if (error instanceof OwnerAuthError) throw new CliError(`Could not provision the first owner. ${error.message}`)
+          throw error
+        }
       }
     }
     let storage: StorageAdapter = new MemoryStorage()
@@ -481,7 +511,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
     const capture = args.captureDir ? new RunCapture(args.captureDir) : undefined
     if (args.performanceReportDir && !capture) throw new CliError('--performance-report-dir requires --capture-dir')
     const performanceReports = args.performanceReportDir && capture ? new PerformanceReports(args.performanceReportDir, capture) : undefined
-    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, ownerAuth, registration, publicUrl: args.publicUrl, storage, metricStorage, chat, detector, budget, checks, boards: new Boards(boardStore ?? new MemoryBoardStore()), ...(boardModel ? { boardModel } : {}), ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
+    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, ownerAuth, registration, publicUrl: args.publicUrl, allowLocalOwnerSetup: args.command === 'start', storage, metricStorage, chat, detector, budget, checks, boards: new Boards(boardStore ?? new MemoryBoardStore()), ...(boardModel ? { boardModel } : {}), ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
     current.runner?.start()
     const stopDemo = args.demo ? startLiveDemo({ storage, detector }) : undefined
 
@@ -518,7 +548,8 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
       queue = queue.then(kind === 'checks' ? reloadChecks : reloadAgents)
     })
     const code = ownerAuth?.setupCode
-    const setupUrl = code ? new URL(`/setup#setup=${code}`, args.publicUrl || collector.url).href : undefined
+    const directSetup = args.command === 'start' && !args.publicUrl && ['127.0.0.1', '::1'].includes(args.host)
+    const setupUrl = code ? new URL(directSetup ? '/setup' : `/setup#setup=${code}`, args.publicUrl || collector.url).href : undefined
     return {
       collector,
       chatLine: line,

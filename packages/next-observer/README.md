@@ -274,6 +274,19 @@ confirms feedback only for that session.
 
 ## Set up the instance owner
 
+For a standalone installation, run:
+
+```bash
+npx next-observer
+```
+
+Open `http://127.0.0.1:4318` if the browser did not open automatically. On a direct local connection,
+you create the owner by entering an email and password. Then request a free activation key from
+the setup screen. Observer keeps local application data in `~/.next-observer` by default.
+Set `OBSERVE_DATA_DIR` to choose another directory.
+
+### Operate a collector directly
+
 A new persistent Observer installation opens the owner setup screen on its first start and creates
 an authentication database next to the trace database. Use `--auth-db` to choose another location
 or to enable owner sign-in on an existing installation. Local demo and in-memory runs can still start
@@ -293,6 +306,15 @@ with your other Observer backups. If registration is configured, Observer then o
 email the owner a free activation key.
 
 ![Observer first-run owner setup](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/observer-owner-setup.png)
+
+### Provision a public deployment
+
+Set `OBSERVE_PUBLIC_URL` to the external HTTPS origin before exposing Observer through a reverse
+proxy, even when the collector listens on loopback. With that origin and the ingest key configured,
+the deployment can provision the first owner before Observer starts serving requests. Set `OBSERVE_OWNER_EMAIL` and mount the owner's initial
+password as a secret file, then set `OBSERVE_OWNER_PASSWORD_FILE` to that file's path. The first
+visit opens **Sign in**, and the owner can request the activation email after signing in.
+Provisioning applies only when the owner database has no owner. Later starts keep the existing account.
 
 ### Migrate a server using a shared password
 

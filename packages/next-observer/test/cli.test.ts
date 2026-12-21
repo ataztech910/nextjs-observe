@@ -59,8 +59,12 @@ const until = async (condition: () => unknown) => {
 const reachable = (url: string) => fetch(`${url}/health`).then(() => true, () => false)
 
 describe('parseCliArgs', () => {
-  it('shows help without a command', () => {
-    expect(parseCliArgs([], {}, '/work').command).toBe('help')
+  it('starts the standalone app without a command and still accepts --help', () => {
+    expect(parseCliArgs([], { OBSERVE_DATA_DIR: '/work/observer-data' }, '/work')).toMatchObject({
+      command: 'start', traceDb: '/work/observer-data/traces.sqlite',
+      authDb: '/work/observer-data/traces.sqlite.auth.sqlite', semanticDb: '/work/observer-data/semantic.sqlite',
+    })
+    expect(parseCliArgs(['--help'], {}, '/work').command).toBe('help')
     expect(parseCliArgs(['dev', '-h'], {}, '/work').command).toBe('help')
   })
 
@@ -105,7 +109,7 @@ describe('parseCliArgs', () => {
 describe('run: help and errors', () => {
   it('prints help and exits 0', async () => {
     const h = harness()
-    expect(await run([], h.deps)).toBe(0)
+    expect(await run(['--help'], h.deps)).toBe(0)
     expect(h.logs).toEqual([HELP])
   })
 
@@ -141,6 +145,78 @@ describe('run collector', () => {
     h.stop()
     expect(await exit).toBe(0)
     expect(await reachable(url)).toBe(false)
+  })
+})
+
+describe('standalone owner setup', () => {
+  it('creates an owner from the local browser without a setup code and refuses forwarded setup', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'nxo-standalone-'))
+    const h = harness({ OBSERVE_DATA_DIR: join(home, 'data') })
+    const opened: string[] = []
+    h.deps.openOwnerSetup = (url) => { opened.push(url) }
+    const running = run(['--port', '0'], h.deps)
+    try {
+      await until(h.collectorUrl)
+      const origin = h.collectorUrl()!
+      expect(opened).toEqual([`${origin}/setup`])
+      const status = (headers?: HeadersInit) => fetch(origin + '/api/auth/status', { headers }).then(res => res.json())
+      expect(await status()).toMatchObject({ enabled: true, setupRequired: true, localSetup: true })
+      const forwarded = { 'x-forwarded-host': 'public.example.test' }
+      expect(await status(forwarded)).not.toHaveProperty('localSetup')
+      const setup = (extra: HeadersInit = {}) => fetch(origin + '/api/auth/setup', {
+        method: 'POST', headers: { origin, 'content-type': 'application/json', ...extra },
+        body: JSON.stringify({ email: 'owner@example.test', password: 'a long fixture password' }),
+      })
+      const rejected = await setup(forwarded)
+      expect(rejected.status).toBe(401)
+      expect(await status()).toMatchObject({ setupRequired: true })
+      const created = await setup()
+      expect(created.status).toBe(200)
+      const cookie = created.headers.get('set-cookie')!.split(';')[0]
+      expect(await status({ cookie })).toMatchObject({ setupRequired: false, registrationRequired: true })
+      expect((await setup()).status).toBe(409)
+    } finally {
+      h.stop()
+      expect(await running).toBe(0)
+    }
+  })
+
+  it('explains invalid owner provisioning credentials without printing the password', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'nxo-invalid-owner-'))
+    const passwordPath = join(home, 'password')
+    writeFileSync(passwordPath, 'short-test\n', { mode: 0o600 })
+    const h = harness({ OBSERVE_OWNER_EMAIL: 'owner@example.test', OBSERVE_OWNER_PASSWORD_FILE: passwordPath })
+    expect(await run(['collector', '--port', '0', '--auth-db', join(home, 'owner.sqlite')], h.deps)).toBe(1)
+    expect(h.logs.join('')).toContain('Could not provision the first owner. Enter at least 12 password characters')
+    expect(h.logs.join('')).not.toContain('short-test')
+  })
+
+  it('provisions a public owner with a mounted password file before serving requests', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'nxo-provisioned-owner-'))
+    const passwordPath = join(home, 'password')
+    writeFileSync(passwordPath, 'a long fixture password\n', { mode: 0o600 })
+    const publicUrl = 'https://observer.example.test'
+    const h = harness({
+      OBSERVE_PUBLIC_URL: publicUrl, OBSERVE_API_KEY: 'test-ingest',
+      OBSERVE_OWNER_EMAIL: 'owner@example.test', OBSERVE_OWNER_PASSWORD_FILE: passwordPath,
+    })
+    const running = run(['collector', '--port', '0', '--auth-db', join(home, 'owner.sqlite')], h.deps)
+    try {
+      await until(h.collectorUrl)
+      const origin = h.collectorUrl()!
+      expect(h.logs[0]).not.toContain('owner setup')
+      const page = await fetch(origin, { redirect: 'manual' })
+      expect(page.headers.get('location')).toBe('/login?returnTo=%2F')
+      const login = await fetch(origin + '/api/auth/login', {
+        method: 'POST', headers: { origin: publicUrl, 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'owner@example.test', password: 'a long fixture password' }),
+      })
+      expect(login.status).toBe(200)
+      expect(login.headers.get('set-cookie')).toContain('Secure')
+    } finally {
+      h.stop()
+      expect(await running).toBe(0)
+    }
   })
 })
 

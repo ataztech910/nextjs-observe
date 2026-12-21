@@ -1,4 +1,5 @@
 import { useState, useSyncExternalStore, type FormEvent } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { api } from '@/api'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -19,10 +20,14 @@ export function OwnerAuthPage({ setup }: { setup: boolean }) {
   const [error, setError] = useState('')
   const retryUrl = new URLSearchParams(window.location.search).get('returnTo')
   const setupCode = useSyncExternalStore(watchSetupLink, setupLinkCode)
+  const { data: status, isFetching } = useQuery({ queryKey: ['owner-session'], queryFn: api.ownerStatus, enabled: setup && !setupCode, retry: false })
+  const directSetup = status?.enabled && status.localSetup
+  const checking = setup && !setupCode && isFetching && !status
+  const showCode = setup && !setupCode && !directSetup && !checking
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (pending) return
+    if (pending || checking) return
     const values = new FormData(event.currentTarget)
     setPending(true)
     setError('')
@@ -30,7 +35,7 @@ export function OwnerAuthPage({ setup }: { setup: boolean }) {
       const result = await api.enterOwner(setup, {
         email: values.get('email'),
         password: values.get('password'),
-        ...(setup ? { code: setupCode ?? values.get('code') } : {}),
+        ...(setup && !directSetup ? { code: setupCode ?? values.get('code') } : {}),
         returnTo: retryUrl,
       })
       window.location.replace(result.destination)
@@ -49,12 +54,12 @@ export function OwnerAuthPage({ setup }: { setup: boolean }) {
       <Card className="gap-5 px-6 py-6">
         <header className="space-y-2">
           <h1 className="text-xl font-semibold tracking-tight">{setup ? 'Create the instance owner' : 'Sign in to Observer'}</h1>
-          {setup && <p className="text-sm text-muted-foreground">{setupCode
-            ? 'Use an email address and password to sign in to this Observer instance.'
-            : 'Open the one-time setup link shown when Observer started, or enter its setup code below.'}</p>}
+          {setup && <p className="text-sm text-muted-foreground">{showCode
+            ? 'Open the one-time setup link shown when Observer started, or enter its setup code below.'
+            : 'Use an email address and password to sign in to this Observer instance.'}</p>}
         </header>
         <form className="space-y-4" onSubmit={(event) => void submit(event)}>
-          {setup && !setupCode && (
+          {showCode && (
             <label className="grid gap-1.5 text-sm" htmlFor="owner-code">
               Setup code
               <Input type="password" id="owner-code" name="code" autoComplete="one-time-code" spellCheck={false} required maxLength={43} />
@@ -71,7 +76,7 @@ export function OwnerAuthPage({ setup }: { setup: boolean }) {
             {setup && <span id="owner-password-hint" className="text-xs text-muted-foreground">Use at least 12 characters.</span>}
           </label>
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          <Button className="w-full" disabled={pending} type="submit">
+          <Button className="w-full" disabled={pending || checking} type="submit">
             {pending ? (setup ? 'Creating owner…' : 'Signing in…') : (setup ? 'Create owner' : 'Sign in')}
           </Button>
         </form>
