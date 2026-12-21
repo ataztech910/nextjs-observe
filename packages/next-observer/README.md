@@ -577,6 +577,10 @@ are evaluated once a minute and rearm after recovery. Minimum visits prevent ale
 You can set a minimum delay between notifications from any rule. Existing channel switches are
 imported as editable rules.
 
+The **Service** filter shows names seen in recorded traces. Use **All services** to match any service
+or **Enter a service name** to match a service that has yet to report. Use the exact service name
+shown on its traces. This filter applies to incidents. External rules match the sender's application ID.
+
 External applications submit JSON to `POST /api/alerts/events` with the same `x-api-key` used for
 ingest. Send `id`, `title`, `body`, an optional `app` for rule matching and an optional `traceId`.
 Use a stable event ID so replays cannot create duplicate deliveries inside the retained history.

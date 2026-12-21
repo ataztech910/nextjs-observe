@@ -148,6 +148,38 @@ to move through the results for the current filters.
 
 ![The Investigations workspace with a demo question, history and trace evidence](screenshots/observer-investigations.png)
 
+## Configure AI and track usage
+
+In **Settings → AI models**, choose a provider. For Gemini, Anthropic or OpenAI, enter or reuse an
+API key and select a model from the list. You can also enter a model ID manually. Check the suggested
+rates against your account before saving. Observer uses these rates to estimate costs for future calls.
+
+**Usage & Costs** appears in the sidebar when a real model is active. Use **Investigations** and
+**Boards** to see how much each workspace uses. Select **Applications** and an application to see
+usage reported by a connected project. Predictboard Studio reports new turns after saving the reply.
+Open a linked trace to inspect a request when trace data is available. Token counts and costs depend
+on the provider metadata and the rates supplied by Observer or the connected application.
+See [how to report usage from another application](../packages/next-observer/README.md#models-for-the-ai-agents).
+
+![Usage & Costs filtered to Predictboard Studio with sample token counts and an estimated cost](screenshots/observer-application-usage.png)
+
+## Configure alert rules and check Telegram delivery
+
+1. Open **Alerts** as the owner. In **Telegram**, save the bot token and chat ID, then enable notifications.
+   **Send test notification** sends a real message to that destination.
+2. In **Alert rules**, select **Add rule**. Choose an incident, goal threshold or external event.
+   For an incident, choose a service from recorded traces, use **All services**, or enter the trace's
+   service name manually. For a goal, choose the application, metric, rolling window and threshold.
+   For external events, enter the application ID reported by the sender.
+3. Save the rule. Use **Edit**, **Pause** or **Delete** to manage it. Check **Delivery history** for the
+   matching rule and delivery status. An unconfirmed entry means Observer could not verify the outcome.
+
+![Alerts with incident filters and the Telegram destination form](screenshots/observer-alert-rules.png)
+
+The registration demo can send external events with the application ID `predictboard-registration-demo`.
+Use an external rule for that ID when you want demo notifications in the same Observer as live traffic.
+See the [Telegram and external event setup](../packages/next-observer/README.md#telegram-alerts).
+
 ## Turn product feedback into a development task
 
 Start with feedback recorded from the product alongside its checkpoint. In **Semantic → Product feedback**,
