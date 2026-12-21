@@ -47,6 +47,25 @@ describe('Observer AI settings', () => {
     db.close()
   })
 
+  it('keeps application usage idempotent and filters the same event ID by application', () => {
+    const db = new DatabaseSync(':memory:')
+    try {
+      const settings = new AiSettings(db, {})
+      const event = { id: 'report-1:turn-2', app: 'predictboard', operation: 'studio.report', started: Date.now(),
+        calls: 5, input: 55_671, output: 1_903, usd: 0.06225, estimated: true, traceId: 'aa'.repeat(16) }
+      expect(settings.ingest(event)).toEqual({ stored: true })
+      expect(settings.ingest(event)).toEqual({ stored: false })
+      expect(settings.ingest({ ...event, app: 'another-project', usd: undefined })).toEqual({ stored: true })
+      const report = settings.report(7, 'applications', undefined, 'predictboard')
+      expect(report.apps).toEqual(['another-project', 'predictboard'])
+      expect(report.rows).toHaveLength(1)
+      expect(report.rows[0]).toMatchObject({ app: 'predictboard', scope: 'applications', traceId: event.traceId, estimated: 1 })
+      expect(report.totals).toMatchObject({ questions: 1, tokens: 57_574, usd: 0.06225, calls: 5 })
+      expect(settings.report(7, 'investigations').totals.questions).toBe(0)
+      expect(() => settings.ingest({ ...event, question: 'do not include prompts' })).toThrow('Invalid application AI usage event')
+    } finally { db.close() }
+  })
+
   it('preserves provider tool call IDs and reports API usage', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({
       choices: [{ message: { content: null, tool_calls: [{ id: 'call_1', function: { name: 'lookup', arguments: '{"id":"test"}' } }] } }],

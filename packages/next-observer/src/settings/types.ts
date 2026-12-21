@@ -4,7 +4,7 @@ export type AiSettingsView = {
   hasKey: boolean
   rates?: { input: number; output: number; cached?: number }
 }
-export type UsageScope = 'investigations' | 'boards'
+export type UsageScope = 'investigations' | 'boards' | 'applications'
 
 export interface UsageRow {
   id: string
@@ -19,10 +19,14 @@ export interface UsageRow {
   calls: number
   measured: number
   priced: number
+  app?: string | null
+  traceId?: string | null
+  estimated?: 0 | 1
 }
 export interface UsageReport {
   rows: UsageRow[]
-  totals: Omit<UsageRow, 'id' | 'reference' | 'scope' | 'question' | 'started'> & { questions: number }
+  apps: string[]
+  totals: Omit<UsageRow, 'id' | 'reference' | 'scope' | 'question' | 'started' | 'app' | 'traceId' | 'estimated'> & { questions: number }
 }
 
 export interface TelemetrySettingsView {

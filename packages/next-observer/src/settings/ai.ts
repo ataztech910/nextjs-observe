@@ -15,6 +15,17 @@ const settingsInput = z.object({
   rates: z.object({ input: rate, output: rate, cached: rate.optional() }).optional(),
 }).strict().refine(value => ['environment', 'mock'].includes(value.provider) || value.model.length > 0)
 
+const safeCount = z.number().int().min(0).max(1_000_000_000)
+const usageName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/)
+const appUsageEvent = z.strictObject({
+  id: usageName, app: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/),
+  operation: usageName, started: z.number().int().min(0).max(8_640_000_000_000_000),
+  calls: z.number().int().min(1).max(10_000),
+  input: safeCount, output: safeCount,
+  usd: rate.optional(), estimated: z.boolean(),
+  traceId: z.string().regex(/^[0-9a-f]{32}$/).optional(),
+})
+
 type Input = z.infer<typeof settingsInput>
 type Rates = NonNullable<Input['rates']>
 export class SettingsError extends Error {
@@ -29,11 +40,18 @@ export class AiSettings {
         id TEXT PRIMARY KEY, reference TEXT NOT NULL, scope TEXT NOT NULL, question TEXT NOT NULL,
         started INTEGER NOT NULL, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0,
         tokens INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0,
-        calls INTEGER NOT NULL DEFAULT 0, measured INTEGER NOT NULL DEFAULT 0, priced INTEGER NOT NULL DEFAULT 0
+        calls INTEGER NOT NULL DEFAULT 0, measured INTEGER NOT NULL DEFAULT 0, priced INTEGER NOT NULL DEFAULT 0,
+        app TEXT, trace_id TEXT, estimated INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS ai_usage_start ON ai_usage_turns(started DESC);
       CREATE INDEX IF NOT EXISTS ai_usage_scope ON ai_usage_turns(scope, reference, started DESC);
     `)
+    const columns = new Set(db.prepare('PRAGMA table_info(ai_usage_turns)').all().map(row => row.name))
+    if (!columns.has('app')) db.exec('ALTER TABLE ai_usage_turns ADD COLUMN app TEXT')
+    if (!columns.has('trace_id')) db.exec('ALTER TABLE ai_usage_turns ADD COLUMN trace_id TEXT')
+    if (!columns.has('estimated')) db.exec('ALTER TABLE ai_usage_turns ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0')
+    db.exec('CREATE INDEX IF NOT EXISTS ai_usage_app ON ai_usage_turns(app, started DESC)')
+
   }
 
   private read(): Input {
@@ -101,12 +119,30 @@ export class AiSettings {
     return usageContext.run({ db: this.db, scope, reference, question, id: randomUUID(), started: Date.now() }, task)
   }
 
-  report(days: number, scope?: UsageScope, reference?: string): UsageReport {
-    const where = 'started >= ? AND (? IS NULL OR scope = ?) AND (? IS NULL OR reference = ?)'
-    const values = [Date.now() - days * 86_400_000, scope ?? null, scope ?? null, reference ?? null, reference ?? null]
-    const rows = this.db.prepare(`SELECT * FROM ai_usage_turns WHERE ${where} ORDER BY started DESC LIMIT 100`).all(...values)
+  ingest(raw: unknown): { stored: boolean } {
+    const input = appUsageEvent.safeParse(raw)
+    if (!input.success || input.data.started > Date.now() + 300_000) throw new SettingsError(400, 'Invalid application AI usage event.')
+    const { id, app, operation, started, input: inputTokens, output, usd, estimated, calls, traceId } = input.data
+    const saved = this.db.prepare(`
+      INSERT INTO ai_usage_turns (id, reference, scope, question, started, input, output, tokens, usd, calls, measured, priced, app, trace_id, estimated)
+      VALUES (?, ?, 'applications', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO NOTHING
+    `).run(`app:${app}:${id}`, id, operation, started, inputTokens, output, inputTokens + output,
+      usd ?? 0, calls, calls, usd === undefined ? 0 : calls, app, traceId ?? null, Number(estimated))
+    return { stored: Boolean(saved.changes) }
+  }
+
+  report(days: number, scope?: UsageScope, reference?: string, app?: string): UsageReport {
+    const since = Date.now() - days * 86_400_000
+    const where = 'started >= ? AND (? IS NULL OR scope = ?) AND (? IS NULL OR reference = ?) AND (? IS NULL OR app = ?)'
+    const values = [since, scope ?? null, scope ?? null, reference ?? null, reference ?? null, app ?? null, app ?? null]
+    const rows = this.db.prepare(`SELECT id, reference, scope, question, started, input, output, tokens, usd,
+      calls, measured, priced, app, trace_id AS traceId, estimated FROM ai_usage_turns
+      WHERE ${where} ORDER BY started DESC LIMIT 100`).all(...values)
     const totals = this.db.prepare(`SELECT count(*) AS questions, ${['input', 'output', 'tokens', 'usd', 'calls', 'measured', 'priced'].map(column => `coalesce(sum(${column}), 0) AS ${column}`).join(', ')} FROM ai_usage_turns WHERE ${where}`).get(...values)
-    return { rows, totals } as unknown as UsageReport
+    const apps = this.db.prepare('SELECT DISTINCT app FROM ai_usage_turns WHERE app IS NOT NULL AND started >= ? ORDER BY app LIMIT 200')
+      .all(since).map(row => String(row.app))
+    return { rows, totals, apps } as unknown as UsageReport
   }
 }
 
