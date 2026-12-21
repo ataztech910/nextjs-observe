@@ -3,6 +3,8 @@
 // class — the schema is flat (one row per span, the full span as JSON beside the columns queries filter on), so another
 // store (ClickHouse) is a second implementation of the same adapter, checked by the same contract tests.
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
+import { Worker } from 'node:worker_threads'
+import { computeOverview, type Overview, type OverviewQuery } from './overview.js'
 import type {
   NormalizedSpan,
   OperationFilter,
@@ -45,8 +47,11 @@ export class SqliteStorage implements StorageAdapter {
   private readonly insertSpan: StatementSync
   private readonly touchTrace: StatementSync
   private readonly saveFirstRequest: StatementSync
+  private overviewQueue: Promise<void> = Promise.resolve()
+  private overviewWorker?: Worker
+  private closed = false
 
-  constructor(path: string, options: SqliteStorageOptions = {}) {
+  constructor(private readonly path: string, options: SqliteStorageOptions = {}) {
     const days = options.retentionDays ?? 14
     if (!(days > 0)) throw new Error('trace retention must be a positive number of days')
     this.retentionMs = days * DAY_MS
@@ -98,6 +103,8 @@ export class SqliteStorage implements StorageAdapter {
   }
 
   close(): void {
+    this.closed = true
+    void this.overviewWorker?.terminate()
     this.db.close()
   }
 
@@ -223,6 +230,31 @@ export class SqliteStorage implements StorageAdapter {
     const rows = this.db.prepare(`SELECT start_ms, duration_ms, status, service_version FROM spans INDEXED BY spans_start
       WHERE start_ms >= ? AND start_ms < ? AND name = ? AND (? IS NULL OR service = ?)`).all(filter.fromMs, filter.toMs, filter.operation, filter.service ?? null, filter.service ?? null)
     return seriesOf(rows.map((r) => ({ startTimeMs: r.start_ms as number, durationMs: r.duration_ms as number, status: r.status as NormalizedSpan['status'], serviceVersion: r.service_version as string | null })), filter)
+  }
+
+  async getOverview(query: OverviewQuery): Promise<Overview> {
+    if (this.path === ':memory:' || this.path === '') {
+      const spans = await this.querySpans({ fromMs: query.nowMs - 2 * query.windowMs, toMs: query.nowMs,
+        service: query.service, kind: 'server', limit: Number.MAX_SAFE_INTEGER })
+      return computeOverview(spans, { ...query, isColdStart: (span) => this.isColdStart(span) })
+    }
+
+    // One read-only worker at a time leaves the collector responsive while a long window reads SQLite.
+    const result = this.overviewQueue.then(() => {
+      if (this.closed) throw new Error('The trace database is closed.')
+      return new Promise<Overview>((resolve, reject) => {
+        const worker = new Worker(new URL('./sqlite-overview-worker.js', import.meta.url), { workerData: { path: this.path, query } })
+        this.overviewWorker = worker
+        worker.once('message', resolve)
+        worker.once('error', reject)
+        worker.once('exit', (code) => {
+          if (this.overviewWorker === worker) this.overviewWorker = undefined
+          reject(new Error(`The Overview worker exited before returning a result (${code}).`))
+        })
+      })
+    })
+    this.overviewQueue = result.then(() => {}, () => {})
+    return result
   }
 
   async querySpans(filter: SpanFilter = {}): Promise<NormalizedSpan[]> {

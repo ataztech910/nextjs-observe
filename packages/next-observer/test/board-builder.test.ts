@@ -229,6 +229,33 @@ describe('board chat API', () => {
     expect(foreign.status).toBe(403)
   })
 
+  it('attaches only countable evidence from the selected session to the confirmed chat turn', async () => {
+    const { SemanticStore } = await import('../src/collector/semantic.js')
+    const semantic = new SemanticStore(':memory:')
+    semantic.append(JSON.stringify({
+      schema: 'next-observer/semantic-checkpoint@1', app: 'site', sessionId: 'session', id: 'open',
+      previousId: null, sequence: 1, timestamp: Date.now(), reason: 'initial',
+      interaction: { id: 'prompt', prompt: 'PRIVATE MESSAGE', status: 'completed' },
+      state: { route: '/studio?private=value', components: [] },
+    }))
+    const boards = new Boards(new MemoryBoardStore())
+    const board = boards.create({ title: 'Test' })
+    const llm = new ScriptedLlm([{ text: 'Which of these actions should count?' }])
+    collector = await startCollector({ port: 0, uiDir: false, boards, semantic, boardModel: llm })
+    const goalSource = { app: 'site', session: 'session', checkpoint: 'open' }
+    const chat = (source: unknown) => fetch(`${collector!.url}/api/boards/${board.id}/chat`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message: 'Help me define success', goalSource: source }),
+    })
+    expect((await chat({ ...goalSource, checkpoint: 'missing' })).status).toBe(404)
+    expect(boards.store.messages(board.id)).toEqual([])
+    expect(await (await chat(goalSource)).text()).toContain('Which of these actions should count?')
+    expect(llm.prompt()).toContain('"selected":{"checkpoint":"open","sequence":1,"route":"/studio","pageView":true,"events":["semantic.prompt-sent"]}')
+    expect(llm.prompt()).not.toContain('PRIVATE MESSAGE')
+    expect(llm.prompt()).not.toContain('private=value')
+    expect(boards.store.messages(board.id)[0]).toMatchObject({ role: 'user', goalSource })
+  })
+
   it('answers 409 to a second request while the first is still changing the board', async () => {
     collector = await startCollector({ port: 0, uiDir: false, boardModel: new ScriptedLlm(['hang']) })
     const board = await (await fetch(`${collector.url}/api/boards`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'B' }) })).json() as { id: string }

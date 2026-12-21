@@ -63,6 +63,7 @@ export interface ChecksReport {
   rule: CheckRule
   /** Whether a check that breaks the rule is handed to the AI agents (a detector and a chat are both on). */
   investigates: boolean
+  managesChecks?: boolean
 }
 
 export interface CheckStatus {
@@ -71,6 +72,9 @@ export interface CheckStatus {
   /** Where the request really goes. */
   url: string
   everySeconds: number
+  cron?: string
+  nextRunMs?: number
+  paused?: boolean
   expect: Check['expect']
   /** Failed runs in a row up to now; 0 when the last run passed or nothing ran yet. */
   failures: number

@@ -36,7 +36,7 @@ export function sessionDuration(session: SemanticSessionSummary): string {
 }
 
 export function SemanticPage() {
-  const { replay, view, app, session } = route.useSearch()
+  const { replay, view, app, session, checkpoint } = route.useSearch()
   const navigate = useNavigate({ from: '/semantic' })
   const queryClient = useQueryClient()
   const [offset, setOffset] = useState(0)
@@ -68,7 +68,7 @@ export function SemanticPage() {
 
   function clearSelection() {
     setOffset(0)
-    void navigate({ search: (previous) => ({ ...previous, app: undefined, session: undefined }), replace: true })
+    void navigate({ search: (previous) => ({ ...previous, app: undefined, session: undefined, checkpoint: undefined }), replace: true })
   }
 
   function search(event: FormEvent<HTMLFormElement>) {
@@ -135,7 +135,7 @@ export function SemanticPage() {
               const rowKey = `${row.app}/${row.sessionId}`
               return <button key={rowKey} type="button" aria-pressed={key === rowKey} disabled={sessions.isPlaceholderData}
                 className="min-w-0 rounded-lg border bg-card px-4 py-3 text-left hover:bg-accent aria-pressed:border-signal/50 aria-pressed:bg-signal/10 disabled:opacity-70"
-                onClick={() => void navigate({ search: (previous) => ({ ...previous, app: row.app, session: row.sessionId }) })}>
+                onClick={() => void navigate({ search: (previous) => ({ ...previous, app: row.app, session: row.sessionId, checkpoint: undefined }) })}>
                 <span className="line-clamp-2 break-words text-sm font-medium">{row.firstPrompt?.trim() || row.firstRoute}</span>
                 <span className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground">
                   <span>{row.app}</span><span>{timestamp(row.startedAt)}</span><span>{sessionDuration(row)}</span>
@@ -152,7 +152,7 @@ export function SemanticPage() {
           </div>
         </aside>
 
-        {selected && <SemanticSessionView key={key} app={selected.app} sessionId={selected.sessionId} summary={active} replayOrigin={origin} />}
+        {selected && <SemanticSessionView key={`${key}/${checkpoint ?? ''}`} app={selected.app} sessionId={selected.sessionId} summary={active} replayOrigin={origin} initialCheckpoint={checkpoint} />}
       </div>
     </>}
   </div>
