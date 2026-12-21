@@ -112,13 +112,12 @@ describe('Observer instance owner', () => {
     expect((await request('/goals?app=demo')).headers.get('location')).toBe('/login?returnTo=%2Fgoals%3Fapp%3Ddemo')
   })
 
-  it('allows the first public setup through the local HTTPS proxy and never renews the window on restart', async () => {
+  it('allows the first public setup through the local HTTPS proxy without a timeout and only until the owner exists', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'observe-setup-window-'))
     directories.push(directory)
     const file = join(directory, 'auth.sqlite')
     let now = Date.now()
     const auth = store(file, () => now)
-    auth.beginInitialSetup()
     const site = 'https://observer.example.test'
     const collector = await startCollector({ port: 0, ownerAuth: auth, apiKey: 'ingest', publicUrl: site, standaloneOwnerSetup: true })
     collectors.push(collector)
@@ -141,18 +140,16 @@ describe('Observer instance owner', () => {
     expect(JSON.parse((await proxyRequest('/api/auth/status')).body)).not.toHaveProperty('setupWithoutCode')
     expect(JSON.parse((await proxyRequest('/api/auth/status', undefined, proxyHeaders)).body)).toMatchObject({ setupWithoutCode: true })
     expect((await proxyRequest('/api/auth/setup', credentials)).status).toBe(401)
+    now += 60 * 60_000
+    expect(JSON.parse((await proxyRequest('/api/auth/status', undefined, proxyHeaders)).body)).toMatchObject({ setupWithoutCode: true })
     const accepted = await proxyRequest('/api/auth/setup', credentials, proxyHeaders)
     expect(accepted.status).toBe(200)
     expect(accepted.cookie).toContain('Secure')
     expect((await proxyRequest('/api/auth/setup', credentials, proxyHeaders)).status).toBe(409)
 
-    const notClaimedFile = join(directory, 'unused.sqlite')
-    store(notClaimedFile, () => now).beginInitialSetup()
-    now += 10 * 60_000
-    const reopened = store(notClaimedFile, () => now)
-    reopened.beginInitialSetup()
-    expect(reopened.initialSetupOpen).toBe(false)
-    expect(reopened.setupCode).toBeDefined()
+    const reopened = store(file, () => now)
+    expect(reopened.status()).toEqual({ setupRequired: false })
+    expect(reopened.setupCode).toBeUndefined()
   })
 
   it('requires HTTPS and an ingest key for public owner sessions and keeps redirects local', async () => {

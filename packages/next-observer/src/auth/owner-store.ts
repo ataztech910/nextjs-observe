@@ -42,7 +42,6 @@ function validNewPassword(value: unknown): string {
 export class OwnerAuthStore {
   private readonly db: DatabaseSync
   private bootstrap?: string
-  private initialSetupDeadline = 0
   private working = false
   private failureWindow = 0
   private failures = 0
@@ -66,9 +65,6 @@ export class OwnerAuthStore {
           token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS owner_sessions_expiry ON owner_sessions(expires_at);
-        CREATE TABLE IF NOT EXISTS initial_owner_setup (
-          id INTEGER PRIMARY KEY CHECK (id = 1), deadline INTEGER NOT NULL
-        );
         CREATE TABLE IF NOT EXISTS observer_installation (
           id INTEGER PRIMARY KEY CHECK (id = 1),
           installation_id TEXT UNIQUE NOT NULL, activation_key TEXT
@@ -94,18 +90,6 @@ export class OwnerAuthStore {
   }
 
   get setupCode(): string | undefined { return this.bootstrap }
-
-  beginInitialSetup(): void {
-    if (!this.bootstrap) return
-    this.db.prepare('INSERT OR IGNORE INTO initial_owner_setup (id, deadline) VALUES (1, ?)')
-      .run(this.now() + 10 * 60_000)
-    const row = this.db.prepare('SELECT deadline FROM initial_owner_setup WHERE id = 1').get()
-    this.initialSetupDeadline = Number(row?.deadline ?? 0)
-  }
-
-  get initialSetupOpen(): boolean {
-    return Boolean(this.bootstrap && this.initialSetupDeadline > this.now())
-  }
 
   close(): void { this.db.close() }
 

@@ -518,7 +518,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
 
   function canSetUpWithoutCode(req: IncomingMessage): boolean {
     if (isDirectLocalSetup(req)) return true
-    if (!publicSetupHost || !ownerAuth?.initialSetupOpen || req.headers.host !== publicSetupHost
+    if (!publicSetupHost || !ownerAuth?.setupCode || req.headers.host !== publicSetupHost
       || req.headers['x-forwarded-proto'] !== 'https') return false
     const peer = req.socket.remoteAddress
     return peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1'

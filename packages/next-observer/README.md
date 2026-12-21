@@ -309,10 +309,9 @@ email the owner a free activation key.
 
 ### Provision a public deployment
 
-On first start behind an HTTPS reverse proxy on the same host, the standalone command shows the
-email and password form for ten minutes. Restrict access to the site while creating its first owner.
-If the window expires, use the standard setup code printed on the next launch. A restart does not
-reopen the window. The proxy must preserve the public Host and set `X-Forwarded-Proto: https`.
+Behind an HTTPS reverse proxy on the same host, the standalone command shows the email and
+password form until the first owner is created. Restrict access to the site during setup. The proxy
+must preserve the public Host and set `X-Forwarded-Proto: https`.
 
 Set `OBSERVE_PUBLIC_URL` to the external HTTPS origin before exposing Observer through a reverse
 proxy, even when the collector listens on loopback. With that origin and the ingest key configured,
