@@ -1,4 +1,4 @@
-import type { OwnerAuthStore } from '../auth/owner-store.js'
+import type { OwnerBackend } from '../auth/owner-backend.js'
 import { activationVerifier } from './activation.js'
 import { MAX_ACTIVATION_KEY, RegistrationError, registrationOrigin } from './protocol.js'
 
@@ -9,17 +9,16 @@ export class InstallationRegistration {
   private readonly origin: string
   readonly id: string
 
-  private constructor(private readonly auth: OwnerAuthStore, private readonly verify: Verify, origin: string) {
+  private constructor(private readonly auth: OwnerBackend, private readonly verify: Verify, origin: string, installationId: string) {
     this.origin = origin
-    this.id = auth.installation().id
+    this.id = installationId
   }
 
-  static async connect(auth: OwnerAuthStore, url: string, publicKey: string): Promise<InstallationRegistration> {
+  static async connect(auth: OwnerBackend, url: string, publicKey: string): Promise<InstallationRegistration> {
     const origin = registrationOrigin(url)
     const verify = await activationVerifier(publicKey, origin)
-    const registration = new InstallationRegistration(auth, verify, origin)
-    const { activationKey } = auth.installation()
-    const email = auth.ownerEmail
+    const [{ id, activationKey }, email] = await Promise.all([auth.installation(), auth.ownerEmail])
+    const registration = new InstallationRegistration(auth, verify, origin, id)
     if (activationKey && email) {
       try {
         await verify(activationKey, registration.id, email)
@@ -67,7 +66,7 @@ export class InstallationRegistration {
     }
     const key = value.trim()
     await this.verify(key, this.id, email)
-    this.auth.activateInstallation(key)
+    await this.auth.activateInstallation(key)
     this.activated = true
   }
 }

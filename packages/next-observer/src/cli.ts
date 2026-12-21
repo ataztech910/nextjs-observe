@@ -42,6 +42,10 @@ export const HELP = `Usage:
   next-observer migrate-traces --from <sqlite-file>
       Copy an Observer SQLite trace database to the configured external telemetry database.
 
+  next-observer stage-postgres-state --trace-db <file> --semantic-db <file> --auth-db <file>
+      Copy an offline SQLite application snapshot and its scheduled checks to an empty staging PostgreSQL database.
+      Set OBSERVE_STATE_POSTGRES_URL for the destination. Use --supabase-owner-id for a confirmed Supabase Auth owner.
+
   next-observer registration-server
       Serve free Observer registration requests and email signed activation keys.
 
@@ -740,6 +744,39 @@ export async function run(argv: string[], deps: CliDeps): Promise<number> {
         owner.close()
       }
       deps.log('Owner password updated. Existing sessions were revoked.')
+      return 0
+    }
+    if (argv[0] === 'stage-postgres-state') {
+      const { values } = parseArgs({ args: argv.slice(1), options: {
+        'trace-db': { type: 'string' },
+        'semantic-db': { type: 'string' },
+        'auth-db': { type: 'string' },
+        'checks-file': { type: 'string' },
+        'supabase-owner-id': { type: 'string' },
+      } })
+      const url = deps.env.OBSERVE_STATE_POSTGRES_URL
+      if (!url || !values['trace-db'] || !values['semantic-db'] || !values['auth-db']) {
+        throw new CliError('stage-postgres-state requires OBSERVE_STATE_POSTGRES_URL and three offline SQLite snapshots: --trace-db, --semantic-db and --auth-db.')
+      }
+      const traceDb = resolve(deps.cwd, values['trace-db'])
+      const semanticDb = resolve(deps.cwd, values['semantic-db'])
+      const ownerDb = resolve(deps.cwd, values['auth-db'])
+      const checksFile = values['checks-file'] ? resolve(deps.cwd, values['checks-file']) : traceDb + '.checks.json'
+      const { connectPostgresState } = await import('./database/postgres-state.js')
+      const { importSqliteApplicationState } = await import('./database/import-sqlite-state.js')
+      const pool = await connectPostgresState(url).catch(() => { throw new CliError('Could not open the staging PostgreSQL state database.') })
+      try {
+        const ownerId = values['supabase-owner-id']
+        const counts = await importSqliteApplicationState(pool, { traceDb, semanticDb, ownerDb, checksFile },
+          ownerId ? { provider: 'supabase', userId: ownerId } : { provider: 'local' })
+        deps.log('Staged application records: ' + JSON.stringify(counts))
+        deps.log('The running Observer has not been switched.')
+      } catch (error) {
+        const message = (error as Error).message
+        const safe = message.startsWith('Choose a confirmed Supabase Auth user') || message.startsWith('The destination already contains')
+          || message.startsWith('The SQLite installation needs an owner')
+        throw new CliError(safe ? message : 'Could not stage application state. Verify the SQLite snapshots, Supabase owner ID and database permissions.')
+      } finally { await pool.end() }
       return 0
     }
     if (argv[0] === 'migrate-traces') {

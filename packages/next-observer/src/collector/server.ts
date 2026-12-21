@@ -69,7 +69,7 @@ import type { InstallationRegistration } from '../registration/client.js'
 import { RegistrationError } from '../registration/protocol.js'
 import { SettingsError, type AiSettings } from '../settings/ai.js'
 import type { Env } from '../agents/model.js'
-import type { OwnerAuthStore } from '../auth/owner-store.js'
+import type { OwnerBackend } from '../auth/owner-backend.js'
 import { loopbackHost, OwnerAuthError, ownerCookie, ownerToken, ownerTransport, safeReturnTo } from '../auth/protocol.js'
 import type { NormalizedSpan, StorageAdapter } from './types.js'
 import type { BaseLlm } from '@google/adk'
@@ -89,7 +89,7 @@ export interface CollectorOptions {
    * Password for the UI, the query API and the chat (HTTP Basic Auth, any user name) — what people open in a browser.
    * Ingest keeps its x-api-key, /health stays open for uptime checks.
    */
-  ownerAuth?: OwnerAuthStore
+  ownerAuth?: OwnerBackend
   standaloneOwnerSetup?: boolean
   registration?: InstallationRegistration
   /** Public origin of the cookie-authenticated UI, including scheme and port. */
@@ -558,7 +558,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (!origin || req.headers.origin !== origin) throw new HttpError(403, 'expected same origin')
     if (req.method !== 'POST') throw new HttpError(405, 'expected POST')
     if (pathname === '/api/auth/logout') {
-      ownerAuth.signOut(token)
+      await ownerAuth.signOut(token)
       res.setHeader('Set-Cookie', ownerCookie(undefined, secureOwnerCookie))
       return send(res, 200, { signedIn: false })
     }
@@ -617,7 +617,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (url.pathname === '/api/auth/status' && req.method === 'GET') {
       if (ownerAuth && !ownerRequestOrigin(req)) throw new HttpError(403, 'expected loopback host')
       res.setHeader('Cache-Control', 'no-store')
-      const status = ownerAuth?.status(token)
+      const status = await ownerAuth?.status(token)
       return send(res, 200, status ? {
         enabled: true, ...status,
         ...(status.setupRequired && canSetUpWithoutCode(req) ? { setupWithoutCode: true } : {}),
@@ -631,7 +631,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (ownerAuth && url.pathname !== '/health' && !fromApp && !worker) {
       const origin = ownerRequestOrigin(req)
       if (!origin) throw new HttpError(403, 'expected loopback host')
-      const auth = ownerAuth.status(token)
+      const auth = await ownerAuth.status(token)
       res.setHeader('Cache-Control', 'no-store')
       const redirect = (location: string) => res.writeHead(303, { Location: location, 'Cache-Control': 'no-store' }).end()
       const authPage = auth.setupRequired ? '/setup' : '/login'
