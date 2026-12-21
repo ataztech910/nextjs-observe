@@ -160,12 +160,12 @@ describe('standalone owner setup', () => {
       const origin = h.collectorUrl()!
       expect(opened).toEqual([`${origin}/setup`])
       const status = (headers?: HeadersInit) => fetch(origin + '/api/auth/status', { headers }).then(res => res.json())
-      expect(await status()).toMatchObject({ enabled: true, setupRequired: true, localSetup: true })
+      expect(await status()).toMatchObject({ enabled: true, setupRequired: true, setupWithoutCode: true })
       const forwarded = { 'x-forwarded-host': 'public.example.test' }
-      expect(await status(forwarded)).not.toHaveProperty('localSetup')
+      expect(await status(forwarded)).not.toHaveProperty('setupWithoutCode')
       const setup = (extra: HeadersInit = {}) => fetch(origin + '/api/auth/setup', {
         method: 'POST', headers: { origin, 'content-type': 'application/json', ...extra },
-        body: JSON.stringify({ email: 'owner@example.test', password: 'a long fixture password' }),
+        body: JSON.stringify({ email: 'owner@example.test', password: 'A long fixture password 7' }),
       })
       const rejected = await setup(forwarded)
       expect(rejected.status).toBe(401)
@@ -194,7 +194,7 @@ describe('standalone owner setup', () => {
   it('provisions a public owner with a mounted password file before serving requests', async () => {
     const home = mkdtempSync(join(tmpdir(), 'nxo-provisioned-owner-'))
     const passwordPath = join(home, 'password')
-    writeFileSync(passwordPath, 'a long fixture password\n', { mode: 0o600 })
+    writeFileSync(passwordPath, 'A long fixture password 7\n', { mode: 0o600 })
     const publicUrl = 'https://observer.example.test'
     const h = harness({
       OBSERVE_PUBLIC_URL: publicUrl, OBSERVE_API_KEY: 'test-ingest',
@@ -209,7 +209,7 @@ describe('standalone owner setup', () => {
       expect(page.headers.get('location')).toBe('/login?returnTo=%2F')
       const login = await fetch(origin + '/api/auth/login', {
         method: 'POST', headers: { origin: publicUrl, 'content-type': 'application/json' },
-        body: JSON.stringify({ email: 'owner@example.test', password: 'a long fixture password' }),
+        body: JSON.stringify({ email: 'owner@example.test', password: 'A long fixture password 7' }),
       })
       expect(login.status).toBe(200)
       expect(login.headers.get('set-cookie')).toContain('Secure')
@@ -249,7 +249,7 @@ describe('run collector with --trace-db', () => {
     expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/)
     const owner = await fetch(`${origin}/api/auth/setup`, { method: 'POST',
       headers: { 'content-type': 'application/json', origin },
-      body: JSON.stringify({ code, email: 'owner@example.test', password: 'a long fixture password' }) })
+      body: JSON.stringify({ code, email: 'owner@example.test', password: 'A long fixture password 7' }) })
     expect(owner.status).toBe(200)
     const cookie = owner.headers.get('set-cookie')!.split(';')[0]
     const board = await fetch(`${origin}/api/boards`, { method: 'POST', headers: { 'content-type': 'application/json', origin, cookie }, body: JSON.stringify({ title: 'Kept board' }) })

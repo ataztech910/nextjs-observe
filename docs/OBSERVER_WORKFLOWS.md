@@ -1,10 +1,70 @@
 # Observer workflows
 
-These screenshots use the built-in shop demo and local sample data. To explore the demo without connecting
-a live application, start the collector with two scratch SQLite files.
+## Start Observer and create the owner
+
+Run `npx next-observer` to start the standalone application. On an interactive local start it opens
+the setup form in your browser. You can also visit `http://127.0.0.1:4318`. The app stores its
+local data under `~/.next-observer` by default. Set `OBSERVE_DATA_DIR` to choose another location.
+
+1. Enter your email and choose a password with at least twelve characters, an uppercase letter
+   and a number. The rules update as you type. The color bar estimates strength on your device.
+   Use the eye button to show or hide what you entered.
+2. Select **Create owner**. This account is used for later sign-ins.
+
+![Owner creation with password rules, a strength meter and the show password button](screenshots/observer-owner-setup.png)
+
+### Run on an HTTPS server
+
+Set `OBSERVE_PUBLIC_URL` to the external HTTPS origin and set `OBSERVE_API_KEY` for telemetry.
+For `next-observer start` behind a reverse proxy on the same host, preserve the public Host and
+set `X-Forwarded-Proto: https`. Open the HTTPS address and complete the same owner form. Access
+to the site is best kept private until the owner is created. For a service started directly with
+`collector`, the one-time setup link appears in the startup output. The link opens the owner form
+and is valid until the owner is created or the service restarts.
+
+### Activate a free installation
+
+1. On **Activate your free copy**, select **Send me a free key**.
+2. In the email, select **Copy activation key**. On the browser page, select **Copy key**. You can
+   also select and copy the key shown in the email.
+3. Return to the Observer tab, paste into **Activation key**, and select **Activate**.
+
+![Observer's activation screen after requesting a free key](screenshots/observer-activation.png)
+
+![Example of the branded Observer activation email with the copy link](screenshots/observer-activation-email.png)
+
+![Browser copy page after copying a sample activation key](screenshots/observer-copy-activation-key.png)
+
+Standalone Observer uses the hosted issuer by default. The key is bound to the installation and
+owner email. Activation and subsequent sign-ins verify the saved key locally. A configured
+self-hosted issuer can send its own plain-text activation message.
+
+## Choose a telemetry backend
+
+| Configuration | Traces | Metrics |
+| --- | --- | --- |
+| Local standalone defaults | SQLite | In memory |
+| `OBSERVE_POSTGRES_URL` | PostgreSQL, including Supabase Postgres | PostgreSQL |
+| `OBSERVE_CLICKHOUSE_URL` | ClickHouse | ClickHouse |
+
+Use one external telemetry backend per instance. Supabase can use the Session pooler on an IPv4-only
+host. Use TLS with certificate verification, and keep the connection URL in the service's secret
+environment. [PostgreSQL setup](../packages/next-observer/README.md#use-your-own-postgresql)
+and [ClickHouse setup](../packages/next-observer/README.md#use-your-own-clickhouse) cover retention
+and migration from a SQLite trace snapshot.
+
+Owner accounts, sign-in sessions and activation remain in the owner SQLite file. Boards and their
+chat history use the trace SQLite path, synthetic test configuration uses that path's sidecar file,
+and recorded sessions, goals, feedback and tasks use the semantic SQLite file. The external
+telemetry backends leave those paths in use. Supabase Auth is not currently an Observer login provider.
+
+## Try the workflows with sample data
+
+The following screenshots use the built-in shop demo and local sample data. To explore them without
+connecting a live application, start the collector with two scratch SQLite files.
 
 ```bash
-npx next-observer@0.3.60 collector --demo \
+npx next-observer collector --demo \
   --trace-db ./observer-demo-traces.sqlite \
   --semantic-db ./observer-demo-sessions.sqlite
 ```
@@ -23,7 +83,8 @@ compare the selected period with the preceding one.
 
 A session is a recorded visit. A unique browser is counted by browser ID, so a returning browser can
 have several sessions. Sessions missing a browser ID still count as sessions. The browser remembers the
-selected application across Overview, Goals and Semantic, and a shared link can specify its own application.
+selected application across Overview, Goals and Semantic, and a shared link can specify its own application. Different sites can report to the same Observer with distinct application IDs. Use those IDs
+when filtering recorded traffic or building a comparison board.
 
 ![Overview with the date picker, recorded sessions, unique browsers and the activity chart](screenshots/observer-recorded-traffic.png)
 
@@ -63,7 +124,8 @@ of the cause. The report needs checkpoints with trace IDs and matching spans wit
 
 Use the blue board chat to request live charts, goal numbers, funnel steps or trace comparisons. For example,
 ask for a seven-day view of paid conversion and checkout errors. Ask for recommendations without editing if
-you want a text reply first.
+you want a text reply first. To compare applications, name both in the request and use the same time window
+and metric. The board can render each application's goal in its own block.
 
 Use the pencil beside the title to rename a board. On desktop choose **Edit layout** and drag a block by its
 grip, or select a block and resize it from the bottom-right handle. Neighbors move when a block needs space.

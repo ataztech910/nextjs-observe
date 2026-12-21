@@ -71,8 +71,7 @@ systemctl is-active observer-playwright.socket
 ## Start the collector
 
 Use these settings in the existing Observer service environment. On a new installation, save them
-in `/etc/next-observer/env` with file mode `0600` and root ownership. Replace the example URL, ingest key
-and UI password before starting. The ingest key is the key used by the application that sends telemetry.
+in `/etc/next-observer/env` with file mode `0600` and root ownership. Replace the example URLs and ingest key before starting. The ingest key is the key used by the application that sends telemetry.
 
 ```bash
 sudo install -d -m 0755 /etc/next-observer
@@ -86,7 +85,8 @@ OBSERVE_HOST=127.0.0.1
 OBSERVE_PORT=4318
 OBSERVE_APP_URL=https://shop.example.com
 OBSERVE_API_KEY=replace-with-ingest-key
-OBSERVE_UI_PASSWORD=replace-with-ui-password
+OBSERVE_PUBLIC_URL=https://observer.example.com
+OBSERVE_DATA_DIR=/var/lib/next-observer
 OBSERVE_PLAYWRIGHT_RUNNER_SOCKET=/run/observer-playwright.sock
 ```
 
@@ -105,7 +105,7 @@ User=observer
 WorkingDirectory=/opt/next-observer/app
 EnvironmentFile=/etc/next-observer/env
 StateDirectory=next-observer
-ExecStart=/usr/bin/node /opt/next-observer/app/node_modules/next-observer/dist/bin.js collector --trace-db /var/lib/next-observer/traces.sqlite --semantic-db /var/lib/next-observer/semantic.sqlite
+ExecStart=/usr/bin/node /opt/next-observer/app/node_modules/next-observer/dist/bin.js start --trace-db /var/lib/next-observer/traces.sqlite --semantic-db /var/lib/next-observer/semantic.sqlite
 Restart=on-failure
 
 [Install]
@@ -119,7 +119,9 @@ curl -fsS http://127.0.0.1:4318/health
 ```
 
 For an existing service, use `sudo systemctl restart next-observer.service` to apply the environment change.
-The sample binds to loopback. Use a reverse proxy with HTTPS to reach it from another host. Configure
+The sample binds to loopback. Use a same-host reverse proxy with HTTPS, the public Host header,
+and `X-Forwarded-Proto: https`. [Create the owner and activate Observer](OBSERVER_WORKFLOWS.md#start-observer-and-create-the-owner)
+before managing tests. Configure
 the monitored application's `OBSERVE_ENDPOINT` with the reachable collector URL and its `OBSERVE_API_KEY`
 with the same ingest key. Run `npx next-observer init` in the Next.js project if instrumentation is still
 needed. For browser proxy rewrites, deploy the application with the endpoint set at build time.
