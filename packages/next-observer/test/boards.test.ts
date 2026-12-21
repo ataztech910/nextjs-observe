@@ -110,6 +110,27 @@ describe.each(stores)('%s board store', (_name, make) => {
     expect(boards.change(id, resize, second.version).board).toEqual(second)
   })
 
+  it('accepts a complete, nonoverlapping layout and rejects missing, duplicate or overlapping blocks', () => {
+    const boards = new Boards(make())
+    const { id } = boards.create({ title: 'Board' })
+    const { board, added: [left, right] } = boards.change(id, { action: 'add', blocks: [
+      { title: 'Left', source: operation, layout: { x: 0, y: 0, w: 4, h: 2 } },
+      { title: 'Right', source: operation, layout: { x: 4, y: 0, w: 4, h: 2 } },
+    ] })
+    const positions = [
+      { id: left, layout: { x: 4, y: 0, w: 4, h: 2 } },
+      { id: right, layout: { x: 0, y: 0, w: 4, h: 2 } },
+    ]
+    const save = (next = positions, version = board.version) => boards.change(id, { action: 'set_layout', positions: next }, version).board
+    expect(() => save([positions[0]])).toThrow('each existing block')
+    expect(() => save([positions[0], positions[0]])).toThrow('each existing block')
+    expect(() => save([positions[0], { ...positions[1], layout: positions[0].layout }])).toThrow('cannot overlap')
+    const saved = save()
+    expect(saved.version).toBe(board.version + 1)
+    expect(saved.blocks).toEqual(board.blocks.map((block, index) => ({ ...block, layout: positions[index].layout })))
+    expect(() => save()).toThrow('the board changed')
+  })
+
   it('refuses a change made on an older version, a block that is not there, and a new id', () => {
     const boards = new Boards(make())
     const board = boards.create({ title: 'B' })

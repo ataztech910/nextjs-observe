@@ -2,13 +2,15 @@
 // Every saved board is also kept as a version, so a change can be taken back (the Undo of a later stage).
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { arrangeLayout } from './layout.js'
-import { BoardError, DEFAULT_THEME, layoutSchema, makeBlock, themeSchema, validBlock, validBoard, type Board, type Block } from './spec.js'
+import type { SessionGoalSource } from './session-goal.js'
+import { arrangeLayout, overlaps, sameLayout } from './layout.js'
+import { BoardError, DEFAULT_THEME, MAX_BLOCKS, layoutSchema, makeBlock, themeSchema, validBlock, validBoard, type Board, type Block } from './spec.js'
 
 /** One line of a board's chat: what the person asked, or what the builder answered (with the board version it left). */
 export interface BoardMessage {
   role: 'user' | 'assistant'
   text: string
+  goalSource?: SessionGoalSource
   atMs: number
   /** The board's version after this message — an answer that changed the board names the version it made. */
   version?: number
@@ -115,6 +117,7 @@ function blockId(board: Board): string {
 export const boardAction = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('rename'), title: z.string(), description: z.string().optional() }),
   z.strictObject({ action: z.literal('add'), blocks: z.array(z.unknown()).min(1).max(24) }),
+  z.strictObject({ action: z.literal('set_layout'), positions: z.array(z.strictObject({ id: z.string(), layout: layoutSchema })).max(MAX_BLOCKS) }),
   z.strictObject({ action: z.literal('layout'), id: z.string(), layout: layoutSchema }),
   z.strictObject({ action: z.literal('update'), id: z.string(), patch: z.record(z.string(), z.unknown()) }),
   z.strictObject({ action: z.literal('remove'), ids: z.array(z.string()).min(1) }),
@@ -207,6 +210,19 @@ export class Boards {
           added.push(block.id)
         }
         break
+      case 'set_layout': {
+        const layouts = new Map(action.positions.map(({ id, layout }) => [id, layout]))
+        if (layouts.size !== action.positions.length || layouts.size !== blocks.length || blocks.some(({ id }) => !layouts.has(id))) {
+          throw new BoardError(400, 'Layout must contain each existing block exactly once.')
+        }
+        const positions = action.positions.map(({ layout }) => layout)
+        if (positions.some((layout, i) => positions.slice(i + 1).some((other) => overlaps(layout, other)))) {
+          throw new BoardError(400, 'Blocks cannot overlap.')
+        }
+        if (blocks.every((block) => sameLayout(block.layout, layouts.get(block.id)!))) return { board: current, added }
+        blocks = blocks.map((block) => ({ ...block, layout: layouts.get(block.id)! }))
+        break
+      }
       case 'layout': {
         if (!blocks.some((block) => block.id === action.id)) throw new BoardError(404, `no block ${action.id} on this board`)
         const layouts = arrangeLayout(blocks, action.id, action.layout)
