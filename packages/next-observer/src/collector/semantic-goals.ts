@@ -3,9 +3,11 @@
 // counterpart of `reachGoal`) — so it applies to the sessions recorded before it existed too. All counting is code over
 // the stored checkpoints; nothing here asks a model.
 import { randomBytes } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { CaptureError } from './run-manifest.js'
+import { goalSignalColumns, PROMPT_SENT, REPORT_RENDERED } from './semantic-goal-signals.js'
 
 export const MAX_GOALS = 200
 export const MAX_CONDITIONS = 10
@@ -233,7 +235,20 @@ export class SemanticGoals {
   }
 
   create(input: unknown): Goal {
+    return this.insert(parse(input))
+  }
+
+  /** Reuse a matching active definition when a board asks to track a goal. */
+  findOrCreate(input: unknown): { goal: Goal; created: boolean } {
     const parsed = parse(input)
+    const { name: _name, ...definition } = parsed
+    const existing = this.list(parsed.app).find(({ id, version, createdAt, updatedAt, archived, name, ...candidate }) =>
+      isDeepStrictEqual(candidate, definition))
+    if (existing) return { goal: existing, created: false }
+    return { goal: this.insert(parsed), created: true }
+  }
+
+  private insert(parsed: GoalInput): Goal {
     if (this.list(parsed.app, true).length >= MAX_GOALS) throw new CaptureError(409, `an application has at most ${MAX_GOALS} goals`)
     const nowMs = this.now()
     const goal: Goal = { ...parsed, id: randomBytes(8).toString('hex'), version: 1, createdAt: nowMs, updatedAt: nowMs }
@@ -281,20 +296,32 @@ export class SemanticGoals {
       SELECT c.session, started.start, c.timestamp, browser.browser, json_extract(c.body, '$.appVersion') AS version,
         json_extract(c.body, '$.reason') AS reason, json_extract(c.body, '$.state.route') AS route,
         json_extract(c.body, '$.action.type') AS action, json_extract(c.body, '$.action.payload') AS payload,
-        json_extract(c.body, '$.traceId') AS traceId
+        json_extract(c.body, '$.traceId') AS traceId, ${goalSignalColumns}
       FROM semantic_checkpoints c JOIN started USING (session)
       LEFT JOIN semantic_session_browsers browser ON browser.app = c.app AND browser.session = c.session
       WHERE c.app = ? AND NOT EXISTS (SELECT 1 FROM semantic_session_sources origin WHERE origin.app = c.app AND origin.session = c.session)
       ORDER BY c.session, c.seq`).all(app, fromMs, toMs, app)
     const sessions: SessionEvents[] = []
+    const renderedReports = new Set<string>()
     for (const row of rows) {
       let current = sessions.at(-1)
       if (current?.session !== row.session) {
         current = { session: row.session as string, startMs: row.start as number, browser: (row.browser as string | null) ?? null, version: (row.version as string | null) ?? null, events: [] }
         sessions.push(current)
+        renderedReports.clear()
       }
       const payload = typeof row.payload === 'string' ? safeJson(row.payload) : row.payload
-      current.events.push({ timestamp: row.timestamp as number, pageView: row.reason === 'initial' || row.reason === 'navigation', route: row.route as string, action: (row.action as string | null) ?? null, payload, traceId: typeof row.traceId === 'string' ? row.traceId : null })
+      const event = { timestamp: row.timestamp as number, pageView: row.reason === 'initial' || row.reason === 'navigation', route: row.route as string, action: (row.action as string | null) ?? null, payload, traceId: typeof row.traceId === 'string' ? row.traceId : null }
+      current.events.push(event)
+      if (row.promptSent && event.action !== PROMPT_SENT) {
+        current.events.push({ ...event, pageView: false, action: PROMPT_SENT, payload: null })
+      }
+      if (typeof row.renderedReport === 'string' && !renderedReports.has(row.renderedReport)) {
+        renderedReports.add(row.renderedReport)
+        if (event.action !== REPORT_RENDERED) {
+          current.events.push({ ...event, pageView: false, action: REPORT_RENDERED, payload: null })
+        }
+      }
     }
     return sessions
   }

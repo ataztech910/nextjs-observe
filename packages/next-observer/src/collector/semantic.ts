@@ -3,6 +3,8 @@ import { checkpoint, type SemanticCheckpoint, type SemanticSession, type Semanti
 import { SemanticTaskJobs } from './semantic-task-jobs.js'
 import { SemanticFeedbackStore } from './semantic-feedback.js'
 import { SemanticGoals } from './semantic-goals.js'
+import { goalSignalColumns, PROMPT_SENT, REPORT_RENDERED } from './semantic-goal-signals.js'
+import type { SessionGoalSource } from '../boards/session-goal.js'
 import type { RecordedTraffic, RecordedVisits, RecordedVisitsBucket } from './overview.js'
 import { CaptureError } from './run-manifest.js'
 
@@ -273,6 +275,36 @@ export class SemanticStore {
       ...row, ...(traceId ? { traceId } : {}), ...(incomplete ? { incomplete: true } : {}),
       ...(summary === null ? {} : { summary }), ...(expected ? { expected } : {}),
     })) as SemanticActivity[]
+  }
+
+  /** Only countable routes and event identifiers are sent to the board model. */
+  goalEvidence({ app, session, checkpoint }: SessionGoalSource) {
+    const select = `SELECT c.id, c.seq, json_extract(c.body, '$.reason') AS reason,
+      json_extract(c.body, '$.state.route') AS route, json_extract(c.body, '$.action.type') AS action,
+      ${goalSignalColumns} FROM semantic_checkpoints c WHERE c.app = ? AND c.session = ?`
+    const recent = this.db.prepare(`${select} ORDER BY c.seq DESC LIMIT 100`).all(app, session)
+    const earlier = recent.length === 100
+      ? this.db.prepare(`${select} ORDER BY c.seq LIMIT 40`).all(app, session).filter((row) => Number(row.seq) < Number(recent.at(-1)?.seq))
+      : []
+    const focus = checkpoint ? this.db.prepare(`${select} AND c.id = ?`).get(app, session, checkpoint) : undefined
+    if (recent.length === 0 || (checkpoint && !focus)) return undefined
+    const signal = (row: typeof recent[number]) => ({
+      checkpoint: String(row.id),
+      sequence: Number(row.seq),
+      route: String(row.route).split('?')[0],
+      pageView: row.reason === 'initial' || row.reason === 'navigation',
+      events: [...new Set([row.action, row.promptSent ? PROMPT_SENT : null, row.renderedReport ? REPORT_RENDERED : null]
+        .filter((name): name is string => typeof name === 'string'))],
+    })
+    const seen = new Set<string>()
+    const candidates = [...earlier, ...recent.reverse()].map(signal).filter(({ pageView, route, events }) => {
+      if (!pageView && !events.length) return false
+      const key = JSON.stringify([pageView, route, events])
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    return { selected: focus && signal(focus), candidates: candidates.slice(0, 40), limited: recent.length === 100 || candidates.length > 40 }
   }
 
   timeline(app: string, session: string, offset: number): SemanticSummary[] {

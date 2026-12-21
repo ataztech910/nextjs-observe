@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { X } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { api, type Block, type BlockData, type Board } from '@/api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -15,7 +16,7 @@ const pct = (n: number | null) => (n === null ? '—' : `${Math.round(n * 1000) 
 const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 /** One block: asks the observer for its data on the block's own interval and draws it as its view says. */
-export function BlockView({ board, block, onRemove }: { board: Board; block: Block; onRemove?: () => void }) {
+export function BlockView({ board, block, onRemove, editorHandle }: { board: Board; block: Block; onRemove?: () => void; editorHandle?: ReactNode }) {
   const answer = useQuery({
     queryKey: ['board-block', board.id, block.id, JSON.stringify(block.source)],
     queryFn: () => api.blockData(board.id, block.id),
@@ -34,9 +35,11 @@ export function BlockView({ board, block, onRemove }: { board: Board; block: Blo
         'group flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-card p-3 md:[grid-column:var(--col)] md:[grid-row:var(--row)]',
         accent?.border,
         highlight && 'bg-muted/60 ring-1 ring-inset ring-current/10',
+        editorHandle && 'h-full',
       )}
     >
       <header className="mb-2 flex items-start gap-2">
+        {editorHandle}
         {/* The title grows one step at most: a big number is the point of a big block, not a big caption. */}
         <h2 className={cn('min-w-0 flex-1 truncate font-medium', textSize(size === 'XL' ? 'L' : size))} title={block.title}>{block.title}</h2>
         {answer.data && <span className="font-mono text-[0.7rem] text-muted-foreground" title="last updated">{time(answer.data.fetchedAtMs)}</span>}

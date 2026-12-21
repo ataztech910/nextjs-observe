@@ -2,6 +2,7 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Activity, ArrowRight, Bot, ChevronDown, CircleAlert, LayoutGrid, LoaderCircle, MessageSquare, MessageSquarePlus, MousePointerClick, Play } from 'lucide-react'
 import { useState } from 'react'
+import { SessionToBoard } from '@/components/boards/session-to-board'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Timeline, TimelineItem } from '@/components/ui/timeline'
@@ -25,11 +26,11 @@ const labels = {
 type Tab = 'timeline' | 'conversation' | 'details'
 const tabs = { timeline: 'Timeline', conversation: 'Conversation', details: 'Details' } as const
 
-export function SemanticSessionView({ app, sessionId, summary, replayOrigin }: {
-  app: string; sessionId: string; summary?: SemanticSessionSummary; replayOrigin?: string
+export function SemanticSessionView({ app, sessionId, summary, replayOrigin, initialCheckpoint }: {
+  app: string; sessionId: string; summary?: SemanticSessionSummary; replayOrigin?: string; initialCheckpoint?: string
 }) {
-  const [tab, setTab] = useState<Tab>('timeline')
-  const [checkpointId, setCheckpointId] = useState<string>()
+  const [tab, setTab] = useState<Tab>(initialCheckpoint ? 'details' : 'timeline')
+  const [checkpointId, setCheckpointId] = useState<string | undefined>(initialCheckpoint)
   const key = `${app}/${sessionId}`
   const base = `sessions/${key}`
   const summaryQuery = useQuery({
@@ -76,7 +77,10 @@ export function SemanticSessionView({ app, sessionId, summary, replayOrigin }: {
           <h2 className="break-words text-lg font-semibold">{session?.firstPrompt?.trim() || session?.firstRoute || 'Recorded session'}</h2>
           <p className="text-sm text-muted-foreground">{app}{session && ` · ${session.count} ${session.count === 1 ? 'checkpoint' : 'checkpoints'}`}</p>
         </div>
-        {target && <Button asChild size="sm"><a href={target}><Play aria-hidden />{checkpointId ? 'Replay from here' : 'Replay latest state'}</a></Button>}
+        <div className="flex flex-wrap gap-2">
+          {session && <SessionToBoard source={{ app, session: sessionId }} />}
+          {target && <Button asChild size="sm"><a href={target}><Play aria-hidden />{checkpointId ? 'Replay from here' : 'Replay latest state'}</a></Button>}
+        </div>
       </header>
       <nav aria-label="Session details" className="flex flex-wrap gap-1 border-b p-2 sm:px-4">
         {(Object.keys(tabs) as Tab[]).map((value) => <Button key={value} type="button" size="sm"
@@ -113,7 +117,8 @@ export function SemanticSessionView({ app, sessionId, summary, replayOrigin }: {
                 <div id={previewId} hidden={!expanded}>
                   {expanded && <EventPreview event={event} data={checkpoint.data} loading={checkpoint.isLoading}
                     error={checkpoint.error?.message} replayUrl={target} openDetails={() => setTab('details')}
-                    openConversation={() => setTab('conversation')} />}
+                    openConversation={() => setTab('conversation')}
+                    goalAction={<SessionToBoard source={{ app, session: sessionId, checkpoint: event.id }} />} />}
                 </div>
               </div>
             </TimelineItem>
@@ -127,13 +132,14 @@ export function SemanticSessionView({ app, sessionId, summary, replayOrigin }: {
       </>}
       {tab === 'details' && <>
         {checkpoint.isLoading && <p role="status" className="text-sm text-muted-foreground">Loading checkpoint…</p>}
-        {checkpoint.data && <CheckpointDetails data={checkpoint.data} endpoint={`/api/semantic/${base}/checkpoints/${checkpoint.data.id}`} />}
+        {checkpoint.data && <CheckpointDetails data={checkpoint.data} endpoint={`/api/semantic/${base}/checkpoints/${checkpoint.data.id}`}
+          goalAction={<SessionToBoard source={{ app, session: sessionId, checkpoint: checkpoint.data.id }} />} />}
       </>}
     </div>
   </Card>
 }
 
-function EventPreview({ event, data, loading, error, replayUrl, openDetails, openConversation }: {
+function EventPreview({ event, data, loading, error, replayUrl, openDetails, openConversation, goalAction }: {
   event: SemanticActivity
   data?: SemanticCheckpoint
   loading: boolean
@@ -141,6 +147,7 @@ function EventPreview({ event, data, loading, error, replayUrl, openDetails, ope
   replayUrl?: string
   openDetails: () => void
   openConversation: () => void
+  goalAction: React.ReactNode
 }) {
   const interaction = data?.interaction
   const text = interaction?.response ?? interaction?.prompt ?? event.summary
@@ -162,6 +169,7 @@ function EventPreview({ event, data, loading, error, replayUrl, openDetails, ope
     </div>}
     <div className="flex flex-wrap gap-2">
       {replayUrl && <Button asChild size="sm"><a href={replayUrl}><Play aria-hidden /> Replay this event</a></Button>}
+      {goalAction}
       <Button type="button" variant="outline" size="sm" onClick={openDetails}>Open details</Button>
       {interaction && <Button type="button" variant="ghost" size="sm" onClick={openConversation}>Open conversation</Button>}
     </div>
@@ -198,7 +206,7 @@ function Conversation({ entries, onCheckpoint }: { entries: SemanticTurn[]; onCh
   </ol>
 }
 
-function CheckpointDetails({ data, endpoint }: { data: SemanticCheckpoint; endpoint: string }) {
+function CheckpointDetails({ data, endpoint, goalAction }: { data: SemanticCheckpoint; endpoint: string; goalAction: React.ReactNode }) {
   return <div className="min-w-0 space-y-3">
     <div>
       <h3 className="break-all font-mono text-sm font-medium">{data.state.route}</h3>
@@ -206,6 +214,7 @@ function CheckpointDetails({ data, endpoint }: { data: SemanticCheckpoint; endpo
     </div>
     {data.incomplete && <p role="status" className="text-sm text-warning">Some application data is missing from this capture.</p>}
     <div className="flex flex-wrap gap-4 text-sm">
+      {goalAction}
       {data.traceId && <Link to="/traces/$traceId" params={{ traceId: data.traceId }} className="underline underline-offset-4">Open trace</Link>}
       <a href={endpoint} download={`checkpoint-${data.id}.json`} className="underline underline-offset-4">Export fixture</a>
     </div>
