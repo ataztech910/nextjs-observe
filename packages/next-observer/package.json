@@ -1,6 +1,6 @@
 {
   "name": "next-observer",
-  "version": "0.3.54",
+  "version": "0.3.70",
   "description": "The observer for Next.js: a server with a UI and AI agents that receives your app's OpenTelemetry traces, shows them and investigates them. Run with npx next-observer dev. The APM agent that goes into the app is next-observe.",
   "keywords": [
     "nextjs",
@@ -46,7 +46,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "playwright-runner"
   ],
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json && npm --prefix ui run build",
@@ -57,10 +58,15 @@
     "prepublishOnly": "npm test && npm run build"
   },
   "dependencies": {
+    "@clickhouse/client": "1.26.0",
     "@google/adk": "^2.1.0",
     "@google/genai": "^2.24.0",
     "@kitana-sdk/adk": "^0.1.11",
     "@kitana-sdk/core": "^0.1.8",
+    "croner": "11.2.0",
+    "jose": "6.3.1",
+    "nodemailer": "10.6.8",
+    "pg": "8.23.1",
     "zod": "^4.6.5"
   },
   "devDependencies": {
@@ -70,6 +76,8 @@
     "@opentelemetry/resources": "^2.11.0",
     "@opentelemetry/sdk-trace-base": "^2.11.0",
     "@types/node": "^26.6.3",
+    "@types/nodemailer": "8.0.2",
+    "@types/pg": "8.23.1",
     "typescript": "^7.0.2",
     "vitest": "^5.0.2"
   }

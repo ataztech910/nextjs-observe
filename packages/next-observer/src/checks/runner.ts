@@ -1,5 +1,6 @@
 // Runs the checks from observe.checks.ts on their timers and keeps the latest results. Each request carries a trace
 // id of its own (traceparent), so a result links to the trace the app recorded for exactly that request.
+import { startCheckCron } from './schedule.js'
 import { randomBytes } from 'node:crypto'
 import { runPlaywrightCheck, spawnPlaywright, type SpawnPlaywright } from './playwright.js'
 import type { Check } from './spec.js'
@@ -88,7 +89,7 @@ const STARTING = Symbol('starting')
 
 export class CheckRunner {
   readonly baseUrl: string
-  private readonly checks: Check[]
+  private checks: Check[]
   private readonly fetch: typeof fetch
   private readonly now: () => number
   private readonly elapsed: () => number
@@ -103,7 +104,7 @@ export class CheckRunner {
   private readonly traces = new Map<string, string>()
   private running = new Set<string>()
   private inFlight = new Set<AbortController>()
-  private timers: ReturnType<typeof setTimeout>[] = []
+  private readonly schedules = new Map<string, { cancel: () => void; nextRunMs?: () => number | undefined }>()
   /** Changes on every start()/stop(): a run from an earlier one must not report into this one. */
   private generation = 0
   /** On the `elapsed` clock: a wall clock stepping back would keep the grace time open for ever. */
@@ -132,6 +133,10 @@ export class CheckRunner {
     this.firstDelayMs = options.firstDelayMs ?? 3000
     this.startupGraceMs = options.startupGraceMs ?? 60_000
     this.startupRetryMs = options.startupRetryMs ?? 5000
+  }
+
+  isActive(name?: string): boolean {
+    return this.checks.some((check) => !check.paused && (name === undefined || check.name === name))
   }
 
   /** Was this trace started by one of our own requests? Their spans are not real traffic. */
@@ -175,7 +180,7 @@ export class CheckRunner {
     const failures = result.ok ? 0 : (this.streak.get(check.name) ?? 0) + 1
     this.streak.set(check.name, failures)
     try {
-      this.options.onResult?.(check, result, failures)
+      if (this.isActive(check.name)) this.options.onResult?.(check, result, failures)
     } catch {
       // A listener's problem must not stop the checks.
     }
@@ -318,6 +323,7 @@ export class CheckRunner {
   runNow(name: string): CheckRunStart {
     const check = this.checks.find((c) => c.name === name)
     if (!check) return { started: false, reason: `no check named "${name}"` }
+    if (check.paused) return { started: false, reason: 'this check is paused' }
     if (this.running.has(name)) return { started: false, reason: 'a run of this check is going on' }
     if (this.browserQueue.some((q) => q.name === name)) return { started: false, reason: 'it is already waiting for the browser' }
     const running = this.running
@@ -339,51 +345,82 @@ export class CheckRunner {
     this.stop()
     this.startedAt = this.elapsed()
     this.appAnswered = false
-    const generation = this.generation
-    // This start's own set: a run left over from an earlier start must not hold back the first tick of this one.
-    const running = this.running
-    for (const check of this.checks) {
-      let retryPending = false
-      const tick = () => {
-        if (running.has(check.name)) return
-        // Waits for the browser; a check already waiting keeps its one place instead of taking another.
-        if (check.playwright && this.browserBusy) {
-          if (!this.browserQueue.some((q) => q.name === check.name)) this.browserQueue.push({ name: check.name, run: tick })
-          return
-        }
-        running.add(check.name)
-        void this.attempt(check, true)
-          .then((result) => {
-            // The app is not up yet: do not make a check with a long interval wait a whole interval for its first
-            // result. One retry at a time — the interval's own ticks must not each start a chain of them.
-            if (result !== STARTING || generation !== this.generation || retryPending) return
-            retryPending = true
-            const retry = setTimeout(() => {
-              retryPending = false
-              tick()
-            }, this.startupRetryMs)
-            retry.unref?.()
-            this.timers.push(retry)
-          })
-          .finally(() => running.delete(check.name))
+    for (const check of this.checks) this.schedule(check)
+  }
+
+  /** Change only the affected timers. In-flight runs can finish, and other checks keep their history. */
+  replaceChecks(next: Check[]): void {
+    const unchanged = new Map(this.checks.map((check) => [check.name, check]))
+    const old = this.checks
+    this.checks = next.map((check) => {
+      const current = unchanged.get(check.name)
+      return current && JSON.stringify(check) === JSON.stringify(current) ? current : check
+    })
+    for (const check of old) {
+      if (this.checks.includes(check)) continue
+      this.schedules.get(check.name)?.cancel()
+      this.schedules.delete(check.name)
+      this.browserQueue = this.browserQueue.filter((entry) => entry.name !== check.name)
+    }
+    if (this.startedAt !== null) {
+      for (const check of this.checks) {
+        if (!this.schedules.has(check.name)) this.schedule(check)
       }
-      const first = setTimeout(() => {
+    }
+  }
+
+  private schedule(check: Check) {
+    if (check.paused) return
+    const generation = this.generation
+    const running = this.running
+    let cancelled = false
+    let retry: ReturnType<typeof setTimeout> | undefined
+    let first: ReturnType<typeof setTimeout> | undefined
+    let every: ReturnType<typeof setInterval> | undefined
+    const tick = () => {
+      if (cancelled || running.has(check.name)) return
+      if (check.playwright && this.browserBusy) {
+        if (!this.browserQueue.some((q) => q.name === check.name)) this.browserQueue.push({ name: check.name, run: tick })
+        return
+      }
+      running.add(check.name)
+      void this.attempt(check, true)
+        .then((result) => {
+          if (result !== STARTING || generation !== this.generation || cancelled || retry !== undefined) return
+          retry = setTimeout(() => {
+            retry = undefined
+            tick()
+          }, this.startupRetryMs)
+          retry.unref?.()
+        })
+        .finally(() => running.delete(check.name))
+    }
+    const job = check.cron ? startCheckCron(check.cron, tick) : undefined
+    if (!job) {
+      first = setTimeout(() => {
         tick()
-        const every = setInterval(tick, check.everyMs)
+        every = setInterval(tick, check.everyMs)
         every.unref?.()
-        this.timers.push(every)
       }, Math.min(this.firstDelayMs, check.everyMs))
       first.unref?.()
-      this.timers.push(first)
     }
+    this.schedules.set(check.name, {
+      cancel: () => {
+        cancelled = true
+        job?.stop()
+        clearTimeout(first)
+        clearTimeout(retry)
+        clearInterval(every)
+      },
+      ...(job ? { nextRunMs: () => job.nextRun()?.getTime() } : {}),
+    })
   }
 
   /** Stops the timers and drops the requests on their way: nothing is recorded or reported after this. */
   stop(): void {
     this.generation++
-    // clearTimeout also clears an interval.
-    for (const timer of this.timers) clearTimeout(timer)
-    this.timers = []
+    for (const schedule of this.schedules.values()) schedule.cancel()
+    this.schedules.clear()
     for (const controller of this.inFlight) controller.abort()
     this.inFlight = new Set()
     this.running = new Set()
@@ -395,8 +432,10 @@ export class CheckRunner {
     return this.checks.map((check) => {
       const history = this.results.get(check.name) ?? []
       const last = history.at(-1)
+      const nextRunMs = this.schedules.get(check.name)?.nextRunMs?.()
       return {
         name: check.name, method: check.method, url: this.urlOf(check), everySeconds: check.everyMs / 1000, expect: check.expect, failures: this.streak.get(check.name) ?? 0,
+        ...(check.paused ? { paused: true } : {}), ...(check.cron ? { cron: check.cron } : {}), ...(nextRunMs !== undefined ? { nextRunMs } : {}),
         ...(last ? { last } : {}), history: [...history],
         ...(check.playwright ? { playwright: check.playwright } : {}), ...(this.running.has(check.name) ? { running: true as const } : {}),
         ...(this.browserQueue.some((q) => q.name === check.name) ? { queued: true as const } : {}),

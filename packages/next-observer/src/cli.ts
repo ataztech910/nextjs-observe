@@ -1,24 +1,35 @@
 // `next-observer` CLI — the observer for apps instrumented with next-observe. Pure logic lives here; bin.ts wires real process I/O.
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
+import { mkdir, readFile } from 'node:fs/promises'
 import { existsSync, watch as watchDir } from 'node:fs'
 import { createRequire } from 'node:module'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { PerformanceReports, RunCapture, MemoryStorage, startCollector, type Collector, type CollectorOptions, type NormalizedSpan, type SqliteStorage, type StorageAdapter } from './collector/index.js'
+import { PerformanceReports, RunCapture, MemoryStorage, startCollector, type Collector, type CollectorOptions, type NormalizedSpan, type StorageAdapter } from './collector/index.js'
 import { seedDemo, startLiveDemo } from './debug/demo.js'
 import { Boards, MemoryBoardStore, type BoardStore } from './boards/store.js'
 import { detectPackageManager, init, installArgs, type InitChange, type PackageManager } from './init.js'
+import { CheckManagement } from './checks/management.js'
 import { CheckRunner } from './checks/runner.js'
+import { PLAYWRIGHT_RUNNER_IMAGE } from './checks/playwright.js'
 import { CheckWatch } from './checks/watch.js'
-import { validateChecks } from './checks/spec.js'
+import { validateChecks, type Check } from './checks/spec.js'
 import { AnomalyDetector } from './debug/detector.js'
+import { OwnerAuthError, ownerTransport } from './auth/protocol.js'
+import type { InstallationRegistration } from './registration/client.js'
+import { DEFAULT_REGISTRATION_PUBLIC_KEY, DEFAULT_REGISTRATION_URL } from './registration/default-issuer.js'
+import type { OwnerAuthStore } from './auth/owner-store.js'
 import { InvestigationBudget, parseBudget } from './collector/budget.js'
 
 // Type-only: the agents module (and @google/adk behind it) is loaded lazily, so `next-observer --help` stays instant.
 type AgentsModule = typeof import('./agents/index.js')
 
 export const HELP = `Usage:
+  next-observer [start]
+      Start a standalone Observer with persistent storage. The first local visit creates the owner in the browser.
+
   next-observer init [--root <dir>] [--proxy]
       Connect a Next.js app to next-observe: install it, wrap next.config in withObserve(), add instrumentation.ts and
       instrumentation-client.ts, and an "observe" script. Safe to run again. --proxy also adds the runtime proxy route.
@@ -27,12 +38,26 @@ export const HELP = `Usage:
       Start the collector and \`next dev\` for the app in <dir> (default: current directory).
       Example: next-observer dev --root apps/web -- -p 3100
 
+  next-observer migrate-traces --from <sqlite-file>
+      Copy an Observer SQLite trace database to the configured external telemetry database.
+
+  next-observer registration-server
+      Serve free Observer registration requests and email signed activation keys.
+
+  next-observer owner reset-password [--auth-db <file>]
+      Read the owner's new password from stdin and revoke current sign-ins.
+
+  next-observer playwright-runner setup
+      Build the isolated Docker runner for uploaded Playwright tests.
+
   next-observer task-worker [--once]
       Process approved local task jobs with Kitana or GitHub CLI.
 
   next-observer collector [--host <host>] [--port <n>] [--api-key <key>] [--ui-password <password>] [--demo]
       Start only the collector (e.g. on a server). Reads OBSERVE_HOST, OBSERVE_PORT, OBSERVE_API_KEY, OBSERVE_UI_PASSWORD.
       --api-key protects ingest (x-api-key); --ui-password protects the UI, API and chat (browser login).
+      --auth-db <file> (or OBSERVE_AUTH_DB) enables owner setup and login. Open the one-time setup link printed at
+      startup to create the owner. A public instance also needs HTTPS OBSERVE_PUBLIC_URL and an ingest key.
       --trace-db <file> (or OBSERVE_TRACE_DB) keeps traces on disk (SQLite), so they outlive a restart; without it they
       live in memory. --trace-retention-days <n> (or OBSERVE_TRACE_RETENTION_DAYS, default 14) is how long they are kept.
       --semantic-db <file> enables semantic checkpoints: on a loopback collector, or with both --api-key and --ui-password.
@@ -53,12 +78,15 @@ export class CliError extends Error {}
 export type Env = Record<string, string | undefined>
 
 export interface CliArgs {
-  command: 'init' | 'dev' | 'collector' | 'help'
+  command: 'start' | 'init' | 'dev' | 'collector' | 'help'
+  dataDirectory?: string
   root: string
   port: number
   host: string
   apiKey?: string
   uiPassword?: string
+  authDb?: string
+  publicUrl?: string
   captureDir?: string
   semanticDb?: string
   traceDb?: string
@@ -85,6 +113,7 @@ export function parseCliArgs(argv: string[], env: Env, cwd: string): CliArgs {
         host: { type: 'string' },
         'api-key': { type: 'string' },
         'ui-password': { type: 'string' },
+        'auth-db': { type: 'string' },
         'capture-dir': { type: 'string' },
         'semantic-db': { type: 'string' },
         'trace-db': { type: 'string' },
@@ -100,29 +129,39 @@ export function parseCliArgs(argv: string[], env: Env, cwd: string): CliArgs {
   }
   const { values, positionals } = parsed
 
-  const command = values.help || positionals.length === 0 ? 'help' : positionals[0]
-  if (command !== 'init' && command !== 'dev' && command !== 'collector' && command !== 'help') throw new CliError(`unknown command "${command}"`)
+  const command = values.help ? 'help' : positionals[0] ?? 'start'
+  if (command !== 'start' && command !== 'init' && command !== 'dev' && command !== 'collector' && command !== 'help') throw new CliError(`unknown command "${command}"`)
 
   const rawPort = values.port ?? env.OBSERVE_PORT ?? '4318'
   const port = Number(rawPort)
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new CliError(`invalid port "${rawPort}"`)
 
-  const traceDb = values['trace-db'] ?? env.OBSERVE_TRACE_DB
+  const dataDirectory = command === 'start' ? resolve(cwd, env.OBSERVE_DATA_DIR || join(homedir(), '.next-observer')) : undefined
+  const rawTraceDb = values['trace-db'] ?? env.OBSERVE_TRACE_DB ?? (dataDirectory && join(dataDirectory, 'traces.sqlite'))
+  const traceDb = rawTraceDb ? resolve(cwd, rawTraceDb) : undefined
+  const uiPassword = values['ui-password'] ?? env.OBSERVE_UI_PASSWORD
+  const existingAuth = traceDb ? `${traceDb}.auth.sqlite` : undefined
+  const authDb = values['auth-db'] ?? env.OBSERVE_AUTH_DB ?? (
+    existingAuth && (existsSync(existingAuth) || (!values.demo && !uiPassword && (dataDirectory || !existsSync(traceDb!)))) ? existingAuth : undefined
+  )
   const rawRetention = values['trace-retention-days'] ?? env.OBSERVE_TRACE_RETENTION_DAYS
   const traceRetentionDays = rawRetention === undefined ? undefined : Number(rawRetention)
   if (traceRetentionDays !== undefined && !(traceRetentionDays > 0)) throw new CliError(`invalid trace retention "${rawRetention}": a positive number of days`)
 
   return {
     command,
+    ...(dataDirectory ? { dataDirectory } : {}),
     root: resolve(cwd, values.root ?? env.OBSERVE_ROOT ?? '.'),
     port,
     host: values.host ?? env.OBSERVE_HOST ?? '127.0.0.1',
     apiKey: values['api-key'] ?? env.OBSERVE_API_KEY,
-    uiPassword: values['ui-password'] ?? env.OBSERVE_UI_PASSWORD,
+    uiPassword,
+    ...(authDb ? { authDb: resolve(cwd, authDb), publicUrl: env.OBSERVE_PUBLIC_URL } : {}),
     ...((values['capture-dir'] ?? env.OBSERVE_CAPTURE_DIR) ? { captureDir: resolve(cwd, (values['capture-dir'] ?? env.OBSERVE_CAPTURE_DIR)!) } : {}),
     ...((values['performance-report-dir'] ?? env.OBSERVE_PERFORMANCE_REPORT_DIR) ? { performanceReportDir: resolve(cwd, (values['performance-report-dir'] ?? env.OBSERVE_PERFORMANCE_REPORT_DIR)!) } : {}),
-    ...(values['semantic-db'] ? { semanticDb: resolve(cwd, values['semantic-db']) } : {}),
-    ...(traceDb ? { traceDb: resolve(cwd, traceDb) } : {}),
+    ...(values['semantic-db'] ? { semanticDb: resolve(cwd, values['semantic-db']) }
+      : dataDirectory ? { semanticDb: join(dataDirectory, 'semantic.sqlite') } : {}),
+    ...(traceDb ? { traceDb } : {}),
     ...(traceRetentionDays !== undefined ? { traceRetentionDays } : {}),
     demo: values.demo ?? false,
     proxy: values.proxy ?? false,
@@ -134,6 +173,8 @@ export interface CliDeps {
   env: Env
   cwd: string
   log: (line: string) => void
+  readOwnerPassword?: () => Promise<string>
+  openOwnerSetup?: (url: string) => void
   spawn: (command: string, args: string[], options: SpawnOptions) => ChildProcess
   /** Resolves when the CLI should stop (SIGINT/SIGTERM in real use). */
   shutdownSignal: Promise<string>
@@ -217,25 +258,25 @@ export function appUrl(env: Env, nextArgs: string[] = []): string {
 }
 
 /** The checks from observe.checks.* in the app root (`export default [{ name, url, expect }]`), ready to run. */
-async function loadChecks(root: string, env: Env, nextArgs: string[], watch: CheckWatch | undefined, fresh = false): Promise<{ runner?: CheckRunner; line?: string }> {
+async function loadChecks(root: string, env: Env, nextArgs: string[], watch: CheckWatch | undefined, management: CheckManagement, fresh = false): Promise<{ runner: CheckRunner; project: Check[]; line?: string }> {
   const { file, exported } = await importProjectFile(root, CHECKS_FILES, fresh)
-  if (!file) return {}
-  let checks
+  let project: Check[]
   try {
-    checks = validateChecks(exported)
+    project = file ? validateChecks(exported) : []
   } catch (error) {
     throw new CliError(`${file}: ${(error as Error).message}`)
   }
-  if (checks.length === 0) return {}
+  const checks = management.checks(project)
   // Playwright checks test the app too: they get its address as PLAYWRIGHT_BASE_URL.
   const own = checks.some((c) => c.url.startsWith('/') || c.playwright)
   // Asked for only when a check needs it: a wrong OBSERVE_APP_URL nobody uses is not a reason to refuse to start.
-  const baseUrl = own ? appUrl(env, nextArgs) : ''
+  let baseUrl = ''
+  try { baseUrl = appUrl(env, nextArgs) } catch (error) { if (own) throw error }
   const runner: CheckRunner = new CheckRunner({ checks, baseUrl, root, env, onResult: (check, result, failures) => watch?.observe(check, result, failures, runner.urlOf(check)) })
   const reaction = watch ? ` → agents investigate one that fails ${watch.options.failuresInRow} times in a row` : ''
   const browser = checks.filter((c) => c.playwright).length
   const kinds = browser > 0 ? ` (${browser} Playwright)` : ''
-  return { runner, line: `  checks     ${file}: ${checks.length} ${checks.length === 1 ? 'check' : 'checks'}${kinds}${own ? ` against ${baseUrl}` : ''}${reaction}` }
+  return { runner, project, line: checks.length ? `  checks     ${file ?? 'Observer'}: ${checks.length} ${checks.length === 1 ? 'check' : 'checks'}${kinds}${own ? ` against ${baseUrl}` : ''}${reaction}` : undefined }
 }
 
 type SpecialistSpec = import('./agents/index.js').SpecialistSpec
@@ -323,22 +364,84 @@ async function boardModelFor(deps: CliDeps) {
   })
 }
 
-async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collector; chatLine: string; stop: () => Promise<void> }> {
-  // Loaded only when asked for, like the semantic store: node:sqlite prints an experimental warning when imported.
-  const traces = args.traceDb ? new (await import('./collector/sqlite-storage.js')).SqliteStorage(args.traceDb, { retentionDays: args.traceRetentionDays }) : undefined
-  // Boards live in the same file: a board is small configuration, retention does not touch it.
+async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collector; chatLine: string; setupUrl?: string; stop: () => Promise<void> }> {
+  if (args.authDb) {
+    try { ownerTransport(args.host, args.publicUrl, args.apiKey) }
+    catch (error) { throw new CliError((error as Error).message) }
+  }
+  const issuerUrl = deps.env.OBSERVE_REGISTRATION_URL
+  const publicKeyFile = deps.env.OBSERVE_REGISTRATION_PUBLIC_KEY_FILE
+  if ((issuerUrl || publicKeyFile) && !(args.authDb && issuerUrl && publicKeyFile)) {
+    throw new CliError('Free registration requires owner authentication, OBSERVE_REGISTRATION_URL and OBSERVE_REGISTRATION_PUBLIC_KEY_FILE.')
+  }
+  const ownerEmail = deps.env.OBSERVE_OWNER_EMAIL
+  const ownerPasswordFile = deps.env.OBSERVE_OWNER_PASSWORD_FILE
+  if ((ownerEmail || ownerPasswordFile) && !(args.authDb && ownerEmail && ownerPasswordFile)) {
+    throw new CliError('To provision an owner at startup, enable owner authentication and set OBSERVE_OWNER_EMAIL and OBSERVE_OWNER_PASSWORD_FILE.')
+  }
+  if (args.dataDirectory) await mkdir(args.dataDirectory, { recursive: true, mode: 0o700 })
+  // The trace database path also locates the board and check configuration when traces use an external backend.
   const boardStore = args.traceDb ? new (await import('./boards/sqlite-store.js')).SqliteBoardStore(args.traceDb) : undefined
-  const storage: StorageAdapter = traces ?? new MemoryStorage()
+  let traces: { close(): void | Promise<void> } | undefined
+  let metricStorage: CollectorOptions['metricStorage']
+  let ownerAuth: OwnerAuthStore | undefined
+  let registration: InstallationRegistration | undefined
   try {
-    return await startWith(storage, args, deps, traces, boardStore)
+    if (args.authDb) {
+      const { OwnerAuthStore } = await import('./auth/owner-store.js')
+      ownerAuth = new OwnerAuthStore(args.authDb)
+      const registrationUrl = issuerUrl ?? (args.command === 'start' ? DEFAULT_REGISTRATION_URL : undefined)
+      if (registrationUrl) {
+        const { InstallationRegistration } = await import('./registration/client.js')
+        const pem = publicKeyFile ? await readFile(resolve(deps.cwd, publicKeyFile), 'utf8') : DEFAULT_REGISTRATION_PUBLIC_KEY
+        registration = await InstallationRegistration.connect(ownerAuth, registrationUrl, pem)
+      }
+      const code = ownerAuth.setupCode
+      if (code && ownerEmail && ownerPasswordFile) {
+        const password = await readFile(resolve(deps.cwd, ownerPasswordFile), 'utf8').catch(() => {
+          throw new CliError('Could not read the initial owner password from OBSERVE_OWNER_PASSWORD_FILE.')
+        })
+        try {
+          const session = await ownerAuth.setup(code, ownerEmail, password.replace(/\r?\n$/, ''))
+          ownerAuth.signOut(session)
+        } catch (error) {
+          if (error instanceof OwnerAuthError) throw new CliError(`Could not provision the first owner. ${error.message}`)
+          throw error
+        }
+      }
+    }
+    let storage: StorageAdapter = new MemoryStorage()
+    const { clickhouseUrl, postgresUrl } = externalStorageUrls(deps.env)
+    if (clickhouseUrl) {
+      const { ClickHouseStorage } = await import('./collector/clickhouse-storage.js')
+      const external = await ClickHouseStorage.connect(clickHouseOptions(deps.env, clickhouseUrl, args.traceRetentionDays))
+      storage = traces = external
+      metricStorage = external.metrics
+    } else if (postgresUrl) {
+      const { PostgresStorage } = await import('./collector/postgres-storage.js')
+      const external = await PostgresStorage.connect({ url: postgresUrl, retentionDays: args.traceRetentionDays })
+      storage = traces = external
+      metricStorage = external.metrics
+    } else if (args.traceDb) {
+      const { SqliteStorage } = await import('./collector/sqlite-storage.js')
+      const local = new SqliteStorage(args.traceDb, { retentionDays: args.traceRetentionDays })
+      storage = traces = local
+    }
+    const label = clickhouseUrl ? 'ClickHouse' : postgresUrl ? 'PostgreSQL' : args.traceDb
+    return await startWith(storage, args, deps, traces, boardStore, label, metricStorage, ownerAuth, registration)
   } catch (error) {
-    traces?.close()
+    ownerAuth?.close()
+    await traces?.close()
     boardStore?.close()
     throw error
   }
 }
 
-async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, traces: SqliteStorage | undefined, boardStore: BoardStore | undefined): Promise<{ collector: Collector; chatLine: string; stop: () => Promise<void> }> {
+async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
+  traces: { close(): void | Promise<void> } | undefined, boardStore: BoardStore | undefined, traceLabel?: string, metricStorage?: CollectorOptions['metricStorage'],
+  ownerAuth?: OwnerAuthStore,
+  registration?: InstallationRegistration,
+): Promise<{ collector: Collector; chatLine: string; setupUrl?: string; stop: () => Promise<void> }> {
   if (args.demo) await seedDemo(storage)
   const first = await loadChat(storage, args.root, deps)
   const chatLine = first.line
@@ -362,11 +465,13 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
   // The detector switched off means "no investigations on their own" — for failing checks too. One watch for the whole
   // run: a reload of observe.checks.* keeps its cooldowns.
   const watch = detector ? new CheckWatch() : undefined
-  let current = await loadChecks(args.root, deps.env, args.nextArgs, watch)
+  const management = new CheckManagement(args.traceDb ? `${args.traceDb}.checks.json` : join(args.root, '.next-observer-checks.json'), args.root,
+    Boolean((args.uiPassword || ownerAuth) && (deps.env.OBSERVE_PLAYWRIGHT_UPLOADS === 'on' || deps.env.OBSERVE_PLAYWRIGHT_RUNNER_SOCKET?.trim())))
+  let current = await loadChecks(args.root, deps.env, args.nextArgs, watch, management)
   let previous: CheckRunner | undefined
   if (current.line) lines.push(current.line)
   if (args.demo) lines.push('  demo       "shop" scenario: v1 → v2 regression, inventory errors, catalog N+1, an error new in v2 — live v2 traffic every 2 s')
-  lines.push(traces ? `  traces     ${args.traceDb} · kept ${args.traceRetentionDays ?? 14} days` : '  traces     in memory, lost on restart (--trace-db <file> keeps them)')
+  lines.push(traceLabel ? `  traces     ${traceLabel} · kept ${args.traceRetentionDays ?? 14} days` : '  traces     in memory, lost on restart (--trace-db <file> keeps them)')
   lines.push(boardStore ? '  boards     /boards · kept with the traces' : '  boards     /boards · in memory, lost on restart (--trace-db <file> keeps them)')
   // Building boards by chat runs on the same model as the agents; with the mock model boards are made by hand.
   const boardModel = first.chat?.mode === 'real' ? await boardModelFor(deps) : undefined
@@ -385,20 +490,28 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
   try {
     // Read through `current` on every call, so the collector follows reloads of observe.checks.*.
     const checks: CollectorOptions['checks'] = {
-      list: () => current.runner?.list() ?? [],
+      list: () => current.runner.list(),
+      ...((ownerAuth || args.uiPassword || ['127.0.0.1', '::1', 'localhost'].includes(args.host)) ? {
+        playwrightSpecs: () => management.playwrightSpecs(),
+        playwrightUploads: management.uploadsEnabled,
+        manage: (action: unknown) => {
+          management.change(action, current.project, current.runner)
+          watch?.discardInactive((name) => current.runner.isActive(name))
+        },
+      } : {}),
       // The previous runner's requests are still being exported for a few seconds after a reload — not traffic either.
       isCheckTrace: (traceId) => Boolean(current.runner?.isCheckTrace(traceId) || previous?.isCheckTrace(traceId)),
       checkOf: (traceId) => current.runner?.checkOf(traceId) ?? previous?.checkOf(traceId),
       runNow: (name) => current.runner?.runNow(name) ?? { started: false, reason: `no check named "${name}"` },
       get anomalies() {
-        return watch && current.runner ? () => watch.take() : undefined
+        return watch && current.runner.isActive() ? () => watch.take().filter((anomaly) => !anomaly.check || current.runner.isActive(anomaly.check.name)) : undefined
       },
       ...(watch ? { rule: watch.rule } : {}),
     }
     const capture = args.captureDir ? new RunCapture(args.captureDir) : undefined
     if (args.performanceReportDir && !capture) throw new CliError('--performance-report-dir requires --capture-dir')
     const performanceReports = args.performanceReportDir && capture ? new PerformanceReports(args.performanceReportDir, capture) : undefined
-    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, storage, chat, detector, budget, checks, boards: new Boards(boardStore ?? new MemoryBoardStore()), ...(boardModel ? { boardModel } : {}), ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
+    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, ownerAuth, registration, publicUrl: args.publicUrl, standaloneOwnerSetup: args.command === 'start', storage, metricStorage, chat, detector, budget, checks, boards: new Boards(boardStore ?? new MemoryBoardStore()), ...(boardModel ? { boardModel } : {}), ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
     current.runner?.start()
     const stopDemo = args.demo ? startLiveDemo({ storage, detector }) : undefined
 
@@ -408,7 +521,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
     let stopped = false
     const reloadChecks = async () => {
       try {
-        const next = await loadChecks(args.root, deps.env, args.nextArgs, watch, true)
+        const next = await loadChecks(args.root, deps.env, args.nextArgs, watch, management, true)
         if (stopped) return // finished loading after stop(): starting it now would leave a timer nobody stops
         current.runner?.stop()
         previous = current.runner ?? previous
@@ -434,15 +547,20 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
     const stopWatching = watchProjectFiles(args.root, (kind) => {
       queue = queue.then(kind === 'checks' ? reloadChecks : reloadAgents)
     })
+    const code = ownerAuth?.setupCode
+    const directSetup = args.command === 'start' && (args.publicUrl?.startsWith('https://')
+      || (!args.publicUrl && ['127.0.0.1', '::1'].includes(args.host)))
+    const setupUrl = code ? new URL(directSetup ? '/setup' : `/setup#setup=${code}`, args.publicUrl || collector.url).href : undefined
     return {
       collector,
       chatLine: line,
+      setupUrl,
       stop: async () => {
         stopped = true
         stopWatching()
         stopDemo?.()
         current.runner?.stop()
-        try { await collector.close() } finally { semantic?.close(); traces?.close(); boardStore?.close?.() }
+        try { await collector.close() } finally { ownerAuth?.close(); semantic?.close(); await traces?.close(); boardStore?.close?.() }
       },
     }
   } catch (error) {
@@ -457,12 +575,13 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps, 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
 
 /** What protects the collector — and a warning when it listens beyond this machine with an open UI. */
-export function authLines(args: Pick<CliArgs, 'host' | 'apiKey' | 'uiPassword'>): string[] {
+export function authLines(args: Pick<CliArgs, 'host' | 'apiKey' | 'uiPassword' | 'authDb'>): string[] {
   const lines: string[] = []
   if (args.apiKey) lines.push('  auth       ingest: x-api-key required')
-  if (args.uiPassword) lines.push('  auth       UI, API and chat: password required')
+  if (args.authDb) lines.push('  auth       UI and API: owner sign-in required')
+  else if (args.uiPassword) lines.push('  auth       UI, API and chat: password required')
   if (!LOCAL_HOSTS.has(args.host)) {
-    if (!args.uiPassword) lines.push(`  WARNING    listening on ${args.host}: the UI, traces and chat are open to anyone who can reach it — set --ui-password`)
+    if (!args.uiPassword && !args.authDb) lines.push(`  WARNING    listening on ${args.host}: the UI, traces and chat are open to anyone who can reach it — set --ui-password`)
     if (!args.apiKey) lines.push(`  WARNING    listening on ${args.host}: anyone can send traces — set --api-key`)
   }
   return lines
@@ -477,9 +596,15 @@ function banner(collector: Collector, extra: string[] = []): string {
   ].join('\n')
 }
 
+function announceStartup(args: CliArgs, deps: CliDeps, collector: Collector, lines: string[], setupUrl?: string): void {
+  if (setupUrl) lines.push(`  owner setup  ${setupUrl}`)
+  deps.log(banner(collector, lines))
+  if (setupUrl?.startsWith('http://') && LOCAL_HOSTS.has(args.host)) deps.openOwnerSetup?.(setupUrl)
+}
+
 async function runCollector(args: CliArgs, deps: CliDeps): Promise<number> {
-  const { collector, chatLine, stop } = await start(args, deps)
-  deps.log(banner(collector, [chatLine, ...authLines(args)]))
+  const { collector, chatLine, setupUrl, stop } = await start(args, deps)
+  announceStartup(args, deps, collector, [chatLine, ...authLines(args)], setupUrl)
   await deps.shutdownSignal
   await stop()
   return 0
@@ -487,8 +612,8 @@ async function runCollector(args: CliArgs, deps: CliDeps): Promise<number> {
 
 async function runDev(args: CliArgs, deps: CliDeps): Promise<number> {
   const nextBin = resolveNextBin(args.root)
-  const { collector, chatLine, stop } = await start(args, deps)
-  deps.log(banner(collector, [chatLine, `  app        ${['next dev', ...args.nextArgs].join(' ')} in ${args.root}`]))
+  const { collector, chatLine, setupUrl, stop } = await start(args, deps)
+  announceStartup(args, deps, collector, [chatLine, `  app        ${['next dev', ...args.nextArgs].join(' ')} in ${args.root}`], setupUrl)
 
   const child = deps.spawn(process.execPath, [nextBin, 'dev', ...args.nextArgs], {
     cwd: args.root,
@@ -554,8 +679,76 @@ async function runInit(args: CliArgs, deps: CliDeps): Promise<number> {
   return 0
 }
 
+function externalStorageUrls(env: Env) {
+  const clickhouseUrl = env.OBSERVE_CLICKHOUSE_URL?.trim()
+  const postgresUrl = env.OBSERVE_POSTGRES_URL?.trim()
+  if (clickhouseUrl && postgresUrl) throw new CliError('Choose one telemetry backend: OBSERVE_CLICKHOUSE_URL or OBSERVE_POSTGRES_URL.')
+  return { clickhouseUrl, postgresUrl }
+}
+
+function clickHouseOptions(env: Env, url: string, retentionDays?: number) {
+  return { url, database: env.OBSERVE_CLICKHOUSE_DATABASE, username: env.OBSERVE_CLICKHOUSE_USER,
+    password: env.OBSERVE_CLICKHOUSE_PASSWORD, retentionDays }
+}
+
 export async function run(argv: string[], deps: CliDeps): Promise<number> {
   try {
+    if (argv[0] === 'registration-server') {
+      if (argv.length !== 1) throw new CliError('expected registration-server')
+      const { runRegistrationIssuer } = await import('./registration/command.js')
+      return await runRegistrationIssuer(deps.env, deps.cwd, deps.log, deps.shutdownSignal)
+    }
+    if (argv[0] === 'owner') {
+      if (argv[1] !== 'reset-password') throw new CliError('expected owner reset-password')
+      const { values } = parseArgs({ args: argv.slice(2), options: { 'auth-db': { type: 'string' } } })
+      const authDb = values['auth-db'] ?? deps.env.OBSERVE_AUTH_DB
+      if (!authDb) throw new CliError('Set OBSERVE_AUTH_DB or pass --auth-db for the existing owner database.')
+      const path = resolve(deps.cwd, authDb)
+      if (!existsSync(path)) throw new CliError('The specified owner database does not exist.')
+      if (!deps.readOwnerPassword) throw new CliError('Pipe the new password to this command.')
+      const { OwnerAuthStore } = await import('./auth/owner-store.js')
+      const owner = new OwnerAuthStore(path)
+      try {
+        await owner.resetPassword(await deps.readOwnerPassword())
+      } catch (error) {
+        throw new CliError((error as Error).message)
+      } finally {
+        owner.close()
+      }
+      deps.log('Owner password updated. Existing sessions were revoked.')
+      return 0
+    }
+    if (argv[0] === 'migrate-traces') {
+      const { values } = parseArgs({ args: argv.slice(1), options: { from: { type: 'string' } } })
+      const { clickhouseUrl, postgresUrl } = externalStorageUrls(deps.env)
+      if (!values.from || (!clickhouseUrl && !postgresUrl)) throw new CliError('migrate-traces requires --from and an external telemetry URL')
+      const retention = deps.env.OBSERVE_TRACE_RETENTION_DAYS
+      const retentionDays = retention === undefined ? undefined : Number(retention)
+      const { migrateSqliteTracesTo } = await import('./collector/migrate-traces.js')
+      const counts = await migrateSqliteTracesTo(resolve(deps.cwd, values.from), retentionDays, async () => {
+        if (clickhouseUrl) {
+          const { ClickHouseStorage } = await import('./collector/clickhouse-storage.js')
+          return ClickHouseStorage.connect(clickHouseOptions(deps.env, clickhouseUrl, retentionDays))
+        }
+        const { PostgresStorage } = await import('./collector/postgres-storage.js')
+        return PostgresStorage.connect({ url: postgresUrl!, retentionDays, migration: true })
+      })
+      deps.log(`Read ${counts.read} spans, copied ${counts.copied}, already present ${counts.read - counts.copied}.`)
+      return 0
+    }
+    if (argv[0] === 'playwright-runner') {
+      if (argv.length !== 2 || argv[1] !== 'setup') throw new CliError('expected playwright-runner setup')
+      const context = fileURLToPath(new URL('../playwright-runner', import.meta.url))
+      const code = await new Promise<number>((resolveSetup) => {
+        const child = deps.spawn('docker', ['build', '-t', PLAYWRIGHT_RUNNER_IMAGE, context], { stdio: 'inherit' })
+        child.once('exit', (code) => resolveSetup(code ?? 1))
+        child.once('error', () => resolveSetup(1))
+      })
+      deps.log(code === 0
+        ? 'Playwright runner ready. Start Observer with OBSERVE_PLAYWRIGHT_UPLOADS=on and OBSERVE_UI_PASSWORD set.'
+        : 'Playwright runner setup failed. Verify Docker is installed and available to the Observer user.')
+      return code
+    }
     if (argv[0] === 'task-worker') {
       const { runTaskWorker } = await import('./tasks/worker.js')
       return await runTaskWorker(argv.slice(1), deps.env, deps.cwd, deps.log, deps.shutdownSignal)

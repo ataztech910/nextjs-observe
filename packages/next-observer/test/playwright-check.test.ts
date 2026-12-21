@@ -1,8 +1,10 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseReport, playwrightCommand, spawnPlaywright, type PlaywrightInvocation, type PlaywrightRun } from '../src/checks/playwright.js'
+import { runPlaywrightOnSocket } from '../src/checks/playwright-socket.js'
 import { CHECK_HEADER, CheckRunner, type CheckResult } from '../src/checks/runner.js'
 import { validateCheck } from '../src/checks/spec.js'
 import { checkFailureQuestion, whereToLook } from '../src/checks/words.js'
@@ -46,6 +48,31 @@ function report(tests: { title: string; status: 'passed' | 'failed' | 'timedOut'
     errors: [],
   })
 }
+
+it('hands a standalone job to the Unix socket and accepts its Playwright report', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'observe-pw-'))
+  roots.push(root)
+  const path = join(root, 'runner.sock')
+  const job = { filename: 'flow-2.spec.ts', source: '// fixture', baseUrl: 'http://example.test', headers: {}, timeoutMs: 2000 }
+  const expected = { code: 0, stdout: report([{ title: 'flow', status: 'passed' }]), stderr: '', timedOut: false }
+  const received = vi.fn()
+  const server = createServer((socket) => {
+    let line = ''
+    socket.on('data', (data) => {
+      line += data
+      if (!line.endsWith('\n')) return
+      received(JSON.parse(line))
+      socket.end(JSON.stringify(expected))
+    })
+  })
+  await new Promise<void>((ready, reject) => server.once('error', reject).listen(path, ready))
+  try {
+    expect(await runPlaywrightOnSocket(path, job)).toEqual(expected)
+    expect(received).toHaveBeenCalledExactlyOnceWith(job)
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()))
+  }
+})
 
 describe('Playwright checks: validation', () => {
   it('reads a test file with defaults for a browser run', () => {
