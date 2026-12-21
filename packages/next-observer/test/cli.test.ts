@@ -160,9 +160,9 @@ describe('standalone owner setup', () => {
       const origin = h.collectorUrl()!
       expect(opened).toEqual([`${origin}/setup`])
       const status = (headers?: HeadersInit) => fetch(origin + '/api/auth/status', { headers }).then(res => res.json())
-      expect(await status()).toMatchObject({ enabled: true, setupRequired: true, localSetup: true })
+      expect(await status()).toMatchObject({ enabled: true, setupRequired: true, setupWithoutCode: true })
       const forwarded = { 'x-forwarded-host': 'public.example.test' }
-      expect(await status(forwarded)).not.toHaveProperty('localSetup')
+      expect(await status(forwarded)).not.toHaveProperty('setupWithoutCode')
       const setup = (extra: HeadersInit = {}) => fetch(origin + '/api/auth/setup', {
         method: 'POST', headers: { origin, 'content-type': 'application/json', ...extra },
         body: JSON.stringify({ email: 'owner@example.test', password: 'a long fixture password' }),

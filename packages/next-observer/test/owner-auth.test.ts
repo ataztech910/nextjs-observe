@@ -1,4 +1,5 @@
 import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -107,6 +108,49 @@ describe('Observer instance owner', () => {
     expect((await request('/api/auth/logout', 'POST', {}, cookie)).status).toBe(200)
     expect((await request('/api/boards', 'GET', undefined, cookie)).status).toBe(401)
     expect((await request('/goals?app=demo')).headers.get('location')).toBe('/login?returnTo=%2Fgoals%3Fapp%3Ddemo')
+  })
+
+  it('allows the first public setup through the local HTTPS proxy and never renews the window on restart', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'observe-setup-window-'))
+    directories.push(directory)
+    const file = join(directory, 'auth.sqlite')
+    let now = Date.now()
+    const auth = store(file, () => now)
+    auth.beginInitialSetup()
+    const site = 'https://observer.example.test'
+    const collector = await startCollector({ port: 0, ownerAuth: auth, apiKey: 'ingest', publicUrl: site, standaloneOwnerSetup: true })
+    collectors.push(collector)
+    const proxyHeaders = { host: 'observer.example.test', 'x-forwarded-proto': 'https' }
+    const proxyRequest = (path: string, body?: object, headers?: Record<string, string>) =>
+      new Promise<{ status: number; cookie: string; body: string }>((resolve, reject) => {
+        const input = body && JSON.stringify(body)
+        const req = httpRequest(collector.url + path, { method: input ? 'POST' : 'GET', headers: {
+          ...(input ? { origin: site, 'content-type': 'application/json', 'content-length': Buffer.byteLength(input) } : {}),
+          ...headers,
+        } }, async (res) => {
+          try {
+            const chunks = []
+            for await (const chunk of res) chunks.push(chunk as Buffer)
+            resolve({ status: res.statusCode ?? 0, cookie: res.headers['set-cookie']?.[0] ?? '', body: Buffer.concat(chunks).toString() })
+          } catch (error) { reject(error) }
+        })
+        req.on('error', reject).end(input)
+      })
+    expect(JSON.parse((await proxyRequest('/api/auth/status')).body)).not.toHaveProperty('setupWithoutCode')
+    expect(JSON.parse((await proxyRequest('/api/auth/status', undefined, proxyHeaders)).body)).toMatchObject({ setupWithoutCode: true })
+    expect((await proxyRequest('/api/auth/setup', credentials)).status).toBe(401)
+    const accepted = await proxyRequest('/api/auth/setup', credentials, proxyHeaders)
+    expect(accepted.status).toBe(200)
+    expect(accepted.cookie).toContain('Secure')
+    expect((await proxyRequest('/api/auth/setup', credentials, proxyHeaders)).status).toBe(409)
+
+    const notClaimedFile = join(directory, 'unused.sqlite')
+    store(notClaimedFile, () => now).beginInitialSetup()
+    now += 10 * 60_000
+    const reopened = store(notClaimedFile, () => now)
+    reopened.beginInitialSetup()
+    expect(reopened.initialSetupOpen).toBe(false)
+    expect(reopened.setupCode).toBeDefined()
   })
 
   it('requires HTTPS and an ingest key for public owner sessions and keeps redirects local', async () => {

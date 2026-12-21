@@ -20,8 +20,8 @@ export function OwnerAuthPage({ setup }: { setup: boolean }) {
   const [error, setError] = useState('')
   const retryUrl = new URLSearchParams(window.location.search).get('returnTo')
   const setupCode = useSyncExternalStore(watchSetupLink, setupLinkCode)
-  const { data: status, isFetching } = useQuery({ queryKey: ['owner-session'], queryFn: api.ownerStatus, enabled: setup && !setupCode, retry: false })
-  const directSetup = status?.enabled && status.localSetup
+  const { data: status, isFetching, refetch } = useQuery({ queryKey: ['owner-session'], queryFn: api.ownerStatus, enabled: setup && !setupCode, retry: false })
+  const directSetup = status?.enabled && status.setupWithoutCode
   const checking = setup && !setupCode && isFetching && !status
   const showCode = setup && !setupCode && !directSetup && !checking
 
@@ -41,6 +41,7 @@ export function OwnerAuthPage({ setup }: { setup: boolean }) {
       window.location.replace(result.destination)
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
+      if (directSetup) void refetch()
       setPending(false)
     }
   }

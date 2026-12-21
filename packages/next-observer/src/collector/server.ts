@@ -86,7 +86,7 @@ export interface CollectorOptions {
    * Ingest keeps its x-api-key, /health stays open for uptime checks.
    */
   ownerAuth?: OwnerAuthStore
-  allowLocalOwnerSetup?: boolean
+  standaloneOwnerSetup?: boolean
   registration?: InstallationRegistration
   /** Public origin of the cookie-authenticated UI, including scheme and port. */
   publicUrl?: string
@@ -243,6 +243,8 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   if (registration && !ownerAuth) throw new Error('Free registration requires owner authentication.')
   const ownerOrigin = ownerAuth ? ownerTransport(ownerHost, options.publicUrl, options.apiKey) : undefined
   const secureOwnerCookie = ownerOrigin?.startsWith('https://') ?? false
+  const publicSetupHost = secureOwnerCookie && ownerOrigin && options.standaloneOwnerSetup
+    ? new URL(ownerOrigin).host : undefined
   // Semantic sessions are what real visitors did. Off this machine they are written only with the ingest key and read
   // only with the UI password — both must be set.
   if (options.semantic && !['127.0.0.1', '::1'].includes(options.host ?? '127.0.0.1') && !(options.apiKey && (options.uiPassword || ownerAuth))) {
@@ -506,12 +508,20 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   }
 
   function isDirectLocalSetup(req: IncomingMessage): boolean {
-    if (!options.allowLocalOwnerSetup || ownerOrigin || !['127.0.0.1', '::1'].includes(ownerHost)
+    if (!options.standaloneOwnerSetup || ownerOrigin || !['127.0.0.1', '::1'].includes(ownerHost)
       || req.socket.remoteAddress !== ownerHost || !loopbackHost(req.headers.host)) return false
     const port = req.headers.host?.match(/:(\d+)$/)?.[1]
     if (Number(port ?? 80) !== req.socket.localPort) return false
     return !Object.keys(req.headers).some((name) =>
       name === 'forwarded' || name === 'via' || name.startsWith('x-forwarded-'))
+  }
+
+  function canSetUpWithoutCode(req: IncomingMessage): boolean {
+    if (isDirectLocalSetup(req)) return true
+    if (!publicSetupHost || !ownerAuth?.initialSetupOpen || req.headers.host !== publicSetupHost
+      || req.headers['x-forwarded-proto'] !== 'https') return false
+    const peer = req.socket.remoteAddress
+    return peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1'
   }
 
   function ownerRequestOrigin(req: IncomingMessage): string | undefined {
@@ -534,7 +544,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'expected a JSON object')
     try {
       const session = pathname === '/api/auth/setup'
-        ? await ownerAuth.setup(body.code ?? (isDirectLocalSetup(req) ? ownerAuth.setupCode : undefined), body.email, body.password, token)
+        ? await ownerAuth.setup(body.code ?? (canSetUpWithoutCode(req) ? ownerAuth.setupCode : undefined), body.email, body.password, token)
         : await ownerAuth.signIn(body.email, body.password, token)
       res.setHeader('Set-Cookie', ownerCookie(session, secureOwnerCookie))
       return send(res, 200, { destination: safeReturnTo(body.returnTo) })
@@ -586,7 +596,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       const status = ownerAuth?.status(token)
       return send(res, 200, status ? {
         enabled: true, ...status,
-        ...(status.setupRequired && isDirectLocalSetup(req) ? { localSetup: true } : {}),
+        ...(status.setupRequired && canSetUpWithoutCode(req) ? { setupWithoutCode: true } : {}),
         ...(registration && status.email ? { registrationRequired: registration.required } : {}),
       } : { enabled: false })
     }
