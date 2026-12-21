@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useOwnerSignOut } from '@/lib/owner-sign-out'
 import { Link, Outlet } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
-import { Activity, Bell, ClipboardList, Coins, Gauge, Layers3, LayoutDashboard, LayoutGrid, ListChecks, LogOut, Menu, ScanSearch, Settings, Target, TriangleAlert, X } from 'lucide-react'
+import { Activity, Bell, ClipboardList, Coins, Gauge, GitFork, Layers3, LayoutDashboard, LayoutGrid, ListChecks, LogOut, Menu, ScanSearch, Settings, Target, TriangleAlert, X } from 'lucide-react'
 import { LiveIndicator } from './live-indicator'
 import { ObserverOffline } from './observer-offline'
 import { RegressionBanner } from './regression-banner'
@@ -20,6 +20,7 @@ const destinations = [
   { to: '/performance', label: 'Performance', icon: Gauge },
   { to: '/semantic', label: 'Semantic', icon: Layers3 },
   { to: '/tasks', label: 'Tasks', icon: ClipboardList },
+  { to: '/flows', label: 'Flows', icon: GitFork },
   { to: '/usage', label: 'Usage & Costs', icon: Coins },
   { to: '/alerts', label: 'Alerts', icon: Bell },
   { to: '/settings', label: 'Settings', icon: Settings },
@@ -44,9 +45,11 @@ export function ObserverShell() {
   const features = useQuery({ queryKey: ['performance-features'], queryFn: api.performanceFeatures, staleTime: Infinity })
   const hasOwnerAccess = Boolean(owner.data?.enabled && owner.data.email && !owner.data.registrationRequired)
   const chat = useQuery({ queryKey: ['chat-info'], queryFn: api.chatInfo, enabled: hasOwnerAccess })
+  const flowSources = useQuery({ queryKey: ['flow-sources'], queryFn: api.flowSources, enabled: hasOwnerAccess, staleTime: 30_000, retry: false })
   const showsUsage = chat.data?.enabled && chat.data.mode === 'real'
   const shown = destinations.filter(({ to }) => {
     if (to === '/performance') return showsPerformance(features.data)
+    if (to === '/flows') return hasOwnerAccess && Boolean(flowSources.data?.length)
     if (to === '/usage') return hasOwnerAccess && showsUsage
     if (to === '/settings' || to === '/alerts') return hasOwnerAccess
     return true

@@ -1,3 +1,4 @@
+import { flowStatuses, type FlowSearch } from '@/api'
 import { createRootRoute, createRoute, createRouter, lazyRouteComponent } from '@tanstack/react-router'
 import type { TraceSearch } from '@/api'
 import { ObserverShell } from '@/components/observer-shell'
@@ -167,10 +168,30 @@ const usageRoute = createRoute({ getParentRoute: () => rootRoute, path: '/usage'
 const AlertsPage = lazyRouteComponent(() => import('@/pages/alerts-page'), 'AlertsPage')
 const alertsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/alerts', component: AlertsPage })
 
-const SettingsPage = lazyRouteComponent(() => import('@/pages/settings-page'), 'SettingsPage')
-const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: SettingsPage })
+const FlowsPage = lazyRouteComponent(() => import('@/pages/flows-page'), 'FlowsPage')
+const flowsRoute = createRoute({
+  getParentRoute: () => rootRoute, path: '/flows', component: FlowsPage,
+  validateSearch: (search: Record<string, unknown>): FlowSearch => {
+    const days = Number(search.days)
+    return {
+      project: typeof search.project === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(search.project) ? search.project : undefined,
+      source: typeof search.source === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(search.source) ? search.source : undefined,
+      workflow: typeof search.workflow === 'string' && search.workflow.length <= 128 ? search.workflow || undefined : undefined,
+      status: flowStatuses.find(status => status === search.status),
+      days: days === 1 || days === 30 ? days : undefined,
+    }
+  },
+})
 
-export const router = createRouter({ routeTree: rootRoute.addChildren([indexRoute, performanceRoute, errorsRoute, checksRoute, tracesRoute, traceRoute, operationRoute, chatRoute, boardsRoute, boardRoute, goalsRoute, goalRoute, semanticRoute, tasksRoute, usageRoute, alertsRoute, settingsRoute]) })
+const SettingsPage = lazyRouteComponent(() => import('@/pages/settings-page'), 'SettingsPage')
+const settingsRoute = createRoute({
+  getParentRoute: () => rootRoute, path: '/settings', component: SettingsPage,
+  validateSearch: (search: Record<string, unknown>): { section?: 'database' | 'integrations' } => ({
+    section: search.section === 'database' || search.section === 'integrations' ? search.section : undefined,
+  }),
+})
+
+export const router = createRouter({ routeTree: rootRoute.addChildren([indexRoute, performanceRoute, errorsRoute, checksRoute, tracesRoute, traceRoute, operationRoute, chatRoute, boardsRoute, boardRoute, goalsRoute, goalRoute, semanticRoute, tasksRoute, usageRoute, alertsRoute, flowsRoute, settingsRoute]) })
 
 declare module '@tanstack/react-router' {
   interface Register {

@@ -68,6 +68,7 @@ import type { SemanticStore } from './semantic.js'
 import { serveUi } from './static.js'
 import type { InstallationRegistration } from '../registration/client.js'
 import { RegistrationError } from '../registration/protocol.js'
+import { flowFilters } from '../settings/n8n-flow-report.js'
 import { SettingsError, type AiSettings } from '../settings/ai.js'
 import type { Env } from '../agents/model.js'
 import type { OwnerAuthStore } from '../auth/owner-store.js'
@@ -726,6 +727,15 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         return send(res, 200, await alerts.test(alertOrigin()))
       }
       throw new HttpError(405, 'method not allowed')
+    }
+    if (url.pathname === '/api/flows/sources' || url.pathname === '/api/flows/report' || url.pathname === '/api/flows/runs') {
+      if (!ownerAuth || !n8n) throw new HttpError(404, 'Flows requires owner authentication')
+      if (req.method !== 'GET') throw new HttpError(405, 'method not allowed')
+      const origin = ownerRequestOrigin(req)
+      if (!origin || (req.headers.origin && req.headers.origin !== origin)) throw new HttpError(403, 'expected same origin')
+      if (url.pathname.endsWith('/sources')) return send(res, 200, n8n.flows.sources())
+      const filters = flowFilters(q)
+      return send(res, 200, url.pathname.endsWith('/report') ? n8n.flows.report(filters) : n8n.flows.history(filters, q.get('cursor')))
     }
     if (url.pathname.startsWith('/api/settings/')) {
       if (!ownerAuth) throw new HttpError(404, 'settings are unavailable')

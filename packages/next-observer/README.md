@@ -578,6 +578,11 @@ workflow, subject to the sync queue. The import stores execution metadata and ca
 pagination after a restart. Missing or unsaved executions in n8n can’t be recovered by polling.
 The current synchronization does not copy step inputs or outputs.
 
+After connecting n8n, open **Flows** in the sidebar. Project, instance, workflow, status and
+period filter the run chart, workflow totals and **Run history**. Choose a workflow name to
+open its history. The failure rate uses successful and failed runs, and p95 uses their
+recorded durations. Charts and history reflect the import period configured for each instance.
+
 ## Telegram alerts
 
 Sign in as the Observer owner and open **Alerts**. Save the Telegram bot token and chat ID,

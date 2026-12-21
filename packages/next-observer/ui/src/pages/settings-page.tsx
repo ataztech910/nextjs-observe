@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { N8nSettingsPanel } from './n8n-settings'
 import { Button } from '@/components/ui/button'
@@ -17,15 +18,18 @@ const providers = {
 } satisfies Record<AiSettingsView['provider'], string>
 const databases = { sqlite: 'SQLite', postgres: 'PostgreSQL / Supabase', clickhouse: 'ClickHouse' }
 
+const settingsRoute = getRouteApi('/settings')
+
 export function SettingsPage() {
   const sections = { ai: 'AI models', database: 'Database', integrations: 'Integrations' }
-  const [tab, setTab] = useState<keyof typeof sections>('ai')
+  const tab = settingsRoute.useSearch().section ?? 'ai'
+  const navigate = useNavigate({ from: '/settings' })
   const ai = useQuery({ queryKey: ['ai-settings'], queryFn: api.aiSettings, enabled: tab === 'ai', retry: false })
   const database = useQuery({ queryKey: ['telemetry-settings'], queryFn: api.telemetrySettings, enabled: tab === 'database', retry: false })
   return <div className="space-y-5">
     <PageHeader title="Settings" />
     <nav aria-label="Settings sections" className="flex flex-wrap gap-2">
-      {(Object.keys(sections) as (keyof typeof sections)[]).map(value => <Button key={value} type="button" variant={value === tab ? 'secondary' : 'ghost'} aria-pressed={value === tab} onClick={() => setTab(value)}>
+      {(Object.keys(sections) as (keyof typeof sections)[]).map(value => <Button key={value} type="button" variant={value === tab ? 'secondary' : 'ghost'} aria-pressed={value === tab} onClick={() => void navigate({ search: { section: value === 'ai' ? undefined : value }, replace: true })}>
         {sections[value]}
       </Button>)}
     </nav>

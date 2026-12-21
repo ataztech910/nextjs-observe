@@ -1,3 +1,6 @@
+import type { FlowReport, FlowRun, FlowRunPage, FlowSearch, FlowSource, FlowStats, FlowSummary } from '../../src/settings/n8n-flow-types'
+export { flowStatuses } from '../../src/settings/n8n-flow-types'
+export type { FlowReport, FlowRun, FlowSearch, FlowSource, FlowStats, FlowSummary }
 import type { N8nConfiguration, N8nConnection, N8nProbe, N8nTarget } from '../../src/settings/n8n-types'
 export type { N8nConnection, N8nProbe }
 import type { AlertDelivery, AlertRule, AlertRuleInput, AlertSettingsView } from '../../src/alerts/types'
@@ -77,6 +80,9 @@ export const api = {
   saveAlertSettings: (body: Pick<AlertSettingsView, 'enabled' | 'chatId'> & { botToken?: string | null }) =>
     post<AlertSettingsView>('/api/alerts/settings', body),
   testAlert: () => post<AlertDelivery>('/api/alerts/test', {}),
+  flowSources: () => get<FlowSource[]>('/api/flows/sources'),
+  flowReport: (search: FlowSearch) => get<FlowReport>('/api/flows/report' + query(search)),
+  flowRuns: (search: FlowSearch, cursor?: string) => get<FlowRunPage>('/api/flows/runs' + query({ ...search, cursor })),
   n8nConnections: () => get<N8nConnection[]>('/api/settings/n8n'),
   testN8nConnection: (body: N8nTarget) => post<N8nProbe>('/api/settings/n8n/test', body),
   saveN8nConnection: (body: N8nConfiguration) => post<N8nConnection>('/api/settings/n8n', body),
