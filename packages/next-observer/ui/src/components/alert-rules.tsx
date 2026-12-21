@@ -81,6 +81,12 @@ function RuleEditor({ rule, goals, goalsAvailable, externalAvailable, saving, sa
   const condition = rule?.condition
   const [kind, setKind] = useState<AlertRuleInput['condition']['kind']>(condition?.kind ?? 'incident')
   const [metric, setMetric] = useState<'converted' | 'conversion'>(condition?.kind === 'goal' ? condition.metric : 'converted')
+  const savedService = condition?.kind === 'incident' ? condition.service : undefined
+  const [serviceChoice, setServiceChoice] = useState(savedService ? `service:${savedService}` : 'all')
+  const services = useQuery({ queryKey: ['services'], queryFn: api.services, enabled: kind === 'incident', retry: false })
+  const names = [...new Set([...(services.data ?? []).map(service => service.name), ...(savedService ? [savedService] : [])])]
+    .filter(name => name.length > 0 && name.length <= 120)
+    .sort((a, b) => a.localeCompare(b))
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const values = new FormData(event.currentTarget)
@@ -88,7 +94,9 @@ function RuleEditor({ rule, goals, goalsAvailable, externalAvailable, saving, sa
     const base = { name: value('name'), enabled: values.has('enabled'), cooldownMinutes: Number(value('cooldown')) }
     if (kind === 'incident') save({ ...base, condition: {
       kind, event: (value('event') || undefined) as keyof typeof incidentLabels | undefined,
-      severity: value('severity') === 'critical' ? 'critical' : undefined, service: value('service') || undefined,
+      severity: value('severity') === 'critical' ? 'critical' : undefined,
+      service: serviceChoice === 'manual' ? value('service') || undefined
+        : serviceChoice.startsWith('service:') ? serviceChoice.slice('service:'.length) : undefined,
     } })
     if (kind === 'external') save({ ...base, condition: { kind, app: value('app') || undefined } })
     if (kind === 'goal') save({ ...base, condition: {
@@ -115,7 +123,19 @@ function RuleEditor({ rule, goals, goalsAvailable, externalAvailable, saving, sa
         <label className={fields}>Severity<select className={control} name="severity" defaultValue={condition?.kind === 'incident' ? condition.severity : ''}>
           <option value="">Warning and critical</option><option value="critical">Critical only</option>
         </select></label>
-        <label className={fields}>Service<input className={control} name="service" maxLength={120} placeholder="All services" defaultValue={condition?.kind === 'incident' ? condition.service : ''} /></label>
+        <label className={fields}>Service
+          <select className={control} value={serviceChoice} onChange={event => setServiceChoice(event.target.value)}>
+            <option value="all">All services</option>
+            {names.map(name => <option key={name} value={`service:${name}`}>{name}{name === savedService && services.data && !services.data.some(service => service.name === name) ? ' (saved)' : ''}</option>)}
+            <option value="manual">Enter a service name</option>
+          </select>
+          {services.isPending ? <span className="text-xs text-muted-foreground">Loading services from traces…</span>
+            : services.isError ? <span className="text-xs text-muted-foreground">Could not load services from traces.</span>
+            : !names.length ? <span className="text-xs text-muted-foreground">No services have sent traces yet.</span> : null}
+        </label>
+        {serviceChoice === 'manual' && <label className={fields}>Service name
+          <input className={control} name="service" maxLength={120} required placeholder="Exact service.name from the trace" />
+        </label>}
       </>}
       {kind === 'external' && <label className={fields}>Application ID<input className={control} name="app" maxLength={100}
         pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" placeholder="All external applications" defaultValue={condition?.kind === 'external' ? condition.app : ''} /></label>}
