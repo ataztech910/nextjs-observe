@@ -1,7 +1,7 @@
 import type { AlertDelivery, AlertSettingsView } from '../../src/alerts/types'
 export type { AlertDelivery, AlertSettingsView }
-import type { AiSettingsView, TelemetrySettingsView, UsageReport, UsageRow, UsageScope } from '../../src/settings/types'
-export type { AiSettingsView, TelemetrySettingsView, UsageRow, UsageScope }
+import type { AiSettingsView, CatalogProvider, ModelCatalogView, TelemetrySettingsView, UsageReport, UsageRow, UsageScope } from '../../src/settings/types'
+export type { AiSettingsView, CatalogProvider, TelemetrySettingsView, UsageRow, UsageScope }
 import type { RunManifest, RunTraceSummary, RunTraceDetail } from '../../src/collector/run-types'
 import type { ExperimentReport, PerformanceReportList } from '../../src/collector/performance-report-types'
 import type { MetricObservation } from '../../src/collector/metric-types'
@@ -74,6 +74,7 @@ export const api = {
     post<AlertSettingsView>('/api/alerts/settings', body),
   testAlert: () => post<AlertDelivery>('/api/alerts/test', {}),
   aiSettings: () => get<AiSettingsView>('/api/settings/ai'),
+  aiModels: (provider: CatalogProvider, key?: string) => post<ModelCatalogView>('/api/settings/models', { provider, key }),
   saveAiSettings: (body: Omit<AiSettingsView, 'hasKey'> & { key?: string }) => post<AiSettingsView>('/api/settings/ai', body),
   telemetrySettings: () => get<TelemetrySettingsView>('/api/settings/telemetry'),
   saveTelemetrySettings: (body: { target: { backend: TelemetrySettingsView['active']; url?: string; database?: string; username?: string; password?: string }; migrate: boolean }) =>

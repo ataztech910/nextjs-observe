@@ -495,6 +495,11 @@ owner database and is never echoed back to the browser. Restrict access to this 
 Saving the setting applies it to new Investigations and Board messages. Active calls finish on their
 previous model, and the next investigation starts a fresh model conversation.
 
+For Gemini, Anthropic and OpenAI, the model picker can load available models from the provider
+using the saved, environment or newly entered API key. The public LiteLLM cost map supplies
+reference models and estimated prices per million tokens. Pick a model to populate supported
+rates and edit them to match your account. Custom model IDs and manual rates are supported.
+
 **Settings → AI usage** lists new questions and separates totals by Investigations and Boards. USD
 estimates use the rates you enter for input, output and cached input per million tokens. Configure the
 rates for your selected model. The report marks calls whose provider skipped token metadata, such as

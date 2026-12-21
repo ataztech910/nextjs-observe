@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import type { LlmResponse } from '@google/adk'
 import { z } from 'zod'
 import type { AiSettingsView, UsageReport, UsageRow, UsageScope } from './types.js'
+import { catalogInput, ModelCatalog } from './model-catalog.js'
 import type { Env } from '../agents/model.js'
 
 const rate = z.number().finite().min(0).max(1_000_000)
@@ -21,7 +22,7 @@ export class SettingsError extends Error {
 }
 
 export class AiSettings {
-  constructor(private readonly db: DatabaseSync, private readonly env: Env) {
+  constructor(private readonly db: DatabaseSync, private readonly env: Env, private readonly catalog = new ModelCatalog()) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS ai_settings (id INTEGER PRIMARY KEY CHECK(id = 1), value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS ai_usage_turns (
@@ -43,6 +44,14 @@ export class AiSettings {
   view(): AiSettingsView {
     const { key, ...view } = this.read()
     return { ...view, hasKey: Boolean(key || this.environmentKey(view.provider)) }
+  }
+
+  modelCatalog(raw: unknown) {
+    const result = catalogInput.safeParse(raw)
+    if (!result.success) throw new SettingsError(400, 'Choose an API provider and enter a valid key.')
+    const { provider, key } = result.data
+    const saved = this.read()
+    return this.catalog.list(provider, key || (saved.provider === provider ? saved.key : undefined) || this.environmentKey(provider))
   }
 
   modelEnv(input = this.read()): Env {

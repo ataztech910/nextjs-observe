@@ -715,6 +715,12 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         if (![1, 7, 30, 90].includes(days)) throw new HttpError(400, 'invalid usage period')
         return send(res, 200, options.aiSettings.report(days, (scope ?? undefined) as UsageScope | undefined, q.get('reference') ?? undefined))
       }
+      if (url.pathname === '/api/settings/models') {
+        if (req.method !== 'POST') throw new HttpError(405, 'expected POST')
+        if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
+        const input = parseSemanticJson((await readBody(req, 8192)).toString('utf8'))
+        return send(res, 200, await options.aiSettings.modelCatalog(input))
+      }
       const ai = url.pathname === '/api/settings/ai'
       const telemetry = url.pathname === '/api/settings/telemetry' ? options.telemetry : undefined
       if (!ai && !telemetry) throw new HttpError(404, 'settings are unavailable')
