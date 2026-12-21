@@ -100,6 +100,11 @@ export class CheckWatch {
     })
   }
 
+  discardInactive(isActive: (name: string) => boolean): void {
+    this.pending = this.pending.filter(({ check }) => !check || isActive(check.name))
+    for (const name of this.down.keys()) if (!isActive(name)) this.down.delete(name)
+  }
+
   /** New anomalies since the last call. */
   take(): Anomaly[] {
     const found = this.pending

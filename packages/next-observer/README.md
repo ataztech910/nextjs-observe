@@ -40,6 +40,8 @@ find: a deployment that made checkout slower, a failing endpoint, an N+1 query, 
 
 ## What you get
 
+See the [Observer workflows guide](../../docs/OBSERVER_WORKFLOWS.md) for current screenshots and walkthroughs.
+
 **Overview** — requests by status class, latency and 5xx rate, each compared with the period before; the slowest and
 the busiest routes. When the latest deployment made a route slower or more error-prone, a banner says so with the
 measured numbers, and **Investigate** hands the question to the AI agents.
@@ -107,6 +109,18 @@ Use the arrow keys on a move handle to shift the block, or hold Shift while pres
 Ask for advice without rendering to get recommendations in the board chat without changing the board or its goals.
 On a later turn, ask to move blocks or close a gap to apply the layout change directly.
 
+**Synthetic tests** shows HTTP and Playwright runs. Pause or resume a test, remove it from the schedule, or edit its
+five-field cron expression in UTC. Leave cron empty to return to the test's interval. The CLI keeps these settings
+beside the trace database, or in `.next-observer-checks.json` in the application root without a trace database.
+Import a JSON test definition or an array of definitions. A new HTTP test uses GET or HEAD and a path on the
+monitored application. Select one or more local `.spec.ts` or `.test.ts` files to match them to deployed Playwright tests,
+or choose a deployed test from the list. JSON can also reference a spec already declared in `observe.checks`.
+
+With a runner configured, upload a standalone TypeScript test directly. Observer assigns a suffix when the
+name is taken, such as `auth-flow-2.spec.ts`. Uploaded files are stored with the check configuration and run
+hourly unless you set a cron. The [Playwright runner guide](../../docs/OBSERVER_PLAYWRIGHT_RUNNER.md) covers
+starting Observer with the native systemd runner, connecting the test target, and using Docker if available.
+
 **Investigations** opens the conversation for errors and regressions. Use it to ask the AI agents a question, review
 automatic investigations, and pin evidence to boards. Its red accent distinguishes it from the blue board chat.
 
@@ -121,6 +135,10 @@ on boards too (a goal's number, the Conversions table). Ask the board chat to tr
 for that application or makes one from recorded routes or events, then adds a block linked to it. A **funnel** is a goal of 2–5 steps that must happen in this order in one visit (anything in between is fine): its
 page shows how many visits took each step, the conversion from the step before, the drop-off with the visits that
 stopped there (each a replay away) and how long each step took; on a board it is a funnel block.
+
+From Semantic, use **Create goal on a board** for the session or **Use this event for a goal** in a timeline event.
+Choose a board and finish the draft in its chat before sending. The example supplies the recorded routes and events.
+The goal counts across visits to that application. Studio prompts and completed renders are separate goal signals.
 
 The application you pick in Goals, Semantic sessions, or Overview is remembered in the current browser.
 A link to a particular application or session keeps its own context.
@@ -205,6 +223,7 @@ Metric collection in Observe, experiment run partitions/capture and metric visua
 ## Commands
 
 ```bash
+next-observer [start]                                             # standalone, persistent
 next-observer init [--root <dir>] [--proxy]                          # connect a Next.js app (see below)
 next-observer dev [--root <dir>] [--port <n>] [-- <next dev args>]   # the observer + your app's `next dev`
 next-observer collector [--host <h>] [--port <n>] [--api-key <k>] [--ui-password <p>] [--demo]   # the observer alone
@@ -232,27 +251,223 @@ the AI agents have something to find without an app.
 
 ## On a server
 
-The observer started with `--host 0.0.0.0` is reachable from outside — protect both doors:
+Run standalone Observer behind an HTTPS reverse proxy on the same host. Set the public origin and the
+ingest key in the service environment. The proxy preserves the public Host header and sets
+`X-Forwarded-Proto: https`. The setup form is available until the first owner is created, so restrict
+access during initial deployment.
 
-```bash
-next-observer collector --host 0.0.0.0 --api-key <ingest key> --ui-password <password> --trace-db /var/lib/observer/traces.sqlite
+```dotenv
+OBSERVE_PUBLIC_URL=https://observer.example.com
+OBSERVE_API_KEY=replace-with-ingest-key
+OBSERVE_DATA_DIR=/var/lib/next-observer
 ```
 
-`--api-key` is for the apps sending traces (`OBSERVE_API_KEY` in the app), `--ui-password` for the people opening the
-UI and the chat (the browser asks for it). `/health` stays open for uptime checks. Without them the banner warns.
+```bash
+npx next-observer start
+```
 
-**Traces on a server** belong on disk (`--trace-db`): an upgrade or a restart then keeps the history, and the comparison
-of versions still sees the version before the last deployment. Traces that ended longer ago than the retention are
-deleted as new ones arrive. About a million spans (two weeks of a small site) take some 700 MB; listing and filtering
-traces stays in milliseconds, statistics for the last hour or day in well under a second.
+By default Observer listens on loopback. The app uses the reachable collector address and the same
+ingest key. `/health` stays available for uptime checks. The `collector` command still supports
+`--ui-password` for installations using a shared password. To switch to a persistent owner account,
+follow [the migration steps below](#migrate-a-server-using-a-shared-password).
 
-**Semantic sessions on a server** (`--semantic-db`) need both: they are what real visitors did. The app's own server
-sends them with the ingest key — record a checkpoint, read one session back for replay, leave feedback; nothing else
-opens with the key — and the people reading them use the UI password. Without both, the observer refuses to start with
-`--semantic-db` on anything but a loopback address. The app's side: the server route that forwards the page's
-checkpoints sends `x-api-key` and `x-observe-session` — the visitor's own session, taken from their cookie, never from
-the request — and never exposes the key to the browser. A key-authenticated request reads, writes and leaves or
-confirms feedback only for that session.
+Use persistent storage for the telemetry and application state. The trace retention setting
+controls how long previous versions are available for comparison. On a public collector, the
+app's server sends semantic checkpoints with `x-api-key` and `x-observe-session` set to the
+visitor's recorded session. This permits writing the checkpoint, replaying that session and
+recording its feedback. The ingest key stays on the app's server.
+
+
+## Set up the instance owner
+
+For a standalone installation, run:
+
+```bash
+npx next-observer
+```
+
+Open `http://127.0.0.1:4318` if the browser did not open automatically. On a direct local connection,
+you create the owner by entering an email and password. The form shows the rules, a strength bar,
+and a button to reveal the password. Then request a free activation key from the setup screen.
+[Follow the illustrated setup and activation guide](../../docs/OBSERVER_WORKFLOWS.md#start-observer-and-create-the-owner). Observer keeps local application data in `~/.next-observer` by default.
+Set `OBSERVE_DATA_DIR` to choose another directory.
+
+### Operate a collector directly
+
+A new persistent Observer installation opens the owner setup screen on its first start and creates
+an authentication database next to the trace database. Use `--auth-db` to choose another location
+or to enable owner sign-in on an existing installation. Local demo and in-memory runs can still start
+without an account.
+
+```bash
+npx next-observer collector --auth-db ./observer-auth.sqlite --trace-db ./traces.sqlite
+```
+
+On the first interactive local start, Observer opens the one-time setup link in your browser.
+You can also open the link shown in the startup output. On a service host, the startup link
+uses the configured public HTTPS address. Keep the link private until the owner account is created.
+
+Enter an email address and password to create the owner. On later visits, use **Sign in**.
+The account and active sessions persist across restarts. Store the authentication database
+with your other Observer backups. If registration is configured, Observer then offers to
+email the owner a free activation key.
+
+![Observer first-run owner setup](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/observer-owner-setup.png)
+
+### Provision a public deployment
+
+Behind an HTTPS reverse proxy on the same host, the standalone command shows the email and
+password form until the first owner is created. Restrict access to the site during setup. The proxy
+must preserve the public Host and set `X-Forwarded-Proto: https`.
+
+Set `OBSERVE_PUBLIC_URL` to the external HTTPS origin before exposing Observer through a reverse
+proxy, even when the collector listens on loopback. With that origin and the ingest key configured,
+the deployment can provision the first owner before Observer starts serving requests. Set `OBSERVE_OWNER_EMAIL` and mount the owner's initial
+password as a secret file, then set `OBSERVE_OWNER_PASSWORD_FILE` to that file's path. The first
+visit opens **Sign in**, and the owner can request the activation email after signing in.
+Provisioning applies only when the owner database has no owner. Later starts keep the existing account.
+
+### Migrate a server using a shared password
+
+Keep the trace, semantic, and check configuration paths. Add `OBSERVE_AUTH_DB` pointing to a
+persistent file writable by the Observer service account. Set `OBSERVE_PUBLIC_URL` to the external
+HTTPS origin and keep the existing `OBSERVE_API_KEY` for telemetry ingestion. Configure the reverse
+proxy to pass through the public Host header. Restart Observer and open the one-time setup link from the startup output to create the owner. Once enabled, the UI and user-facing API require an owner cookie. The telemetry ingest key
+and the task worker key continue to authenticate their own endpoints.
+
+### Reset the owner's password
+
+On the machine running Observer, use the same authentication database and service account as the
+collector. The command reads the new password from stdin and revokes existing browser sessions.
+
+```bash
+IFS= read -r -s -p 'New owner password: ' observer_new_password
+printf '\n'
+printf '%s\n' "$observer_new_password" | npx next-observer owner reset-password --auth-db ./observer-auth.sqlite
+unset observer_new_password
+```
+
+## Register a free installation
+
+A configured registration service adds an **Activate your free copy** step after owner setup.
+The owner requests a free key for their account email, receives the activation key in the email
+and pastes it into Observer. In the hosted email, select **Copy activation key** and then **Copy key**
+in the browser, or select the key shown in the message. The key is tied to that installation and owner
+email. Observer verifies it locally and keeps it in the authentication database. The collector can
+restart and keep working when the registration service is offline.
+
+![Observer's free activation page with the email request and activation key field](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/observer-activation.png)
+
+### Run the registration service
+
+Create a dedicated directory and an Ed25519 signing key on the registration server. Keep the private key
+on that server and distribute the public key to the Observer installations using it.
+
+```bash
+umask 077
+openssl genpkey -algorithm Ed25519 -out registration-private.pem
+openssl pkey -in registration-private.pem -pubout -out registration-public.pem
+```
+
+Set the following environment on the registration server. Use the same HTTPS origin on the installer
+and the server. Use a URL-encoded SMTP credential and set it through the service environment.
+
+```dotenv
+OBSERVE_REGISTRATION_URL=https://register.example.com
+OBSERVE_REGISTRATION_DB=/var/lib/observer-registration/registrations.sqlite
+OBSERVE_REGISTRATION_PRIVATE_KEY_FILE=/etc/observer-registration/private.pem
+OBSERVE_REGISTRATION_SMTP_URL=smtps://user:password@smtp.example.com:465
+OBSERVE_REGISTRATION_FROM=Observer Registration <registration@example.com>
+```
+
+Run `npx next-observer registration-server`. The process binds to loopback on port 4320 by default.
+Expose it at the configured HTTPS origin through a reverse proxy. The service records the owner email,
+installation ID and issuance timestamps needed to resend the same key. Requests carry the installation ID
+and email. Telemetry and project data stay in Observer's own storage.
+
+### Require activation in an Observer instance
+
+Configure the collector with both the registration URL and the verification key from the registration service.
+For an existing collector, also configure an owner database. A new persistent collector creates it
+automatically. Preserve the owner database when restoring backups to retain the same installation ID.
+
+```dotenv
+OBSERVE_REGISTRATION_URL=https://register.example.com
+OBSERVE_REGISTRATION_PUBLIC_KEY_FILE=/etc/next-observer/registration-public.pem
+```
+
+Restart the collector, then open its UI as the owner. The first request for a key uses the registration service.
+Pasting a key from the inbox and all later sign-ins work without a connection to that service.
+Changing the registration origin or rotating the verification key requires the owner to request
+and apply a new key.
+
+## Use your own PostgreSQL
+
+Set `OBSERVE_POSTGRES_URL` to store incoming traces and metrics in PostgreSQL, including a Supabase
+Postgres database. Owner accounts and sessions continue to use Observer's local SQLite database. Observer
+creates its telemetry tables and indexes in the `observer_telemetry` schema. The role
+needs permission to create that schema on first start, or to create and modify tables and indexes in
+an existing schema. Use a dedicated schema owner or application role.
+
+For a long-running Observer, use a direct PostgreSQL connection. A Supabase instance on an IPv4-only
+network can use the Session pooler. Put the complete connection URL in the service's secret environment
+and verify the database certificate for remote connections. Set one telemetry backend URL per collector.
+
+```bash
+export OBSERVE_POSTGRES_URL='postgresql://observer@db.example.com:5432/observer?sslmode=verify-full'
+export OBSERVE_TRACE_RETENTION_DAYS=90
+
+npx next-observer collector --trace-db ./traces.sqlite --semantic-db ./semantic.sqlite
+```
+
+Keep your existing SQLite paths to preserve boards, checks, semantic sessions, goals and tasks. Overview
+aggregates are computed in PostgreSQL. Trace retention follows the latest span in each trace, and
+metric retention follows each point's receipt time.
+
+Use the same connection settings to copy traces from an SQLite snapshot. The command keeps trace and span
+IDs and skips spans that were copied by an earlier run. The snapshot stays read-only. Choose a destination
+retention period that covers the oldest source span before importing.
+
+```bash
+npx next-observer migrate-traces --from ./observer-traces-snapshot.sqlite
+```
+
+## Use your own ClickHouse
+
+Set `OBSERVE_CLICKHOUSE_URL` to an HTTP(S) endpoint to store live traces and metrics in your ClickHouse
+database. Observer computes Overview aggregates in ClickHouse and uses the same trace IDs for the waterfall,
+boards, and links from recorded sessions. Without this setting, the default storage behavior applies.
+A file-backed SQLite installation also calculates Overview on a read-only worker so long time windows
+can run while the collector serves other pages.
+
+Create a database for one Observer installation. Its account needs permission to create tables and a
+materialized view in that database, insert telemetry, and read the tables. Export the connection settings
+in the Observer service environment. Credentials belong in the service's secret configuration.
+
+```bash
+export OBSERVE_CLICKHOUSE_URL=https://clickhouse.example.com:8443
+export OBSERVE_CLICKHOUSE_DATABASE=observer
+export OBSERVE_CLICKHOUSE_USER=observer
+# Set OBSERVE_CLICKHOUSE_PASSWORD through the service environment.
+export OBSERVE_TRACE_RETENTION_DAYS=90
+
+npx next-observer collector --trace-db ./traces.sqlite --semantic-db ./semantic.sqlite
+```
+
+With ClickHouse configured, keep `--trace-db` set to the existing SQLite path to retain boards and
+scheduled test configuration. The semantic SQLite path still holds recorded sessions, goals and tasks.
+ClickHouse manages telemetry retention with table TTLs. Choose the span retention when creating the
+tables, and update the database TTL explicitly if you later change the retention configuration.
+Run one writing Observer instance per ClickHouse database.
+
+To migrate existing traces, take a consistent snapshot of the SQLite database and import it with
+the same ClickHouse environment. The command keeps original trace and span IDs, skips duplicates
+on retry, and leaves the SQLite file untouched. Set the destination retention long enough to include
+the oldest timestamp in the snapshot. Switch the collector after the copied history is verified.
+
+```bash
+npx next-observer migrate-traces --from ./observer-traces-snapshot.sqlite
+```
 
 ## Models for the AI agents
 
@@ -421,16 +636,25 @@ investigated. Questions you ask are not counted. `GET /api/chat` shows how much 
 | `OBSERVE_AI` | `mock` | `mock` \| `real` |
 | `OBSERVE_DETECTOR` | on | `off` disables the anomaly detector |
 | `OBSERVE_AUTO_INVESTIGATIONS` | `5/60m` | investigations the agents start on their own per period: `5`, `5/30m`, `5/2h`; `0` = only when asked |
-| `OBSERVE_APP_URL` | `http://localhost:3000` | where the checks from `observe.checks.ts` are sent |
+| `OBSERVE_APP_URL` | `http://localhost:3000` | target application for HTTP paths and Playwright checks |
+| `OBSERVE_PLAYWRIGHT_RUNNER_SOCKET` | — | Unix socket for the native runner handling uploaded tests, such as `/run/observer-playwright.sock` |
+| `OBSERVE_PLAYWRIGHT_UPLOADS` | off | `on` enables Docker execution for uploaded tests when a socket is not configured |
 | `OBSERVE_PLAYWRIGHT_MEMORY`, `OBSERVE_PLAYWRIGHT_CPU` | — | memory and CPU limits for a Playwright check run (Linux with `systemd-run`): `1G`, `512M`; `100%` |
 | `OBSERVE_KITANA_PROVIDERS` | `claude,codex,ollama,api-key` | the order Kitana tries; on a server without the CLIs `api-key` (with `ANTHROPIC_API_KEY`) |
 | `OBSERVE_KITANA_API_MODEL` | `claude-sonnet-5-5` | the model Kitana asks for through the API key |
 | `OBSERVE_MODEL_TIMEOUT_MS` | `90000` | how long one model call may take before it is started again |
 | `OBSERVE_API_KEY` | — | require `x-api-key` on ingest (`/v1/traces`) |
 | `OBSERVE_CAPTURE_DIR` | — | opt-in local run capture directory (`--capture-dir`) |
-| `OBSERVE_TRACE_DB` | — | keep traces in this SQLite file instead of memory (`--trace-db`) |
+| `OBSERVE_TRACE_DB` | — | SQLite path for boards and check configuration. Also stores traces when no external telemetry backend is configured |
+| `OBSERVE_POSTGRES_URL` | — | PostgreSQL connection URI for external trace and metric storage |
+| `OBSERVE_CLICKHOUSE_URL` | — | HTTP(S) endpoint for external trace and metric storage |
+| `OBSERVE_CLICKHOUSE_DATABASE`, `OBSERVE_CLICKHOUSE_USER`, `OBSERVE_CLICKHOUSE_PASSWORD` | — | connection settings for the ClickHouse database |
 | `OBSERVE_TRACE_RETENTION_DAYS` | `14` | how long traces are kept on disk (`--trace-retention-days`) |
-| `OBSERVE_UI_PASSWORD` | — | require a password for the UI, the query API and the chat (browser login, any user name) |
+| `OBSERVE_UI_PASSWORD` | — | shared browser password when an authentication database is not configured |
+| `OBSERVE_AUTH_DB` | — | persistent SQLite file for owner setup and browser sessions (`--auth-db`) |
+| `OBSERVE_PUBLIC_URL` | — | external HTTPS origin for owner authentication on a public installation |
+| `OBSERVE_REGISTRATION_URL` | — | HTTPS origin of the registration issuer |
+| `OBSERVE_REGISTRATION_PUBLIC_KEY_FILE` | — | local public key PEM file. Set with the issuer URL to require free activation |
 | `OBSERVE_PORT`, `OBSERVE_HOST`, `OBSERVE_ROOT` | `4318`, `127.0.0.1`, `.` | same as `--port`, `--host`, `--root` |
 
 Accepts OTLP/HTTP traces from any OpenTelemetry SDK or Collector: `application/json` and `application/x-protobuf`,

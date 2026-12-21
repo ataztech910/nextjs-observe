@@ -4,13 +4,16 @@ import { percentile } from './memory-storage.js'
 import { statusCode } from './span-label.js'
 import type { NormalizedSpan } from './types.js'
 
-export interface OverviewOptions {
+export interface OverviewQuery {
   nowMs: number
   windowMs: number
   endExclusive?: boolean
   /** Number of time buckets in the series. */
   buckets: number
   service?: string
+}
+
+export interface OverviewOptions extends OverviewQuery {
   /** Exact span name: the numbers of this one operation (any span kind) instead of all server requests. */
   operation?: string
   /** Cold requests count as traffic but stay out of latency — in next dev they include compiling the route. */
@@ -82,11 +85,16 @@ export const isRequest = (span: NormalizedSpan) => span.kind === 'server'
 export { statusCode }
 
 /** 5xx, or an error status without a code: the server failed. 4xx: the client asked for something wrong. */
-export function statusClass(span: NormalizedSpan): 'ok' | 'client' | 'server' {
-  const code = statusCode(span)
+export type RequestStatus = 'ok' | 'client' | 'server'
+
+export function statusClass(span: NormalizedSpan): RequestStatus {
+  return requestStatus(span.status, statusCode(span))
+}
+
+export function requestStatus(status: NormalizedSpan['status'], code?: number): RequestStatus {
   if (code !== undefined && code >= 500) return 'server'
   if (code !== undefined && code >= 400) return 'client'
-  return code === undefined && span.status === 'error' ? 'server' : 'ok'
+  return code === undefined && status === 'error' ? 'server' : 'ok'
 }
 
 const round = (n: number) => Math.round(n * 100) / 100
@@ -97,27 +105,46 @@ function change(current: number | null, previous: number | null): number | null 
   return round((current - previous) / previous)
 }
 
-function latency(spans: NormalizedSpan[]): { avgMs: number | null; p95Ms: number | null } {
+function latency(spans: Pick<OverviewSample, 'durationMs'>[]): { avgMs: number | null; p95Ms: number | null } {
   if (spans.length === 0) return { avgMs: null, p95Ms: null }
   const sorted = spans.map((s) => s.durationMs).sort((a, b) => a - b)
   return { avgMs: round(sorted.reduce((a, b) => a + b, 0) / sorted.length), p95Ms: round(percentile(sorted, 95)) }
 }
 
-const isFailure = (s: NormalizedSpan) => statusClass(s) === 'server'
+export interface OverviewSample {
+  service: string
+  name: string
+  startTimeMs: number
+  durationMs: number
+  status: RequestStatus
+  cold: boolean
+}
+
+const isFailure = (sample: OverviewSample) => sample.status === 'server'
 
 export function computeOverview(spans: NormalizedSpan[], options: OverviewOptions): Overview {
+  const selected = options.operation === undefined ? isRequest : (span: NormalizedSpan) => span.name === options.operation
+  return summarizeOverview(spans.filter(selected).map((span) => ({
+    service: span.service,
+    name: span.name,
+    startTimeMs: span.startTimeMs,
+    durationMs: span.durationMs,
+    status: statusClass(span),
+    cold: options.isColdStart?.(span) ?? false,
+  })), options)
+}
+
+export function summarizeOverview(samples: OverviewSample[], options: OverviewQuery): Overview {
   const { nowMs, windowMs, buckets } = options
   const fromMs = nowMs - windowMs
   const bucketMs = windowMs / buckets
-  const cold = options.isColdStart ?? (() => false)
-  const selected = options.operation === undefined ? isRequest : (s: NormalizedSpan) => s.name === options.operation
-  const requests = spans.filter((s) => selected(s) && (!options.service || s.service === options.service))
+  const requests = options.service ? samples.filter((sample) => sample.service === options.service) : samples
   const current = requests.filter((s) => s.startTimeMs >= fromMs && (options.endExclusive ? s.startTimeMs < nowMs : s.startTimeMs <= nowMs))
   const previous = requests.filter((s) => s.startTimeMs >= fromMs - windowMs && s.startTimeMs < fromMs)
-  const warm = (list: NormalizedSpan[]) => list.filter((s) => !cold(s))
+  const warm = (list: OverviewSample[]) => list.filter((sample) => !sample.cold)
 
   const requestSeries: RequestBucket[] = []
-  const byBucket: NormalizedSpan[][] = []
+  const byBucket: OverviewSample[][] = []
   for (let i = 0; i < buckets; i++) {
     requestSeries.push({ startMs: fromMs + i * bucketMs, ok: 0, clientErrors: 0, serverErrors: 0 })
     byBucket.push([])
@@ -125,11 +152,11 @@ export function computeOverview(spans: NormalizedSpan[], options: OverviewOption
   for (const s of current) {
     // The last bucket also takes a request exactly at nowMs.
     const i = Math.min(Math.floor((s.startTimeMs - fromMs) / bucketMs), buckets - 1)
-    const kind = statusClass(s)
+    const kind = s.status
     if (kind === 'server') requestSeries[i].serverErrors++
     else if (kind === 'client') requestSeries[i].clientErrors++
     else requestSeries[i].ok++
-    if (!cold(s)) byBucket[i].push(s)
+    if (!s.cold) byBucket[i].push(s)
   }
 
   const now = latency(warm(current))
@@ -137,7 +164,7 @@ export function computeOverview(spans: NormalizedSpan[], options: OverviewOption
   const failures = current.filter(isFailure).length
   const failuresBefore = previous.filter(isFailure).length
 
-  const routes = new Map<string, NormalizedSpan[]>()
+  const routes = new Map<string, OverviewSample[]>()
   for (const s of current) {
     const key = `${s.service}\u0000${s.name}`
     const group = routes.get(key)
@@ -146,8 +173,9 @@ export function computeOverview(spans: NormalizedSpan[], options: OverviewOption
   }
   const rows: RouteRow[] = [...routes.values()].map((group) => {
     // A route seen only cold still gets a number — the compile time is better than nothing — but it is flagged.
-    const coldOnly = warm(group).length === 0
-    const timed = coldOnly ? group : warm(group)
+    const warmed = warm(group)
+    const coldOnly = warmed.length === 0
+    const timed = coldOnly ? group : warmed
     return {
       service: group[0].service,
       operation: group[0].name,
