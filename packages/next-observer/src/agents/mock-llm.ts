@@ -50,24 +50,34 @@ export class MockLlm extends BaseLlm {
     const parts = request.contents.slice(Math.max(turnStart, 0)).flatMap((c) => c.parts ?? [])
     const called = new Set(parts.map((p) => p.functionCall?.name).filter(Boolean))
     const question = questionOf(request)
+    const requestedTrace = /\b[0-9a-f]{32}\b/i.exec(question)?.[0].toLowerCase()
 
-    for (const tool of Object.values(request.toolsDict ?? {})) {
+    const tools = Object.values(request.toolsDict ?? {})
+    if (requestedTrace) tools.sort((a, b) => Number(b.name === 'get_trace') - Number(a.name === 'get_trace'))
+    for (const tool of tools) {
       if (called.has(tool.name)) continue
       const declaration = tool._getDeclaration() as Declaration | undefined
       const required = declaration?.parameters?.required ?? declaration?.parametersJsonSchema?.required ?? []
-      // Agent-as-tool takes the question as `request`; `traceId` comes from a trace listed earlier in this turn. Tools needing
-      // anything else — or a trace id when none was listed yet — are skipped rather than called with garbage.
+      // Use the trace named in the question before looking for matching traces in tool results.
+      // Tools requiring other arguments are skipped.
       if (required.some((name) => name !== 'request' && name !== 'traceId')) continue
-      const traceId = required.includes('traceId') ? slowestTraceId(parts) : undefined
+      const traceId = required.includes('traceId') ? requestedTrace ?? slowestTraceId(parts) : undefined
       if (required.includes('traceId') && !traceId) continue
       const args = { ...(required.includes('request') ? { request: question } : {}), ...(traceId ? { traceId } : {}) }
       yield { content: { role: 'model', parts: [{ functionCall: { name: tool.name, args } }] }, turnComplete: true }
       return
     }
 
-    const results = parts
-      .filter((p) => p.functionResponse)
-      .map((p) => `${p.functionResponse!.name}: ${JSON.stringify(p.functionResponse!.response).slice(0, 400)}`)
+    const responses = parts.flatMap(part => part.functionResponse ? [part.functionResponse] : [])
+    const results = responses.map(response => {
+      if (requestedTrace && response.name === 'get_trace') {
+        const spans = response.response?.spans as { name?: unknown; error?: unknown }[] | undefined
+        const errors = Array.isArray(spans) ? spans.flatMap(span => typeof span.error === 'string' && span.error !== 'error'
+          ? [`${String(span.name)}: ${span.error}`] : []) : []
+        if (errors.length) return `get_trace: ${errors.join(' | ').slice(0, 400)}`
+      }
+      return `${response.name}: ${JSON.stringify(response.response).slice(0, 400)}`
+    })
     const text = `${MOCK_PREFIX} ${results.length ? results.join(' | ') : `no tools; question was: ${question}`}`
     yield { content: { role: 'model', parts: [{ text }] }, turnComplete: true }
   }

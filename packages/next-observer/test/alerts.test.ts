@@ -53,7 +53,7 @@ it('records provider errors without retaining secrets or ambiguous deliveries as
 it('allows an ingest key to submit enabled external alerts while management requires an owner', async () => {
   const ownerAuth = new OwnerAuthStore(':memory:')
   const db = new DatabaseSync(':memory:')
-  const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ok: true, result: { message_id: 17 } }))
+  const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ ok: true, result: { message_id: 17 } }))
   const alerts = new TelegramAlerts(db, transport)
   const collector = await startCollector({ port: 0, ownerAuth, alerts, apiKey: 'test-ingest', uiDir: false })
   async function request(path: string, body?: unknown, headers: Record<string, string> = {}) {
@@ -80,4 +80,65 @@ it('allows an ingest key to submit enabled external alerts while management requ
     expect(history.status).toBe(200)
     expect(await history.text()).not.toContain(botToken)
   } finally { await collector.close(); db.close(); ownerAuth.close() }
+})
+
+it('routes external events by application and records paused rules as skipped', async () => {
+  const db = new DatabaseSync(':memory:')
+  const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ ok: true, result: { message_id: 17 } }))
+  const alerts = new TelegramAlerts(db, transport)
+  try {
+    alerts.save({ enabled: true, chatId: settings.chatId, botToken }, true)
+    const [rule] = alerts.changeRules({ action: 'create', rule: {
+      name: 'Registration demo', enabled: true, cooldownMinutes: 10, condition: { kind: 'external', app: 'registration-demo' },
+    } }, () => {})
+    expect(await alerts.external({ ...message, app: 'another-app' }, 'https://observer.example')).toMatchObject({ status: 'skipped' })
+    expect(await alerts.external({ ...message, app: 'registration-demo' }, 'https://observer.example')).toMatchObject({ status: 'sent', rule: rule.name })
+    expect(await alerts.external({ ...message, id: 'later', app: 'registration-demo' }, 'https://observer.example')).toMatchObject({ status: 'skipped', detail: 'Alert rule is in cooldown.' })
+    alerts.changeRules({ action: 'setEnabled', id: rule.id, enabled: false }, () => {})
+    expect(await alerts.external({ ...message, id: 'paused', app: 'registration-demo' }, 'https://observer.example'))
+      .toMatchObject({ status: 'skipped', detail: 'No active alert rule matched this event.' })
+    expect(transport).toHaveBeenCalledTimes(1)
+  } finally { await alerts.close(); db.close() }
+})
+
+it('sends one goal alert per breach and rearms after recovery', async () => {
+  const db = new DatabaseSync(':memory:')
+  const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ ok: true, result: { message_id: 17 } }))
+  const alerts = new TelegramAlerts(db, transport)
+  try {
+    alerts.save({ enabled: true, chatId: settings.chatId, botToken }, true)
+    const goalId = 'c'.repeat(16)
+    alerts.changeRules({ action: 'create', rule: {
+      name: 'Daily registrations', enabled: true, cooldownMinutes: 0,
+      condition: { kind: 'goal', goalId, metric: 'converted', window: '24h', below: 10, minVisits: 5 },
+    } }, () => {})
+    const apply = (converted: number, sessions: number) => alerts.evaluateGoals('https://observer.example', () => ({ name: 'Registrations', converted, sessions }))
+    apply(0, 3)
+    expect(transport).toHaveBeenCalledTimes(0)
+    apply(3, 15)
+    apply(4, 16)
+    expect(transport).toHaveBeenCalledTimes(1)
+    apply(12, 16)
+    apply(3, 15)
+    expect(transport).toHaveBeenCalledTimes(2)
+    const body = JSON.parse(String(transport.mock.calls[0][1]?.body))
+    expect(body.text).toContain('3 conversions over the last 24h')
+    expect(body.text).toContain('https://observer.example/goals/' + goalId)
+    await alerts.close()
+    expect(alerts.history().map(delivery => delivery.status)).toEqual(['sent', 'sent'])
+  } finally { await alerts.close(); db.close() }
+})
+
+it('keeps existing channel selections as editable rules on upgrade', async () => {
+  const db = new DatabaseSync(':memory:')
+  db.exec('CREATE TABLE alert_settings (id INTEGER PRIMARY KEY, value TEXT NOT NULL)')
+  db.prepare('INSERT INTO alert_settings VALUES (1, ?)').run(JSON.stringify({ ...settings, incidents: true }))
+  const first = new TelegramAlerts(db)
+  expect(first.rules.list().map(rule => rule.condition.kind)).toEqual(['incident', 'external'])
+  first.changeRules({ action: 'delete', id: 'legacy-external' }, () => {})
+  const second = new TelegramAlerts(db)
+  expect(second.rules.list().map(rule => rule.condition.kind)).toEqual(['incident'])
+  await first.close()
+  await second.close()
+  db.close()
 })

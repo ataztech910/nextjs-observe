@@ -495,11 +495,24 @@ owner database and is never echoed back to the browser. Restrict access to this 
 Saving the setting applies it to new Investigations and Board messages. Active calls finish on their
 previous model, and the next investigation starts a fresh model conversation.
 
-**Settings → AI usage** lists new questions and separates totals by Investigations and Boards. USD
+For Gemini, Anthropic and OpenAI, the model picker can load available models from the provider
+using the saved, environment or newly entered API key. The public LiteLLM cost map supplies
+reference models and estimated prices per million tokens. Pick a model to populate supported
+rates and edit them to match your account. Custom model IDs and manual rates are supported.
+
+When a real AI model is active, **Usage & Costs** appears in the sidebar. It lists new questions and separates
+totals by Investigations and Boards. Owners can still open `/usage` to see previous usage. USD
 estimates use the rates you enter for input, output and cached input per million tokens. Configure the
 rates for your selected model. The report marks calls whose provider skipped token metadata, such as
 the current Kitana adapter, and marks totals with partially priced or partially measured calls. Rates
 apply when the call executes. Historical questions from before metering do not have usage records.
+
+Connected applications can submit a model-usage record to `POST /api/usage/events` with the
+server-side `x-api-key` used for ingest. Send `id`, `app`, `operation`, `started` (Unix milliseconds),
+`calls`, `input`, `output` and `estimated`, plus `usd` and `traceId` when available.
+Use a stable event ID per application. Replays with the same application and ID are deduplicated.
+The report displays these records under **Applications**. Omit prompts and responses.
+
 
 
 | `OBSERVE_AI` | Model |
@@ -557,12 +570,21 @@ enable Telegram, then choose which events to send. **Send test notification** ch
 destination. The delivery history shows the latest attempts, their source and the Telegram message
 ID when delivery is confirmed. An unconfirmed entry means Observer could not verify the outcome.
 
-Enable **Observer incidents** to notify when the detector or a scheduled check raises an incident.
-Enable **External alerts from apps with an ingest key** to accept alerts from another process,
-such as the registration regression demo. Applications submit JSON to `POST /api/alerts/events`
-with the same `x-api-key` used for ingest. The JSON object contains `id`, `title`, `body` and an
-optional `traceId`. Use a stable, project-specific event ID so a replay cannot create another
-delivery inside the retained history. Links in the Telegram message use the Observer public URL.
+Under **Alert rules**, add, edit, pause or delete rules. A rule can match an Observer incident
+(type, minimum severity and optional service), an external event (optional application ID), or
+a goal below a target (converted visits or conversion rate over a rolling window). Goal rules
+are evaluated once a minute and rearm after recovery. Minimum visits prevent alerts on sparse data.
+You can set a minimum delay between notifications from any rule. Existing channel switches are
+imported as editable rules.
+
+The **Service** filter shows names seen in recorded traces. Use **All services** to match any service
+or **Enter a service name** to match a service that has yet to report. Use the exact service name
+shown on its traces. This filter applies to incidents. External rules match the sender's application ID.
+
+External applications submit JSON to `POST /api/alerts/events` with the same `x-api-key` used for
+ingest. Send `id`, `title`, `body`, an optional `app` for rule matching and an optional `traceId`.
+Use a stable event ID so replays cannot create duplicate deliveries inside the retained history.
+Links in Telegram use the Observer public URL.
 
 ## Scheduled checks
 

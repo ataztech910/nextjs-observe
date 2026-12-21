@@ -1,4 +1,4 @@
-export type AlertSource = 'incident' | 'external' | 'test'
+export type AlertSource = 'incident' | 'external' | 'goal' | 'test'
 export type DeliveryStatus = 'sending' | 'sent' | 'failed' | 'unconfirmed' | 'skipped'
 
 export interface AlertDelivery {
@@ -10,6 +10,7 @@ export interface AlertDelivery {
   completedAt: number | null
   detail: string | null
   messageId: number | null
+  rule: string | null
 }
 
 export interface AlertSettingsView {
@@ -19,4 +20,20 @@ export interface AlertSettingsView {
   externalAvailable: boolean
   chatId: string
   hasBotToken: boolean
+}
+
+export const INCIDENT_TYPES = ['high_error_rate', 'high_latency', 'no_traffic', 'data_integrity', 'check_failed'] as const
+export type AlertWindow = '1h' | '24h' | '7d'
+export type AlertCondition =
+  | { kind: 'incident'; event?: typeof INCIDENT_TYPES[number]; severity?: 'warning' | 'critical'; service?: string }
+  | { kind: 'external'; app?: string }
+  | { kind: 'goal'; goalId: string; window: AlertWindow; metric: 'converted' | 'conversion'; below: number; minVisits: number }
+export interface AlertRuleInput {
+  name: string
+  enabled: boolean
+  cooldownMinutes: number
+  condition: AlertCondition
+}
+export interface AlertRule extends AlertRuleInput {
+  id: string
 }

@@ -1,7 +1,8 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
+import { useOwnerSignOut } from '@/lib/owner-sign-out'
 import { Link, Outlet } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
-import { Activity, Bell, ClipboardList, Gauge, Layers3, LayoutDashboard, LayoutGrid, ListChecks, LogOut, Menu, ScanSearch, Settings, Target, TriangleAlert, X } from 'lucide-react'
+import { Activity, Bell, ClipboardList, Coins, Gauge, Layers3, LayoutDashboard, LayoutGrid, ListChecks, LogOut, Menu, ScanSearch, Settings, Target, TriangleAlert, X } from 'lucide-react'
 import { LiveIndicator } from './live-indicator'
 import { ObserverOffline } from './observer-offline'
 import { RegressionBanner } from './regression-banner'
@@ -19,6 +20,7 @@ const destinations = [
   { to: '/performance', label: 'Performance', icon: Gauge },
   { to: '/semantic', label: 'Semantic', icon: Layers3 },
   { to: '/tasks', label: 'Tasks', icon: ClipboardList },
+  { to: '/usage', label: 'Usage & Costs', icon: Coins },
   { to: '/alerts', label: 'Alerts', icon: Bell },
   { to: '/settings', label: 'Settings', icon: Settings },
 ] as const
@@ -26,10 +28,7 @@ const destinations = [
 export function ObserverShell() {
   const [menuOpen, setMenuOpen] = useState(false)
   const owner = useQuery({ queryKey: ['owner-session'], queryFn: api.ownerStatus, retry: false, refetchInterval: 30_000 })
-  const signOut = useMutation({
-    mutationFn: api.ownerSignOut,
-    onSuccess: () => window.location.replace('/login'),
-  })
+  const signOut = useOwnerSignOut()
   useEffect(() => {
     if (!owner.data?.enabled) return
     const destination = owner.data.setupRequired ? '/setup'
@@ -43,8 +42,15 @@ export function ObserverShell() {
   const ToggleIcon = menuOpen ? X : Menu
   // Same query as the Performance page, so opening it does not ask again.
   const features = useQuery({ queryKey: ['performance-features'], queryFn: api.performanceFeatures, staleTime: Infinity })
-  const shown = destinations.filter(({ to }) => (to !== '/performance' || showsPerformance(features.data))
-    && ((to !== '/settings' && to !== '/alerts') || Boolean(owner.data?.enabled && owner.data.email)))
+  const hasOwnerAccess = Boolean(owner.data?.enabled && owner.data.email && !owner.data.registrationRequired)
+  const chat = useQuery({ queryKey: ['chat-info'], queryFn: api.chatInfo, enabled: hasOwnerAccess })
+  const showsUsage = chat.data?.enabled && chat.data.mode === 'real'
+  const shown = destinations.filter(({ to }) => {
+    if (to === '/performance') return showsPerformance(features.data)
+    if (to === '/usage') return hasOwnerAccess && showsUsage
+    if (to === '/settings' || to === '/alerts') return hasOwnerAccess
+    return true
+  })
 
   return <div className="min-h-dvh text-foreground md:grid md:grid-cols-[13rem_minmax(0,1fr)]">
     <aside className="sticky top-0 z-30 flex flex-col border-b border-sidebar-border bg-sidebar text-sidebar-foreground md:h-dvh md:border-r md:border-b-0">
@@ -71,7 +77,7 @@ export function ObserverShell() {
       {owner.data?.enabled && owner.data.email && (
         <div className={`${menuOpen ? 'block' : 'hidden'} space-y-1 border-t border-sidebar-border px-3 py-2 md:block`}>
           <p className="truncate px-2 text-xs text-muted-foreground" title={owner.data.email}>{owner.data.email}</p>
-          <button type="button" disabled={signOut.isPending} onClick={() => signOut.mutate()}
+          <button type="button" disabled={signOut.isPending} onClick={signOut.requestSignOut}
             className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-xs text-sidebar-accent-foreground hover:bg-sidebar-accent">
             <LogOut aria-hidden className="size-3.5" />
             Sign out
@@ -89,6 +95,7 @@ export function ObserverShell() {
         <Outlet />
       </main>
       <RegressionBanner />
+    {signOut.dialog}
     </div>
   </div>
 }
