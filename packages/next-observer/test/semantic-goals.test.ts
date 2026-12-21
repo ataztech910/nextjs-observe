@@ -54,6 +54,34 @@ const report = (s: SemanticStore) => s.goals.conversions(APP, T0, T0 + 24 * HOUR
 const goal = (s: SemanticStore, input: Record<string, unknown>) => s.goals.create({ app: APP, ...input })
 
 describe('goals, counted as Metrica counts them', () => {
+  it('counts a Studio prompt and a completed render as separate signals across recorded visits', () => {
+    store = new SemanticStore(':memory:')
+    const source = store
+    const capture = (session: string, sequence: number, extra: Record<string, unknown>, components: unknown[] = []) => source.append(JSON.stringify({
+      schema: 'next-observer/semantic-checkpoint@1', app: APP, sessionId: session, id: `${session}-${sequence}`,
+      previousId: sequence > 1 ? `${session}-${sequence - 1}` : null, sequence, timestamp: T0 + sequence * 2000,
+      reason: sequence === 1 ? 'initial' : 'generation', state: { route: '/studio/report', components }, ...extra,
+    }))
+    const prompt = { interaction: { id: 'prompt', status: 'completed', prompt: 'Sensitive prompt text' } }
+    const reportComponent = (building: boolean) => [{ id: 'report', type: 'studio-report', data: { building, spec: { title: 'Private report' } } }]
+    capture('finished', 1, prompt)
+    capture('finished', 2, {}, reportComponent(true))
+    capture('finished', 3, {}, reportComponent(false))
+    capture('finished', 4, {}, reportComponent(false))
+    capture('failed', 1, prompt)
+    capture('failed', 2, { interaction: { id: 'error', status: 'failed' } }, reportComponent(false))
+    for (const [name, value] of [['Prompt sent', 'semantic.prompt-sent'], ['Report rendered', 'semantic.report-rendered']]) {
+      goal(source, { kind: 'event', name, conditions: [{ on: 'event', op: 'equals', value }] })
+    }
+    const result = Object.fromEntries(report(source).map((row) => [row.name, row]))
+    expect(result['Prompt sent']).toMatchObject({ convertedSessions: 2, reaches: 2 })
+    expect(result['Report rendered']).toMatchObject({ convertedSessions: 1, reaches: 1 })
+    const evidence = source.goalEvidence({ app: APP, session: 'finished', checkpoint: 'finished-3' })
+    expect(evidence?.selected).toMatchObject({ sequence: 3, events: ['semantic.report-rendered'] })
+    expect(JSON.stringify(evidence)).not.toContain('Sensitive prompt text')
+    expect(JSON.stringify(evidence)).not.toContain('Private report')
+  })
+
   it('counts reaches, converted visits and visitors for an event goal; a repeat within a second is one reach', () => {
     const s = seeded()
     goal(s, { kind: 'event', name: 'Opened a venue', conditions: [{ on: 'event', op: 'equals', value: 'market.open-venue' }] })

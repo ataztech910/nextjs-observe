@@ -4,7 +4,7 @@ import { resourceFromAttributes } from '@opentelemetry/resources'
 
 type ResourceMetrics = Parameters<typeof JsonMetricsSerializer.serializeRequest>[0]
 /** Upstream SDK export model → official serializers; enum values follow installed SDK 2.11.0. */
-export function performanceMetrics() {
+export function performanceMetrics(): { source: ResourceMetrics; json: ReturnType<typeof JSON.parse>; protobuf: Uint8Array } {
   const startTime: [number, number] = [1_800_000_000, 123456789]
   const endTime: [number, number] = [1_800_000_001, 123456789]
   const attributes = { scenario: 'search', variant: 'degraded' }

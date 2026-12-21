@@ -1,0 +1,13 @@
+[Unit]
+Description=Observer Playwright job socket
+
+[Socket]
+ListenStream=/run/observer-playwright.sock
+SocketUser=observer
+SocketMode=0600
+Accept=yes
+MaxConnections=2
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
