@@ -283,11 +283,14 @@ without an account.
 npx next-observer collector --auth-db ./observer-auth.sqlite --trace-db ./traces.sqlite
 ```
 
-Open the UI and follow **Create the instance owner**. Use the one-time setup code printed in the
-Observer console, enter the owner's email and a password, and submit the form. After setup, the
-screen switches to **Sign in**. The account and active sessions persist across restarts. Store the
-authentication database with your other Observer backups. On a service host, the setup code appears
-in the service logs.
+On the first interactive local start, Observer opens the one-time setup link in your browser.
+You can also open the link shown in the startup output. On a service host, the startup link
+uses the configured public HTTPS address. Keep the link private until the owner account is created.
+
+Enter an email address and password to create the owner. On later visits, use **Sign in**.
+The account and active sessions persist across restarts. Store the authentication database
+with your other Observer backups. If registration is configured, Observer then offers to
+email the owner a free activation key.
 
 ![Observer first-run owner setup](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/observer-owner-setup.png)
 
@@ -296,8 +299,7 @@ in the service logs.
 Keep the trace, semantic, and check configuration paths. Add `OBSERVE_AUTH_DB` pointing to a
 persistent file writable by the Observer service account. Set `OBSERVE_PUBLIC_URL` to the external
 HTTPS origin and keep the existing `OBSERVE_API_KEY` for telemetry ingestion. Configure the reverse
-proxy to pass through the public Host header. Restart Observer and create the owner using the console
-code. Once enabled, the UI and user-facing API require an owner cookie. The telemetry ingest key
+proxy to pass through the public Host header. Restart Observer and open the one-time setup link from the startup output to create the owner. Once enabled, the UI and user-facing API require an owner cookie. The telemetry ingest key
 and the task worker key continue to authenticate their own endpoints.
 
 ### Reset the owner's password

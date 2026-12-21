@@ -51,8 +51,8 @@ export const HELP = `Usage:
   next-observer collector [--host <host>] [--port <n>] [--api-key <key>] [--ui-password <password>] [--demo]
       Start only the collector (e.g. on a server). Reads OBSERVE_HOST, OBSERVE_PORT, OBSERVE_API_KEY, OBSERVE_UI_PASSWORD.
       --api-key protects ingest (x-api-key); --ui-password protects the UI, API and chat (browser login).
-      --auth-db <file> (or OBSERVE_AUTH_DB) enables owner setup and login. A public instance also needs HTTPS
-      OBSERVE_PUBLIC_URL and an ingest key.
+      --auth-db <file> (or OBSERVE_AUTH_DB) enables owner setup and login. Open the one-time setup link printed at
+      startup to create the owner. A public instance also needs HTTPS OBSERVE_PUBLIC_URL and an ingest key.
       --trace-db <file> (or OBSERVE_TRACE_DB) keeps traces on disk (SQLite), so they outlive a restart; without it they
       live in memory. --trace-retention-days <n> (or OBSERVE_TRACE_RETENTION_DAYS, default 14) is how long they are kept.
       --semantic-db <file> enables semantic checkpoints: on a loopback collector, or with both --api-key and --ui-password.
@@ -165,6 +165,7 @@ export interface CliDeps {
   cwd: string
   log: (line: string) => void
   readOwnerPassword?: () => Promise<string>
+  openOwnerSetup?: (url: string) => void
   spawn: (command: string, args: string[], options: SpawnOptions) => ChildProcess
   /** Resolves when the CLI should stop (SIGINT/SIGTERM in real use). */
   shutdownSignal: Promise<string>
@@ -354,7 +355,7 @@ async function boardModelFor(deps: CliDeps) {
   })
 }
 
-async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collector; chatLine: string; stop: () => Promise<void> }> {
+async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collector; chatLine: string; setupUrl?: string; stop: () => Promise<void> }> {
   if (args.authDb) {
     try { ownerTransport(args.host, args.publicUrl, args.apiKey) }
     catch (error) { throw new CliError((error as Error).message) }
@@ -410,7 +411,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
   traces: { close(): void | Promise<void> } | undefined, boardStore: BoardStore | undefined, traceLabel?: string, metricStorage?: CollectorOptions['metricStorage'],
   ownerAuth?: OwnerAuthStore,
   registration?: InstallationRegistration,
-): Promise<{ collector: Collector; chatLine: string; stop: () => Promise<void> }> {
+): Promise<{ collector: Collector; chatLine: string; setupUrl?: string; stop: () => Promise<void> }> {
   if (args.demo) await seedDemo(storage)
   const first = await loadChat(storage, args.root, deps)
   const chatLine = first.line
@@ -446,7 +447,6 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
   const boardModel = first.chat?.mode === 'real' ? await boardModelFor(deps) : undefined
   if (!boardModel) lines.push('             building boards by chat needs a model (OBSERVE_AI=real)')
   if (args.semanticDb) lines.push('  semantic   enabled · /semantic')
-  if (ownerAuth?.setupCode) lines.push(`  owner setup  open /setup and enter this one-time code: ${ownerAuth.setupCode}`)
   const line = lines.join('\n')
   const taskWorkflow = args.semanticDb && deps.env.OBSERVE_TASK_WORKER_KEY ? (await import('./tasks/worker.js')).taskWorkflowConfig(deps.env) : undefined
   const semantic = args.semanticDb ? new (await import('./collector/semantic.js')).SemanticStore(args.semanticDb) : undefined
@@ -517,9 +517,12 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
     const stopWatching = watchProjectFiles(args.root, (kind) => {
       queue = queue.then(kind === 'checks' ? reloadChecks : reloadAgents)
     })
+    const code = ownerAuth?.setupCode
+    const setupUrl = code ? new URL(`/setup#setup=${code}`, args.publicUrl || collector.url).href : undefined
     return {
       collector,
       chatLine: line,
+      setupUrl,
       stop: async () => {
         stopped = true
         stopWatching()
@@ -561,9 +564,15 @@ function banner(collector: Collector, extra: string[] = []): string {
   ].join('\n')
 }
 
+function announceStartup(args: CliArgs, deps: CliDeps, collector: Collector, lines: string[], setupUrl?: string): void {
+  if (setupUrl) lines.push(`  owner setup  ${setupUrl}`)
+  deps.log(banner(collector, lines))
+  if (setupUrl?.startsWith('http://') && LOCAL_HOSTS.has(args.host)) deps.openOwnerSetup?.(setupUrl)
+}
+
 async function runCollector(args: CliArgs, deps: CliDeps): Promise<number> {
-  const { collector, chatLine, stop } = await start(args, deps)
-  deps.log(banner(collector, [chatLine, ...authLines(args)]))
+  const { collector, chatLine, setupUrl, stop } = await start(args, deps)
+  announceStartup(args, deps, collector, [chatLine, ...authLines(args)], setupUrl)
   await deps.shutdownSignal
   await stop()
   return 0
@@ -571,8 +580,8 @@ async function runCollector(args: CliArgs, deps: CliDeps): Promise<number> {
 
 async function runDev(args: CliArgs, deps: CliDeps): Promise<number> {
   const nextBin = resolveNextBin(args.root)
-  const { collector, chatLine, stop } = await start(args, deps)
-  deps.log(banner(collector, [chatLine, `  app        ${['next dev', ...args.nextArgs].join(' ')} in ${args.root}`]))
+  const { collector, chatLine, setupUrl, stop } = await start(args, deps)
+  announceStartup(args, deps, collector, [chatLine, `  app        ${['next dev', ...args.nextArgs].join(' ')} in ${args.root}`], setupUrl)
 
   const child = deps.spawn(process.execPath, [nextBin, 'dev', ...args.nextArgs], {
     cwd: args.root,

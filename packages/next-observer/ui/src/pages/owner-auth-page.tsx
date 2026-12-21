@@ -1,13 +1,24 @@
-import { useState, type FormEvent } from 'react'
+import { useState, useSyncExternalStore, type FormEvent } from 'react'
 import { api } from '@/api'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 
+function watchSetupLink(update: () => void): () => void {
+  window.addEventListener('hashchange', update)
+  return () => window.removeEventListener('hashchange', update)
+}
+
+function setupLinkCode(): string | null {
+  const code = new URLSearchParams(window.location.hash.slice(1)).get('setup')
+  return code && /^[A-Za-z0-9_-]{43}$/.test(code) ? code : null
+}
+
 export function OwnerAuthPage({ setup }: { setup: boolean }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const retryUrl = new URLSearchParams(window.location.search).get('returnTo')
+  const setupCode = useSyncExternalStore(watchSetupLink, setupLinkCode)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -19,7 +30,7 @@ export function OwnerAuthPage({ setup }: { setup: boolean }) {
       const result = await api.enterOwner(setup, {
         email: values.get('email'),
         password: values.get('password'),
-        ...(setup ? { code: values.get('code') } : {}),
+        ...(setup ? { code: setupCode ?? values.get('code') } : {}),
         returnTo: retryUrl,
       })
       window.location.replace(result.destination)
@@ -38,10 +49,12 @@ export function OwnerAuthPage({ setup }: { setup: boolean }) {
       <Card className="gap-5 px-6 py-6">
         <header className="space-y-2">
           <h1 className="text-xl font-semibold tracking-tight">{setup ? 'Create the instance owner' : 'Sign in to Observer'}</h1>
-          {setup && <p className="text-sm text-muted-foreground">Use the one-time setup code printed when Observer started.</p>}
+          {setup && <p className="text-sm text-muted-foreground">{setupCode
+            ? 'Use an email address and password to sign in to this Observer instance.'
+            : 'Open the one-time setup link shown when Observer started, or enter its setup code below.'}</p>}
         </header>
         <form className="space-y-4" onSubmit={(event) => void submit(event)}>
-          {setup && (
+          {setup && !setupCode && (
             <label className="grid gap-1.5 text-sm" htmlFor="owner-code">
               Setup code
               <Input type="password" id="owner-code" name="code" autoComplete="one-time-code" spellCheck={false} required maxLength={43} />

@@ -157,13 +157,20 @@ describe('run collector with --trace-db', () => {
       }],
     }
     const first = harness()
+    const opened: string[] = []
+    first.deps.openOwnerSetup = (url) => { opened.push(url) }
     const running = run(['collector', '--port', '0', '--trace-db', db], first.deps)
     await until(first.collectorUrl)
     expect(first.logs[0]).toContain(`traces     ${db} · kept 14 days`)
     expect(first.logs[0]).toContain('boards     /boards · kept with the traces')
-    const code = first.logs[0].match(/one-time code: ([A-Za-z0-9_-]+)/)?.[1]
-    expect(code).toBeTruthy()
     const origin = first.collectorUrl()!
+    const link = new URL(first.logs[0].match(/owner setup\s+(https?:\/\/\S+)/)![1])
+    expect(link.origin).toBe(origin)
+    expect(link.pathname).toBe('/setup')
+    expect(link.search).toBe('')
+    expect(opened).toEqual([link.href])
+    const code = new URLSearchParams(link.hash.slice(1)).get('setup')
+    expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/)
     const owner = await fetch(`${origin}/api/auth/setup`, { method: 'POST',
       headers: { 'content-type': 'application/json', origin },
       body: JSON.stringify({ code, email: 'owner@example.test', password: 'a long fixture password' }) })
@@ -177,13 +184,32 @@ describe('run collector with --trace-db', () => {
     expect(await running).toBe(0)
 
     const second = harness()
+    second.deps.openOwnerSetup = (url) => { opened.push(url) }
     const again = run(['collector', '--port', '0', '--trace-db', db], second.deps)
     await until(second.collectorUrl)
+    expect(second.logs[0]).not.toContain('owner setup')
+    expect(opened).toEqual([link.href])
     const traces = (await (await fetch(`${second.collectorUrl()}/api/traces`, { headers: { cookie } })).json()) as { traceId: string; rootName: string; durationMs: number }[]
     expect(traces).toMatchObject([{ traceId: 'ab'.repeat(16), rootName: 'GET /checkout', durationMs: 250 }])
     expect(await (await fetch(`${second.collectorUrl()}/api/boards`, { headers: { cookie } })).json()).toMatchObject([{ title: 'Kept board' }])
     second.stop()
     expect(await again).toBe(0)
+  })
+
+  it('prints the public HTTPS setup link without trying to open a browser on the server', async () => {
+    const db = join(mkdtempSync(join(tmpdir(), 'nxo-public-owner-')), 'owner.sqlite')
+    const h = harness({ OBSERVE_PUBLIC_URL: 'https://observer.example.test', OBSERVE_API_KEY: 'test-ingest' })
+    const opened: string[] = []
+    h.deps.openOwnerSetup = (url) => { opened.push(url) }
+    const running = run(['collector', '--port', '0', '--auth-db', db], h.deps)
+    try {
+      await until(h.collectorUrl)
+      expect(h.logs[0]).toMatch(/owner setup +https:\/\/observer\.example\.test\/setup#setup=[A-Za-z0-9_-]{43}/)
+      expect(opened).toEqual([])
+    } finally {
+      h.stop()
+      expect(await running).toBe(0)
+    }
   })
 
   it('says traces are in memory without it', async () => {
