@@ -2,29 +2,36 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import type { Anomaly } from '../debug/detector.js'
-import type { AlertDelivery, AlertSettingsView, AlertSource } from './types.js'
+import type { AlertCondition, AlertDelivery, AlertRuleInput, AlertSettingsView, AlertSource } from './types.js'
+import { AlertError, AlertRules, appName, cooled } from './rules.js'
+export { AlertError } from './rules.js'
 
 const botToken = z.string().trim().regex(/^\d{1,20}:[A-Za-z0-9_-]{20,128}$/)
 const chatId = z.string().trim().regex(/^(?:-?\d{1,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$/)
 const settings = z.strictObject({
   enabled: z.boolean(),
-  incidents: z.boolean(),
-  external: z.boolean(),
+  incidents: z.boolean().optional(),
+  external: z.boolean().optional(),
   chatId: z.union([chatId, z.literal('')]),
   botToken: botToken.nullable().optional(),
 })
+const storedSettings = settings.extend({ rulesMigrated: z.boolean().optional() })
 const externalSchema = z.strictObject({
+  app: appName.optional(),
   id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/),
   title: z.string().trim().min(1).max(160),
   body: z.string().trim().min(1).max(2500),
   traceId: z.string().regex(/^[a-f0-9]{32}$/).optional(),
 })
-type Settings = z.infer<typeof settings>
-type Alert = z.infer<typeof externalSchema> & { source: AlertSource }
+type Settings = z.infer<typeof storedSettings>
+type Alert = z.infer<typeof externalSchema> & { source: AlertSource; rule?: string; link?: string }
+type GoalCondition = Extract<AlertCondition, { kind: 'goal' }>
+type GoalSample = { name: string; sessions: number; converted: number }
+const WINDOW_MS = { '1h': 3600_000, '24h': 86_400_000, '7d': 604_800_000 }
 type Outcome = Pick<AlertDelivery, 'status' | 'detail' | 'messageId'>
 
 const MAX_IN_FLIGHT = 4
-const SELECT_DELIVERY = 'id, source, title, status, started_at AS startedAt, completed_at AS completedAt, detail, message_id AS messageId'
+const SELECT_DELIVERY = 'id, source, title, status, started_at AS startedAt, completed_at AS completedAt, detail, message_id AS messageId, rule'
 const TITLES: Partial<Record<Anomaly['type'], string>> = {
   high_error_rate: 'Error rate increased',
   high_latency: 'Slow requests increased',
@@ -33,11 +40,8 @@ const TITLES: Partial<Record<Anomaly['type'], string>> = {
   check_failed: 'Synthetic check failed',
 }
 
-export class AlertError extends Error {
-  constructor(readonly status: number, message: string) { super(message) }
-}
-
 export class TelegramAlerts {
+  readonly rules: AlertRules
   private closing = false
   private readonly inFlight = new Set<Promise<AlertDelivery>>()
 
@@ -46,20 +50,36 @@ export class TelegramAlerts {
       CREATE TABLE IF NOT EXISTS alert_settings (id INTEGER PRIMARY KEY CHECK(id = 1), value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS alert_deliveries (
         id TEXT PRIMARY KEY, source TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
-        started_at INTEGER NOT NULL, completed_at INTEGER, detail TEXT, message_id INTEGER
+        started_at INTEGER NOT NULL, completed_at INTEGER, detail TEXT, message_id INTEGER, rule TEXT
       );
       CREATE INDEX IF NOT EXISTS alert_deliveries_recent ON alert_deliveries(started_at DESC, id);
     `)
+    if (!db.prepare('PRAGMA table_info(alert_deliveries)').all().some(column => column.name === 'rule')) {
+      db.exec('ALTER TABLE alert_deliveries ADD COLUMN rule TEXT')
+    }
+    this.rules = new AlertRules(db)
+    const previous = this.read()
+    if (!previous.rulesMigrated && (previous.incidents || previous.external)) {
+      if (previous.incidents) this.rules.legacy('incident', true)
+      if (previous.external) this.rules.legacy('external', true)
+      this.persist({ ...previous, rulesMigrated: true, incidents: undefined, external: undefined })
+    }
+  }
+
+  private persist(config: Settings) {
+    this.db.prepare('INSERT OR REPLACE INTO alert_settings (id, value) VALUES (1, ?)').run(JSON.stringify(config))
   }
 
   private read(): Settings {
     const row = this.db.prepare('SELECT value FROM alert_settings WHERE id = 1').get()
-    return row ? settings.parse(JSON.parse(String(row.value))) : { enabled: false, incidents: false, external: false, chatId: '' }
+    return row ? storedSettings.parse(JSON.parse(String(row.value))) : { enabled: false, chatId: '' }
   }
 
   view(externalAvailable: boolean): AlertSettingsView {
-    const { botToken, ...view } = this.read()
-    return { ...view, hasBotToken: Boolean(botToken), externalAvailable }
+    const { botToken, enabled, chatId } = this.read()
+    const active = this.rules.list().filter(rule => rule.enabled)
+    return { enabled, chatId, incidents: active.some(rule => rule.condition.kind === 'incident'),
+      external: active.some(rule => rule.condition.kind === 'external'), hasBotToken: Boolean(botToken), externalAvailable }
   }
 
   save(raw: unknown, externalAvailable: boolean): AlertSettingsView {
@@ -69,72 +89,138 @@ export class TelegramAlerts {
     if (next.botToken === undefined) next.botToken = this.read().botToken
     if (next.enabled && (!next.botToken || !next.chatId)) throw new AlertError(400, 'Save a bot token and chat ID before enabling delivery.')
     if (next.external && !externalAvailable) throw new AlertError(400, 'Configure an Observer ingest key to enable external alerts.')
-    this.db.prepare('INSERT OR REPLACE INTO alert_settings (id, value) VALUES (1, ?)').run(JSON.stringify(next))
+    if (next.incidents !== undefined) this.rules.legacy('incident', next.incidents)
+    if (next.external !== undefined) this.rules.legacy('external', next.external)
+    this.persist({ ...next, incidents: undefined, external: undefined, rulesMigrated: true })
     return this.view(externalAvailable)
   }
 
   history(): AlertDelivery[] {
     const rows = this.db.prepare(`SELECT ${SELECT_DELIVERY} FROM alert_deliveries ORDER BY started_at DESC, rowid DESC LIMIT 100`).all()
-    const cutoff = Date.now() - 15_000
-    return rows.map(row => {
-      const delivery = row as unknown as AlertDelivery
-      return delivery.status === 'sending' && delivery.startedAt < cutoff
-        ? { ...delivery, status: 'unconfirmed', detail: 'Observer did not record a Telegram response.' } : delivery
-    })
+    return rows.map(row => this.present(row as unknown as AlertDelivery))
+  }
+
+  private present(delivery: AlertDelivery): AlertDelivery {
+    return delivery.status === 'sending' && delivery.startedAt < Date.now() - 15_000
+      ? { ...delivery, status: 'unconfirmed', detail: 'Observer did not record a Telegram response.' } : delivery
   }
 
   private delivery(id: string): AlertDelivery {
-    return this.db.prepare(`SELECT ${SELECT_DELIVERY} FROM alert_deliveries WHERE id = ?`).get(id) as unknown as AlertDelivery
+    const row = this.db.prepare(`SELECT ${SELECT_DELIVERY} FROM alert_deliveries WHERE id = ?`).get(id) as unknown as AlertDelivery
+    return this.present(row)
+  }
+
+  private sendInBackground(alert: Alert, origin: string, config: Settings) {
+    void this.send(alert, origin, config).catch(() => {
+      console.warn('[next-observer] could not record an alert')
+    })
   }
 
   incident(anomaly: Anomaly, origin: string): void {
     const config = this.read()
-    if (!config.enabled || !config.incidents || this.closing) return
-    const [operation] = anomaly.operations
-    const scope = anomaly.subject ?? operation
-    const title = TITLES[anomaly.type] ?? 'Observer incident'
+    if (!config.enabled || this.closing) return
+    const scope = anomaly.subject ?? anomaly.operations[0]
+    const now = Date.now()
+    const rule = this.rules.entries().find(entry => {
+      const match = entry.condition
+      return entry.enabled && match.kind === 'incident' && (!match.event || match.event === anomaly.type)
+        && (!match.severity || match.severity === 'warning' || anomaly.severity === 'critical')
+        && (!match.service || (anomaly.subject ? anomaly.subject.service === match.service : anomaly.operations.some(op => op.service === match.service)))
+        && cooled(entry, now)
+    })
+    if (!rule || this.exists('incident', anomaly.id)) return
+    this.rules.fired(rule.id, now)
     const body = [
       anomaly.severity.toUpperCase(),
       anomaly.check?.name ?? [scope?.service, scope?.operation].filter(Boolean).join(' · '),
       anomaly.check?.reason,
     ].filter(Boolean).join('\n').slice(0, 2500)
-    const traceId = anomaly.check?.traceId ?? anomaly.integrityFailures?.[0]?.traceId
-    void this.send({ id: anomaly.id, source: 'incident', title, body, traceId }, origin, config).catch(() => {
-      console.warn('[next-observer] could not record an incident alert')
-    })
+    this.sendInBackground({
+      id: anomaly.id, source: 'incident', title: TITLES[anomaly.type] ?? 'Observer incident', body,
+      traceId: anomaly.check?.traceId ?? anomaly.integrityFailures?.[0]?.traceId, rule: rule.name,
+    }, origin, config)
   }
 
   external(raw: unknown, origin: string): Promise<AlertDelivery> {
     const data = externalSchema.safeParse(raw)
     if (!data.success) throw new AlertError(400, 'Invalid external alert event.')
     const config = this.read()
-    if (!config.external) throw new AlertError(403, 'External alerts are disabled.')
-    return this.send({ ...data.data, source: 'external' }, origin, config)
+    const { app, id } = data.data
+    // Keep old, unscoped event IDs compatible while isolating ID spaces of named apps.
+    const eventId = app ? `${app}/${id}` : id
+    if (this.exists('external', eventId)) return Promise.resolve(this.delivery('external:' + eventId))
+    const rules = this.rules.entries().filter(rule => rule.condition.kind === 'external')
+    if (!rules.length) throw new AlertError(403, 'Create an external alert rule in Observer.')
+    const now = Date.now()
+    const matched = rules.filter(rule => rule.condition.kind === 'external' && rule.enabled && (!rule.condition.app || rule.condition.app === app))
+    const rule = matched.find(entry => cooled(entry, now))
+    const event = { ...data.data, id: eventId, source: 'external' as const, rule: rule?.name ?? matched[0]?.name }
+    if (!rule) return this.send(event, origin, config, matched.length ? 'Alert rule is in cooldown.' : 'No active alert rule matched this event.')
+    if (config.enabled) this.rules.fired(rule.id, now)
+    return this.send(event, origin, config)
+  }
+
+  evaluateGoals(origin: string, sample: (condition: GoalCondition, from: number, to: number) => GoalSample | undefined, now = Date.now()): void {
+    const config = this.read()
+    if (!config.enabled || this.closing) return
+    for (const rule of this.rules.entries()) {
+      if (this.inFlight.size >= MAX_IN_FLIGHT) break
+      const condition = rule.condition
+      if (!rule.enabled || condition.kind !== 'goal') continue
+      try {
+        const measurement = sample(condition, now - WINDOW_MS[condition.window], now)
+        if (!measurement || measurement.sessions < condition.minVisits) continue
+        if (condition.metric === 'conversion' && measurement.sessions === 0) continue
+        const value = condition.metric === 'converted' ? measurement.converted : 100 * measurement.converted / measurement.sessions
+        if (value >= condition.below) {
+          if (rule.breached) this.rules.recover(rule.id)
+          continue
+        }
+        if (rule.breached || !cooled(rule, now)) continue
+        this.rules.fired(rule.id, now, true)
+        const unit = condition.metric === 'conversion' ? '%' : ' conversions'
+        this.sendInBackground({
+          id: randomUUID(), source: 'goal', title: rule.name,
+          body: `${measurement.name}: ${Number(value.toFixed(2))}${unit} over the last ${condition.window}. Threshold: ${condition.below}${unit}. ${measurement.sessions} visits.`,
+          rule: rule.name, link: '/goals/' + condition.goalId,
+        }, origin, config)
+      } catch {
+        console.warn('[next-observer] could not evaluate a goal alert')
+      }
+    }
+  }
+
+  changeRules(raw: unknown, validate: (rule: AlertRuleInput) => void) {
+    return this.rules.change(raw, validate)
+  }
+
+  private exists(source: AlertSource, id: string): boolean {
+    return Boolean(this.db.prepare('SELECT 1 FROM alert_deliveries WHERE id = ?').get(`${source}:${id}`))
   }
 
   test(origin: string): Promise<AlertDelivery> {
     return this.send({ id: randomUUID(), source: 'test', title: 'Observer test alert', body: 'This message verifies your Telegram destination.' }, origin, this.read())
   }
 
-  private async send(alert: Alert, origin: string, config: Settings): Promise<AlertDelivery> {
+  private async send(alert: Alert, origin: string, config: Settings, skip?: string): Promise<AlertDelivery> {
     if (this.closing) throw new AlertError(503, 'Observer is shutting down.')
     const id = `${alert.source}:${alert.id}`
     const configured = Boolean(config.botToken && config.chatId)
     const enabled = alert.source === 'test' || config.enabled
-    const status = !enabled || !configured ? 'skipped' : this.inFlight.size >= MAX_IN_FLIGHT ? 'failed' : 'sending'
+    const status = skip || !enabled || !configured ? 'skipped' : this.inFlight.size >= MAX_IN_FLIGHT ? 'failed' : 'sending'
     const now = Date.now()
-    const detail = !configured ? 'Save a bot token and chat ID.' : !enabled ? 'Telegram delivery is disabled.'
-      : status === 'failed' ? 'Other deliveries are in progress. Try again shortly.' : null
+    const detail = skip ?? (!configured ? 'Save a bot token and chat ID.' : !enabled ? 'Telegram delivery is disabled.'
+      : status === 'failed' ? 'Other deliveries are in progress. Try again shortly.' : null)
     const inserted = this.db.prepare(`
-      INSERT INTO alert_deliveries(id, source, title, status, started_at, completed_at, detail)
-      VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
-    `).run(id, alert.source, alert.title, status, now, status === 'sending' ? null : now, detail)
+      INSERT INTO alert_deliveries(id, source, title, status, started_at, completed_at, detail, rule)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
+    `).run(id, alert.source, alert.title, status, now, status === 'sending' ? null : now, detail, alert.rule ?? null)
     if (!inserted.changes) return this.delivery(id)
     this.db.prepare(`DELETE FROM alert_deliveries WHERE (status <> 'sending' OR started_at < ?)
       AND id IN (SELECT id FROM alert_deliveries ORDER BY started_at DESC, rowid DESC LIMIT -1 OFFSET 1000)`).run(now - 15_000)
     if (status !== 'sending') return this.delivery(id)
     const text = [
-      alert.title, alert.body, new URL('/chat', origin).href,
+      alert.title, alert.body, new URL(alert.link ?? '/chat', origin).href,
       alert.traceId && /^[a-f0-9]{32}$/.test(alert.traceId) ? new URL('/traces/' + alert.traceId, origin).href : undefined,
     ].filter(Boolean).join('\n')
     const task = this.deliver(config.botToken!, config.chatId, text).then(result => {

@@ -1,5 +1,5 @@
-import type { AlertDelivery, AlertSettingsView } from '../../src/alerts/types'
-export type { AlertDelivery, AlertSettingsView }
+import type { AlertDelivery, AlertRule, AlertRuleInput, AlertSettingsView } from '../../src/alerts/types'
+export type { AlertDelivery, AlertRule, AlertRuleInput, AlertSettingsView }
 import type { AiSettingsView, CatalogProvider, ModelCatalogView, TelemetrySettingsView, UsageReport, UsageRow, UsageScope } from '../../src/settings/types'
 export type { AiSettingsView, CatalogProvider, TelemetrySettingsView, UsageRow, UsageScope }
 import type { RunManifest, RunTraceSummary, RunTraceDetail } from '../../src/collector/run-types'
@@ -69,8 +69,10 @@ function query(params: Record<string, string | number | boolean | undefined>): s
 }
 
 export const api = {
-  alerts: () => get<{ settings: AlertSettingsView; deliveries: AlertDelivery[] }>('/api/alerts'),
-  saveAlertSettings: (body: Omit<AlertSettingsView, 'hasBotToken' | 'externalAvailable'> & { botToken?: string | null }) =>
+  alerts: () => get<{ settings: AlertSettingsView; deliveries: AlertDelivery[]; rules: AlertRule[]; goalsAvailable: boolean }>('/api/alerts'),
+  changeAlertRule: (body: { action: 'create'; rule: AlertRuleInput } | { action: 'update'; id: string; rule: AlertRuleInput }
+    | { action: 'setEnabled'; id: string; enabled: boolean } | { action: 'delete'; id: string }) => post<AlertRule[]>('/api/alerts/rules', body),
+  saveAlertSettings: (body: Pick<AlertSettingsView, 'enabled' | 'chatId'> & { botToken?: string | null }) =>
     post<AlertSettingsView>('/api/alerts/settings', body),
   testAlert: () => post<AlertDelivery>('/api/alerts/test', {}),
   aiSettings: () => get<AiSettingsView>('/api/settings/ai'),
@@ -128,7 +130,7 @@ export const api = {
   changeHome: (change: { add?: string; remove?: string; mode?: HomeMode; clear?: true }) => post<HomeBoards>('/api/boards/home', change),
   /** Applications with recorded sessions: product analytics counts their goals. */
   analyticsApps: () => get<string[]>('/api/analytics/apps'),
-  goals: (app: string) => get<Goal[]>(`/api/analytics/goals${query({ app })}`),
+  goals: (app?: string) => get<Goal[]>(`/api/analytics/goals${query({ app })}`),
   conversions: (app: string, fromMs: number, toMs: number) => get<ConversionsReport>(`/api/analytics/conversions${query({ app, fromMs, toMs })}`),
   goalDetail: (id: string, fromMs: number, toMs: number) => get<GoalDetail & { fromMs: number; toMs: number; bucketMs: number }>(`/api/analytics/goals/${id}${query({ fromMs, toMs })}`),
   goalTraces: (id: string, fromMs: number, toMs: number) => get<GoalTraces & { fromMs: number; toMs: number }>(`/api/analytics/goals/${id}/traces${query({ fromMs, toMs })}`),

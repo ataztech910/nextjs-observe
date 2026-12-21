@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type AlertDelivery, type AlertSettingsView } from '@/api'
 import { PageHeader } from '@/components/page-header'
+import { AlertRulesPanel } from '@/components/alert-rules'
 import { Button } from '@/components/ui/button'
 
 const key = ['alerts'] as const
@@ -10,7 +11,7 @@ const statusLabel = {
   sending: 'Sending', sent: 'Sent', failed: 'Failed', unconfirmed: 'Unconfirmed', skipped: 'Skipped',
 } satisfies Record<AlertDelivery['status'], string>
 const sourceLabel = {
-  incident: 'Incident', external: 'External', test: 'Test',
+  incident: 'Incident', external: 'External', goal: 'Goal', test: 'Test',
 } satisfies Record<AlertDelivery['source'], string>
 
 export function AlertsPage() {
@@ -21,19 +22,21 @@ export function AlertsPage() {
   return <div className="space-y-5">
     <PageHeader title="Alerts" />
     {alert.data ? <>
+      <AlertRulesPanel rules={alert.data.rules} goalsAvailable={alert.data.goalsAvailable} externalAvailable={alert.data.settings.externalAvailable} />
       <TelegramForm initial={alert.data.settings} />
       <section className="space-y-4 rounded-xl border bg-card p-5">
         <h2 className="text-lg font-semibold">Delivery history</h2>
         {alert.data.deliveries.length === 0 ? <p className="text-sm text-muted-foreground">No deliveries recorded.</p> :
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="text-muted-foreground"><tr>{['Time', 'Source', 'Alert', 'Status', 'Details'].map(text =>
+              <thead className="text-muted-foreground"><tr>{['Time', 'Source', 'Alert', 'Rule', 'Status', 'Details'].map(text =>
                 <th scope="col" key={text} className="p-2 font-medium whitespace-nowrap">{text}</th>,
               )}</tr></thead>
               <tbody>{alert.data.deliveries.map(delivery => <tr key={delivery.id} className="border-t">
                 <td className="p-2 whitespace-nowrap">{new Date(delivery.startedAt).toLocaleString()}</td>
                 <td className="p-2">{sourceLabel[delivery.source]}</td>
                 <td className="p-2 break-words">{delivery.title}</td>
+                <td className="p-2 text-muted-foreground">{delivery.rule ?? '—'}</td>
                 <td className={`p-2 font-medium ${delivery.status === 'sent' ? 'text-signal' : delivery.status === 'failed' ? 'text-destructive' : ''}`}>{statusLabel[delivery.status]}</td>
                 <td className="p-2 text-muted-foreground">{delivery.detail ?? (delivery.messageId !== null ? `Telegram message ${delivery.messageId}` : '—')}</td>
               </tr>)}</tbody>
@@ -67,7 +70,7 @@ function TelegramForm({ initial }: { initial: AlertSettingsView }) {
     const chatId = String(values.get('chatId') ?? '').trim()
     test.reset()
     save.mutate({
-      enabled, incidents: values.has('incidents'), external: values.has('external'), chatId,
+      enabled, chatId,
       ...(removeToken ? { botToken: null } : token ? { botToken: token } : {}),
     }, {
       onSuccess: data => {
@@ -96,15 +99,7 @@ function TelegramForm({ initial }: { initial: AlertSettingsView }) {
         <input type="checkbox" checked={enabled} onChange={event => { setEnabled(event.target.checked); if (event.target.checked) setRemoveToken(false) }} />
         Enable Telegram notifications
       </label>
-      <label className="flex items-center gap-2 text-sm">
-        <input name="incidents" type="checkbox" defaultChecked={initial.incidents} /> Observer incidents
-      </label>
-      <label className="flex items-center gap-2 text-sm">
-        <input name="external" type="checkbox" defaultChecked={initial.external} disabled={!initial.externalAvailable} />
-        External alerts from apps with an ingest key
-      </label>
     </fieldset>
-    {!initial.externalAvailable && <p className="text-sm text-muted-foreground">Set an Observer ingest key to receive external alerts.</p>}
     {save.error && <p role="alert" className="text-sm text-destructive">{save.error.message}</p>}
     {save.isSuccess && <p role="status" className="text-sm text-signal">Alert settings saved.</p>}
     {test.error && <p role="alert" className="text-sm text-destructive">{test.error.message}</p>}

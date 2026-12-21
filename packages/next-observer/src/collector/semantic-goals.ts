@@ -326,6 +326,10 @@ export class SemanticGoals {
     return sessions
   }
 
+  measure(goal: Goal, visits: SessionEvents[]): number {
+    return visits.reduce((converted, visit) => converted + Number(reachEvents(goal, visit).length > 0), 0)
+  }
+
   /** The Conversions report: every goal of the application over [fromMs, toMs), the period before it, and buckets. */
   conversions(app: string, fromMs: number, toMs: number, bucketMs: number): GoalResult[] {
     const current = this.sessions(app, fromMs, toMs)

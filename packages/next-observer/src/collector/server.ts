@@ -699,15 +699,27 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         .writeHead(401, { 'www-authenticate': 'Basic realm="next-observer", charset="UTF-8"', 'content-type': 'text/plain; charset=utf-8' })
         .end('next-observer: password required')
     }
-    if (url.pathname === '/api/alerts' || url.pathname === '/api/alerts/settings' || url.pathname === '/api/alerts/test') {
+    if (url.pathname === '/api/alerts' || url.pathname === '/api/alerts/settings' || url.pathname === '/api/alerts/test' || url.pathname === '/api/alerts/rules') {
       if (!ownerAuth || !alerts) throw new HttpError(404, 'alert management requires owner authentication')
       if (req.method === 'GET' && url.pathname === '/api/alerts') {
-        return send(res, 200, { settings: alerts.view(Boolean(options.apiKey)), deliveries: alerts.history() })
+        return send(res, 200, { settings: alerts.view(Boolean(options.apiKey)), deliveries: alerts.history(), rules: alerts.rules.list(), goalsAvailable: Boolean(options.semantic) })
       }
       if (req.method === 'POST' && url.pathname === '/api/alerts/settings') {
         if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
         const body = parseSemanticJson((await readBody(req, 4096)).toString('utf8'))
         return send(res, 200, alerts.save(body, Boolean(options.apiKey)))
+      }
+      if (req.method === 'POST' && url.pathname === '/api/alerts/rules') {
+        if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
+        const input = parseSemanticJson((await readBody(req, 8192)).toString('utf8'))
+        return send(res, 200, alerts.changeRules(input, rule => {
+          if (!rule.enabled) return
+          if (rule.condition.kind === 'external' && !options.apiKey) throw new AlertError(400, 'Set an Observer ingest key to use external rules.')
+          if (rule.condition.kind === 'goal') {
+            if (!options.semantic) throw new AlertError(400, 'Enable semantic recording to use goal rules.')
+            if (options.semantic.goals.get(rule.condition.goalId).archived) throw new AlertError(400, 'Choose an active goal.')
+          }
+        }))
       }
       if (req.method === 'POST' && url.pathname === '/api/alerts/test') {
         return send(res, 200, await alerts.test(alertOrigin()))
@@ -1086,6 +1098,28 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     server.listen(options.port ?? 4318, options.host ?? '127.0.0.1', resolve)
   })
   const detectorTimer = options.detector || options.checks?.anomalies ? setInterval(onAnomalies, options.detectorIntervalMs ?? 5000) : undefined
+  const goalStore = options.semantic?.goals
+  const goalTimer = alerts && goalStore ? setInterval(() => {
+    const windows = new Map<string, ReturnType<typeof goalStore.sessions>>()
+    alerts.evaluateGoals(alertOrigin(), (rule, from, to) => {
+      let goal
+      try { goal = goalStore.get(rule.goalId) }
+      catch (error) {
+        if (error instanceof CaptureError && error.status === 404) return
+        throw error
+      }
+      if (goal.archived) return
+      const key = `${goal.app}:${from}:${to}`
+      let visits = windows.get(key)
+      if (!visits) {
+        visits = goalStore.sessions(goal.app, from, to)
+        windows.set(key, visits)
+      }
+      return { name: goal.name, sessions: visits.length, converted: goalStore.measure(goal, visits) }
+    })
+  }, 60_000) : undefined
+  goalTimer?.unref()
+
   // A comment line every 15 s keeps proxies from closing idle SSE connections.
   const heartbeat = setInterval(() => {
     for (const res of subscribers) res.write(': ping\n\n')
@@ -1104,6 +1138,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     close: () =>
       new Promise<void>((resolve, reject) => {
         clearInterval(detectorTimer)
+        clearInterval(goalTimer)
         clearInterval(heartbeat)
         for (const res of subscribers) res.end()
         subscribers.clear()

@@ -570,12 +570,17 @@ enable Telegram, then choose which events to send. **Send test notification** ch
 destination. The delivery history shows the latest attempts, their source and the Telegram message
 ID when delivery is confirmed. An unconfirmed entry means Observer could not verify the outcome.
 
-Enable **Observer incidents** to notify when the detector or a scheduled check raises an incident.
-Enable **External alerts from apps with an ingest key** to accept alerts from another process,
-such as the registration regression demo. Applications submit JSON to `POST /api/alerts/events`
-with the same `x-api-key` used for ingest. The JSON object contains `id`, `title`, `body` and an
-optional `traceId`. Use a stable, project-specific event ID so a replay cannot create another
-delivery inside the retained history. Links in the Telegram message use the Observer public URL.
+Under **Alert rules**, add, edit, pause or delete rules. A rule can match an Observer incident
+(type, minimum severity and optional service), an external event (optional application ID), or
+a goal below a target (converted visits or conversion rate over a rolling window). Goal rules
+are evaluated once a minute and rearm after recovery. Minimum visits prevent alerts on sparse data.
+You can set a minimum delay between notifications from any rule. Existing channel switches are
+imported as editable rules.
+
+External applications submit JSON to `POST /api/alerts/events` with the same `x-api-key` used for
+ingest. Send `id`, `title`, `body`, an optional `app` for rule matching and an optional `traceId`.
+Use a stable event ID so replays cannot create duplicate deliveries inside the retained history.
+Links in Telegram use the Observer public URL.
 
 ## Scheduled checks
 
