@@ -31,7 +31,7 @@ export function AiUsageSummary({ scope, reference, live }: { scope: UsageScope; 
   return <p className="text-xs text-muted-foreground tabular-nums">{scope === 'boards' && 'Past 90 days · '}{totalLabel(totals)}</p>
 }
 
-export function AiUsageTable() {
+export function AiUsageReport() {
   const [days, setDays] = useState(7)
   const [scope, setScope] = useState<UsageScope>()
   const query = useQuery({ queryKey: ['ai-usage', days, scope], queryFn: () => api.aiUsage(days, scope), refetchInterval: 30_000, retry: false })
@@ -40,8 +40,7 @@ export function AiUsageTable() {
   return <section className="space-y-4 rounded-xl border bg-card p-5">
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h2 className="text-lg font-semibold">AI usage</h2>
-        <p className="text-sm text-muted-foreground">Tokens reported by providers and estimated costs based on the rates at the time of each call.</p>
+        <p className="text-sm text-muted-foreground">Tokens reported by providers and estimated costs at the rates in effect when each call ran.</p>
       </div>
       <div className="flex flex-wrap gap-3 text-sm">
         <label>Area <select className="rounded-md border bg-background p-2" value={scope ?? ''} onChange={e => setScope(e.target.value as UsageScope || undefined)}>
@@ -55,7 +54,23 @@ export function AiUsageTable() {
     {query.isLoading && <p role="status" className="text-sm">Loading usage…</p>}
     {query.error && <p role="alert" className="text-sm text-destructive">Could not load AI usage.</p>}
     {data && totals && (totals.questions ? <>
-      <p className="text-sm font-medium tabular-nums">{number.format(totals.questions)} questions · {totalLabel(totals)}</p>
+      <dl className="grid gap-3 sm:grid-cols-3">
+        <div className="rounded-lg border bg-background p-3">
+          <dt className="text-sm text-muted-foreground">Estimated cost</dt>
+          <dd className="mt-1 text-xl font-semibold tabular-nums">{totals.priced ? money.format(totals.usd) : 'Unavailable'}</dd>
+          {totals.priced > 0 && totals.priced < totals.calls && <p className="text-xs text-muted-foreground">{number.format(totals.priced)} of {number.format(totals.calls)} calls priced</p>}
+        </div>
+        <div className="rounded-lg border bg-background p-3">
+          <dt className="text-sm text-muted-foreground">Tokens</dt>
+          <dd className="mt-1 text-xl font-semibold tabular-nums">{totals.measured ? number.format(totals.tokens) : 'Unavailable'}</dd>
+          {totals.measured > 0 && totals.measured < totals.calls && <p className="text-xs text-muted-foreground">{number.format(totals.measured)} of {number.format(totals.calls)} calls reported tokens</p>}
+        </div>
+        <div className="rounded-lg border bg-background p-3">
+          <dt className="text-sm text-muted-foreground">Questions</dt>
+          <dd className="mt-1 text-xl font-semibold tabular-nums">{number.format(totals.questions)}</dd>
+          <p className="text-xs text-muted-foreground">{number.format(totals.calls)} model {totals.calls === 1 ? 'call' : 'calls'}</p>
+        </div>
+      </dl>
       {totals.questions > 100 && <p className="text-xs text-muted-foreground">Showing the latest 100 questions.</p>}
       <div className="overflow-x-auto">
         <table className="w-full text-left text-sm">

@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link, Outlet } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
-import { Activity, ClipboardList, Gauge, Layers3, LayoutDashboard, LayoutGrid, ListChecks, LogOut, Menu, ScanSearch, Settings, Target, TriangleAlert, X } from 'lucide-react'
+import { Activity, ClipboardList, Coins, Gauge, Layers3, LayoutDashboard, LayoutGrid, ListChecks, LogOut, Menu, ScanSearch, Settings, Target, TriangleAlert, X } from 'lucide-react'
 import { LiveIndicator } from './live-indicator'
 import { ObserverOffline } from './observer-offline'
 import { RegressionBanner } from './regression-banner'
@@ -19,6 +19,7 @@ const destinations = [
   { to: '/performance', label: 'Performance', icon: Gauge },
   { to: '/semantic', label: 'Semantic', icon: Layers3 },
   { to: '/tasks', label: 'Tasks', icon: ClipboardList },
+  { to: '/usage', label: 'Usage & Costs', icon: Coins },
   { to: '/settings', label: 'Settings', icon: Settings },
 ] as const
 
@@ -43,7 +44,7 @@ export function ObserverShell() {
   // Same query as the Performance page, so opening it does not ask again.
   const features = useQuery({ queryKey: ['performance-features'], queryFn: api.performanceFeatures, staleTime: Infinity })
   const shown = destinations.filter(({ to }) => (to !== '/performance' || showsPerformance(features.data))
-    && (to !== '/settings' || Boolean(owner.data?.enabled && owner.data.email)))
+    && ((to !== '/settings' && to !== '/usage') || Boolean(owner.data?.enabled && owner.data.email)))
 
   return <div className="min-h-dvh text-foreground md:grid md:grid-cols-[13rem_minmax(0,1fr)]">
     <aside className="sticky top-0 z-30 flex flex-col border-b border-sidebar-border bg-sidebar text-sidebar-foreground md:h-dvh md:border-r md:border-b-0">

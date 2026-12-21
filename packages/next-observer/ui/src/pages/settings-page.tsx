@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/page-header'
 import { api, type AiSettingsView, type TelemetrySettingsView } from '@/api'
-import { AiUsageTable } from '@/components/ai-usage'
 
 const control = 'h-9 w-full rounded-md border bg-background px-3 text-sm'
 const panel = 'space-y-4 rounded-xl border bg-card p-5'
@@ -18,19 +17,18 @@ const providers = {
 const databases = { sqlite: 'SQLite', postgres: 'PostgreSQL / Supabase', clickhouse: 'ClickHouse' }
 
 export function SettingsPage() {
-  const [tab, setTab] = useState<'ai' | 'database' | 'usage'>('ai')
+  const [tab, setTab] = useState<'ai' | 'database'>('ai')
   const ai = useQuery({ queryKey: ['ai-settings'], queryFn: api.aiSettings, enabled: tab === 'ai', retry: false })
   const database = useQuery({ queryKey: ['telemetry-settings'], queryFn: api.telemetrySettings, enabled: tab === 'database', retry: false })
   return <div className="space-y-5">
     <PageHeader title="Settings" />
     <nav aria-label="Settings sections" className="flex flex-wrap gap-2">
-      {(['ai', 'database', 'usage'] as const).map(value => <Button key={value} type="button" variant={value === tab ? 'secondary' : 'ghost'} aria-pressed={value === tab} onClick={() => setTab(value)}>
-        {{ ai: 'AI models', database: 'Database', usage: 'AI usage' }[value]}
+      {(['ai', 'database'] as const).map(value => <Button key={value} type="button" variant={value === tab ? 'secondary' : 'ghost'} aria-pressed={value === tab} onClick={() => setTab(value)}>
+        {value === 'ai' ? 'AI models' : 'Database'}
       </Button>)}
     </nav>
     {tab === 'ai' && (ai.data ? <AiForm initial={ai.data} /> : <p role="status">{ai.error ? 'AI settings require owner access.' : 'Loading AI settings…'}</p>)}
     {tab === 'database' && (database.data ? <DatabaseForm initial={database.data} /> : <p role="status">{database.error ? 'Telemetry database settings are unavailable for this installation.' : 'Loading database settings…'}</p>)}
-    {tab === 'usage' && <AiUsageTable />}
   </div>
 }
 
