@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link, Outlet } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
-import { Activity, ClipboardList, Coins, Gauge, Layers3, LayoutDashboard, LayoutGrid, ListChecks, LogOut, Menu, ScanSearch, Settings, Target, TriangleAlert, X } from 'lucide-react'
+import { Activity, Bell, ClipboardList, Coins, Gauge, Layers3, LayoutDashboard, LayoutGrid, ListChecks, LogOut, Menu, ScanSearch, Settings, Target, TriangleAlert, X } from 'lucide-react'
 import { LiveIndicator } from './live-indicator'
 import { ObserverOffline } from './observer-offline'
 import { RegressionBanner } from './regression-banner'
@@ -20,6 +20,7 @@ const destinations = [
   { to: '/semantic', label: 'Semantic', icon: Layers3 },
   { to: '/tasks', label: 'Tasks', icon: ClipboardList },
   { to: '/usage', label: 'Usage & Costs', icon: Coins },
+  { to: '/alerts', label: 'Alerts', icon: Bell },
   { to: '/settings', label: 'Settings', icon: Settings },
 ] as const
 
@@ -43,8 +44,15 @@ export function ObserverShell() {
   const ToggleIcon = menuOpen ? X : Menu
   // Same query as the Performance page, so opening it does not ask again.
   const features = useQuery({ queryKey: ['performance-features'], queryFn: api.performanceFeatures, staleTime: Infinity })
-  const shown = destinations.filter(({ to }) => (to !== '/performance' || showsPerformance(features.data))
-    && ((to !== '/settings' && to !== '/usage') || Boolean(owner.data?.enabled && owner.data.email)))
+  const hasOwnerAccess = Boolean(owner.data?.enabled && owner.data.email && !owner.data.registrationRequired)
+  const chat = useQuery({ queryKey: ['chat-info'], queryFn: api.chatInfo, enabled: hasOwnerAccess })
+  const showsUsage = chat.data?.enabled && chat.data.mode === 'real'
+  const shown = destinations.filter(({ to }) => {
+    if (to === '/performance') return showsPerformance(features.data)
+    if (to === '/usage') return hasOwnerAccess && showsUsage
+    if (to === '/settings' || to === '/alerts') return hasOwnerAccess
+    return true
+  })
 
   return <div className="min-h-dvh text-foreground md:grid md:grid-cols-[13rem_minmax(0,1fr)]">
     <aside className="sticky top-0 z-30 flex flex-col border-b border-sidebar-border bg-sidebar text-sidebar-foreground md:h-dvh md:border-r md:border-b-0">

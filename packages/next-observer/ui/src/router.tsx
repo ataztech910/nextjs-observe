@@ -164,10 +164,13 @@ const tasksRoute = createRoute({
 const UsagePage = lazyRouteComponent(() => import('@/pages/usage-page'), 'UsagePage')
 const usageRoute = createRoute({ getParentRoute: () => rootRoute, path: '/usage', component: UsagePage })
 
+const AlertsPage = lazyRouteComponent(() => import('@/pages/alerts-page'), 'AlertsPage')
+const alertsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/alerts', component: AlertsPage })
+
 const SettingsPage = lazyRouteComponent(() => import('@/pages/settings-page'), 'SettingsPage')
 const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: SettingsPage })
 
-export const router = createRouter({ routeTree: rootRoute.addChildren([indexRoute, performanceRoute, errorsRoute, checksRoute, tracesRoute, traceRoute, operationRoute, chatRoute, boardsRoute, boardRoute, goalsRoute, goalRoute, semanticRoute, tasksRoute, usageRoute, settingsRoute]) })
+export const router = createRouter({ routeTree: rootRoute.addChildren([indexRoute, performanceRoute, errorsRoute, checksRoute, tracesRoute, traceRoute, operationRoute, chatRoute, boardsRoute, boardRoute, goalsRoute, goalRoute, semanticRoute, tasksRoute, usageRoute, alertsRoute, settingsRoute]) })
 
 declare module '@tanstack/react-router' {
   interface Register {

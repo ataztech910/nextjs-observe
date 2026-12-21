@@ -495,7 +495,8 @@ owner database and is never echoed back to the browser. Restrict access to this 
 Saving the setting applies it to new Investigations and Board messages. Active calls finish on their
 previous model, and the next investigation starts a fresh model conversation.
 
-**Usage & Costs** in the sidebar lists new questions and separates totals by Investigations and Boards. USD
+When a real AI model is active, **Usage & Costs** appears in the sidebar. It lists new questions and separates
+totals by Investigations and Boards. Owners can still open `/usage` to see previous usage. USD
 estimates use the rates you enter for input, output and cached input per million tokens. Configure the
 rates for your selected model. The report marks calls whose provider skipped token metadata, such as
 the current Kitana adapter, and marks totals with partially priced or partially measured calls. Rates
@@ -549,6 +550,20 @@ change `observe.agents.*` (or `observe.checks.*`, below) while it runs and it re
 telemetry you already have stays. A file that does not load keeps what was running, with a line saying why. Only that
 one file is reloaded (not modules it imports); reloaded agents start new chat conversations, reloaded checks start
 with a fresh history.
+
+## Telegram alerts
+
+Sign in as the Observer owner and open **Alerts**. Save the Telegram bot token and chat ID,
+enable Telegram, then choose which events to send. **Send test notification** checks the saved
+destination. The delivery history shows the latest attempts, their source and the Telegram message
+ID when delivery is confirmed. An unconfirmed entry means Observer could not verify the outcome.
+
+Enable **Observer incidents** to notify when the detector or a scheduled check raises an incident.
+Enable **External alerts from apps with an ingest key** to accept alerts from another process,
+such as the registration regression demo. Applications submit JSON to `POST /api/alerts/events`
+with the same `x-api-key` used for ingest. The JSON object contains `id`, `title`, `body` and an
+optional `traceId`. Use a stable, project-specific event ID so a replay cannot create another
+delivery inside the retained history. Links in the Telegram message use the Observer public URL.
 
 ## Scheduled checks
 
