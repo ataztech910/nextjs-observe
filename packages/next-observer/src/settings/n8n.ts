@@ -52,7 +52,7 @@ export class N8nSettings {
       db.exec('ALTER TABLE n8n_connections ADD COLUMN historyDays INTEGER NOT NULL DEFAULT 7')
     }
     this.sync = new N8nSync(db, request)
-    this.flows = new N8nFlowReport(db)
+    this.flows = new N8nFlowReport(db, Date.now, request)
   }
 
   startSync() { return this.sync.start() }

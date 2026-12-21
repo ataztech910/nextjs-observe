@@ -1,6 +1,6 @@
-import type { FlowReport, FlowRun, FlowRunPage, FlowSearch, FlowSource, FlowStats, FlowSummary } from '../../src/settings/n8n-flow-types'
+import type { FlowGraphNode, FlowReport, FlowRun, FlowRunDetail, FlowRunPage, FlowStep, FlowStepStatus, FlowSearch, FlowSource, FlowStats, FlowSummary } from '../../src/settings/n8n-flow-types'
 export { flowStatuses } from '../../src/settings/n8n-flow-types'
-export type { FlowReport, FlowRun, FlowSearch, FlowSource, FlowStats, FlowSummary }
+export type { FlowGraphNode, FlowReport, FlowRun, FlowRunDetail, FlowStep, FlowStepStatus, FlowSearch, FlowSource, FlowStats, FlowSummary }
 import type { N8nConfiguration, N8nConnection, N8nProbe, N8nTarget } from '../../src/settings/n8n-types'
 export type { N8nConnection, N8nProbe }
 import type { AlertDelivery, AlertRule, AlertRuleInput, AlertSettingsView } from '../../src/alerts/types'
@@ -82,6 +82,7 @@ export const api = {
   testAlert: () => post<AlertDelivery>('/api/alerts/test', {}),
   flowSources: () => get<FlowSource[]>('/api/flows/sources'),
   flowReport: (search: FlowSearch) => get<FlowReport>('/api/flows/report' + query(search)),
+  flowRun: (sourceId: string, runId: string) => get<FlowRunDetail>(`/api/flows/runs/${encodeURIComponent(sourceId)}/${encodeURIComponent(runId)}`),
   flowRuns: (search: FlowSearch, cursor?: string) => get<FlowRunPage>('/api/flows/runs' + query({ ...search, cursor })),
   n8nConnections: () => get<N8nConnection[]>('/api/settings/n8n'),
   testN8nConnection: (body: N8nTarget) => post<N8nProbe>('/api/settings/n8n/test', body),

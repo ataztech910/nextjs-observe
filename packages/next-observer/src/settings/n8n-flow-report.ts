@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
+import { n8nRunDetail } from './n8n-run-detail.js'
 import { SettingsError } from './ai.js'
 import { flowStatuses, type FlowReport, type FlowRun, type FlowRunPage, type FlowSearch, type FlowSource, type FlowStats, type FlowSummary } from './n8n-flow-types.js'
 
@@ -76,7 +77,28 @@ export function flowFilters(query: URLSearchParams): FlowSearch {
 }
 
 export class N8nFlowReport {
-  constructor(private readonly db: DatabaseSync, private readonly now = Date.now) {}
+  constructor(private readonly db: DatabaseSync, private readonly now = Date.now, private readonly request: typeof fetch = fetch) {}
+
+  detail(sourceId: string, encodedRunId: string) {
+    let runId: string
+    try { runId = decodeURIComponent(encodedRunId) }
+    catch { throw new SettingsError(400, 'Invalid workflow run ID.') }
+    if (!z.uuid().safeParse(sourceId).success || !runId || runId.length > 128 || runId === '.' || runId === '..') {
+      throw new SettingsError(400, 'Invalid workflow run ID.')
+    }
+    const row = this.db.prepare(`
+      SELECT e.id, e.connectionId AS sourceId, c.url, c.apiKey, c.project, e.workflowId,
+        json_extract(w.value, '$.name') AS name, e.status, e.mode, e.occurredAt, e.retryOf,
+        CASE WHEN e.status IN ('success', 'error', 'crashed') AND e.startedAt IS NOT NULL AND e.stoppedAt >= e.startedAt
+          THEN e.stoppedAt - e.startedAt END AS durationMs
+      FROM n8n_executions e JOIN n8n_connections c ON c.id = e.connectionId AND c.url = e.url
+      JOIN json_each(c.selection) w ON e.workflowId = json_extract(w.value, '$.id')
+      WHERE c.id = ? AND e.id = ?
+    `).get(sourceId, runId) as (Omit<FlowRun, 'sourceLabel'> & { url: string; apiKey: string }) | undefined
+    if (!row) throw new SettingsError(404, 'This imported workflow run is unavailable.')
+    const { url, apiKey, ...run } = row
+    return n8nRunDetail(this.request, url, apiKey, { ...run, sourceLabel: label(url) })
+  }
 
   sources(): FlowSource[] {
     const rows = this.db.prepare('SELECT id, project, url, historyDays, selection FROM n8n_connections ORDER BY project, url').all() as
