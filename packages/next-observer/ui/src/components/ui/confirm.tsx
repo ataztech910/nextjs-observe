@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 
 interface Question { title: string; body?: ReactNode; action: string; resolve: (yes: boolean) => void }
@@ -10,6 +10,7 @@ interface Question { title: string; body?: ReactNode; action: string; resolve: (
  */
 export function useConfirm(): [ReactNode, (question: Omit<Question, 'resolve'>) => Promise<boolean>] {
   const [question, setQuestion] = useState<Question>()
+  const titleId = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const ask = useCallback((q: Omit<Question, 'resolve'>) => new Promise<boolean>((resolve) => setQuestion({ ...q, resolve })), [])
   const answer = useCallback((yes: boolean) => {
@@ -25,14 +26,14 @@ export function useConfirm(): [ReactNode, (question: Omit<Question, 'resolve'>) 
   const element = (
     <dialog
       ref={dialog}
-      aria-labelledby="confirm-title"
+      aria-labelledby={titleId}
       onCancel={(event) => { event.preventDefault(); answer(false) }}
       onClick={(event) => { if (event.target === dialog.current) answer(false) }}
       className="m-auto w-[min(26rem,calc(100vw-2rem))] rounded-xl border bg-card p-0 text-card-foreground shadow-xl backdrop:bg-black/50"
     >
       {question && (
         <div className="space-y-4 p-5" data-testid="confirm-dialog">
-          <h2 id="confirm-title" className="font-semibold">{question.title}</h2>
+          <h2 id={titleId} className="font-semibold">{question.title}</h2>
           {question.body && <div className="text-sm text-muted-foreground">{question.body}</div>}
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => answer(false)} autoFocus>Cancel</Button>

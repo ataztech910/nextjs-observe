@@ -3,6 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { api } from '@/api'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { useOwnerSignOut } from '@/lib/owner-sign-out'
 
 export function RegistrationPage() {
   const owner = useQuery({ queryKey: ['owner-session'], queryFn: api.ownerStatus, retry: false })
@@ -13,10 +14,7 @@ export function RegistrationPage() {
     mutationFn: () => api.activateInstallation(key, returnTo),
     onSuccess: ({ destination }) => window.location.replace(destination),
   })
-  const signOut = useMutation({
-    mutationFn: api.ownerSignOut,
-    onSuccess: () => window.location.replace('/login'),
-  })
+  const signOut = useOwnerSignOut()
   const email = owner.data?.enabled ? owner.data.email : undefined
   const error = activation.error ?? delivery.error ?? owner.error ?? signOut.error
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -50,10 +48,11 @@ export function RegistrationPage() {
           {error && <p role="alert" className="text-sm text-destructive">{error.message}</p>}
           <div className="flex items-center justify-between gap-3">
             <Button type="submit" disabled={!email || !key.trim() || activation.isPending}>{activation.isPending ? 'Activating…' : 'Activate'}</Button>
-            <Button type="button" variant="ghost" disabled={signOut.isPending} onClick={() => signOut.mutate()}>Sign out</Button>
+            <Button type="button" variant="ghost" disabled={signOut.isPending} onClick={signOut.requestSignOut}>Sign out</Button>
           </div>
         </form>
       </Card>
+      {signOut.dialog}
     </main>
   )
 }
