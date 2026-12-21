@@ -83,7 +83,8 @@ compare the selected period with the preceding one.
 
 A session is a recorded visit. A unique browser is counted by browser ID, so a returning browser can
 have several sessions. Sessions missing a browser ID still count as sessions. The browser remembers the
-selected application across Overview, Goals and Semantic, and a shared link can specify its own application.
+selected application across Overview, Goals and Semantic, and a shared link can specify its own application. Different sites can report to the same Observer with distinct application IDs. Use those IDs
+when filtering recorded traffic or building a comparison board.
 
 ![Overview with the date picker, recorded sessions, unique browsers and the activity chart](screenshots/observer-recorded-traffic.png)
 
@@ -123,7 +124,8 @@ of the cause. The report needs checkpoints with trace IDs and matching spans wit
 
 Use the blue board chat to request live charts, goal numbers, funnel steps or trace comparisons. For example,
 ask for a seven-day view of paid conversion and checkout errors. Ask for recommendations without editing if
-you want a text reply first.
+you want a text reply first. To compare applications, name both in the request and use the same time window
+and metric. The board can render each application's goal in its own block.
 
 Use the pencil beside the title to rename a board. On desktop choose **Edit layout** and drag a block by its
 grip, or select a block and resize it from the bottom-right handle. Neighbors move when a block needs space.
