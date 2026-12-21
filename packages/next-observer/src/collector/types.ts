@@ -1,3 +1,4 @@
+import type { Overview, OverviewQuery } from './overview.js'
 import type { OtlpSpanData } from './otlp-types.js'
 
 export type AttributeValue = string | number | boolean | null | AttributeValue[] | { [key: string]: AttributeValue }
@@ -178,6 +179,8 @@ export interface StorageAdapter {
    * an adapter without it is served from querySpans (operationSeries in span-aggregates.ts).
    */
   getOperationSeries?(filter: SeriesFilter): Promise<SeriesPoint[]>
+  /** Dashboard summaries may use an aggregate query specific to the storage engine. */
+  getOverview?(query: OverviewQuery): Promise<Overview>
   /** Most recently received first. */
   querySpans(filter?: SpanFilter): Promise<NormalizedSpan[]>
   getServices(): Promise<ServiceInfo[]>
