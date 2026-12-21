@@ -1,5 +1,6 @@
 // `next-observer` CLI — the observer for apps instrumented with next-observe. Pure logic lives here; bin.ts wires real process I/O.
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
 import { existsSync, watch as watchDir } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
@@ -16,6 +17,7 @@ import { CheckWatch } from './checks/watch.js'
 import { validateChecks, type Check } from './checks/spec.js'
 import { AnomalyDetector } from './debug/detector.js'
 import { ownerTransport } from './auth/protocol.js'
+import type { InstallationRegistration } from './registration/client.js'
 import type { OwnerAuthStore } from './auth/owner-store.js'
 import { InvestigationBudget, parseBudget } from './collector/budget.js'
 
@@ -33,6 +35,9 @@ export const HELP = `Usage:
 
   next-observer migrate-traces --from <sqlite-file>
       Copy an Observer SQLite trace database to the configured external telemetry database.
+
+  next-observer registration-server
+      Serve free Observer registration requests and email signed activation keys.
 
   next-observer owner reset-password [--auth-db <file>]
       Read the owner's new password from stdin and revoke current sign-ins.
@@ -354,15 +359,25 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
     try { ownerTransport(args.host, args.publicUrl, args.apiKey) }
     catch (error) { throw new CliError((error as Error).message) }
   }
+  const registrationUrl = deps.env.OBSERVE_REGISTRATION_URL
+  const publicKeyFile = deps.env.OBSERVE_REGISTRATION_PUBLIC_KEY_FILE
+  if ((registrationUrl || publicKeyFile) && !(args.authDb && registrationUrl && publicKeyFile)) {
+    throw new CliError('Free registration requires owner authentication, OBSERVE_REGISTRATION_URL and OBSERVE_REGISTRATION_PUBLIC_KEY_FILE.')
+  }
   // The trace database path also locates the board and check configuration when traces use an external backend.
   const boardStore = args.traceDb ? new (await import('./boards/sqlite-store.js')).SqliteBoardStore(args.traceDb) : undefined
   let traces: { close(): void | Promise<void> } | undefined
   let metricStorage: CollectorOptions['metricStorage']
   let ownerAuth: OwnerAuthStore | undefined
+  let registration: InstallationRegistration | undefined
   try {
     if (args.authDb) {
       const { OwnerAuthStore } = await import('./auth/owner-store.js')
       ownerAuth = new OwnerAuthStore(args.authDb)
+      if (registrationUrl && publicKeyFile) {
+        const { InstallationRegistration } = await import('./registration/client.js')
+        registration = await InstallationRegistration.connect(ownerAuth, registrationUrl, await readFile(resolve(deps.cwd, publicKeyFile), 'utf8'))
+      }
     }
     let storage: StorageAdapter = new MemoryStorage()
     const { clickhouseUrl, postgresUrl } = externalStorageUrls(deps.env)
@@ -382,7 +397,7 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
       storage = traces = local
     }
     const label = clickhouseUrl ? 'ClickHouse' : postgresUrl ? 'PostgreSQL' : args.traceDb
-    return await startWith(storage, args, deps, traces, boardStore, label, metricStorage, ownerAuth)
+    return await startWith(storage, args, deps, traces, boardStore, label, metricStorage, ownerAuth, registration)
   } catch (error) {
     ownerAuth?.close()
     await traces?.close()
@@ -394,6 +409,7 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
 async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
   traces: { close(): void | Promise<void> } | undefined, boardStore: BoardStore | undefined, traceLabel?: string, metricStorage?: CollectorOptions['metricStorage'],
   ownerAuth?: OwnerAuthStore,
+  registration?: InstallationRegistration,
 ): Promise<{ collector: Collector; chatLine: string; stop: () => Promise<void> }> {
   if (args.demo) await seedDemo(storage)
   const first = await loadChat(storage, args.root, deps)
@@ -465,7 +481,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
     const capture = args.captureDir ? new RunCapture(args.captureDir) : undefined
     if (args.performanceReportDir && !capture) throw new CliError('--performance-report-dir requires --capture-dir')
     const performanceReports = args.performanceReportDir && capture ? new PerformanceReports(args.performanceReportDir, capture) : undefined
-    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, ownerAuth, publicUrl: args.publicUrl, storage, metricStorage, chat, detector, budget, checks, boards: new Boards(boardStore ?? new MemoryBoardStore()), ...(boardModel ? { boardModel } : {}), ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
+    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, ownerAuth, registration, publicUrl: args.publicUrl, storage, metricStorage, chat, detector, budget, checks, boards: new Boards(boardStore ?? new MemoryBoardStore()), ...(boardModel ? { boardModel } : {}), ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
     current.runner?.start()
     const stopDemo = args.demo ? startLiveDemo({ storage, detector }) : undefined
 
@@ -636,6 +652,11 @@ function clickHouseOptions(env: Env, url: string, retentionDays?: number) {
 
 export async function run(argv: string[], deps: CliDeps): Promise<number> {
   try {
+    if (argv[0] === 'registration-server') {
+      if (argv.length !== 1) throw new CliError('expected registration-server')
+      const { runRegistrationIssuer } = await import('./registration/command.js')
+      return await runRegistrationIssuer(deps.env, deps.cwd, deps.log, deps.shutdownSignal)
+    }
     if (argv[0] === 'owner') {
       if (argv[1] !== 'reset-password') throw new CliError('expected owner reset-password')
       const { values } = parseArgs({ args: argv.slice(2), options: { 'auth-db': { type: 'string' } } })

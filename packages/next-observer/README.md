@@ -312,6 +312,59 @@ printf '%s\n' "$observer_new_password" | npx next-observer owner reset-password 
 unset observer_new_password
 ```
 
+## Register a free installation
+
+A configured registration service adds an **Activate your free copy** step after owner setup.
+The owner requests a free key for their account email, receives the activation key in the email
+and pastes it into Observer. The key is tied to that installation and owner email. Observer verifies it
+locally and keeps it in the authentication database. The collector can restart and keep working
+when the registration service is offline.
+
+![Observer's free activation page with the email request and activation key field](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/observer-activation.png)
+
+### Run the registration service
+
+Create a dedicated directory and an Ed25519 signing key on the registration server. Keep the private key
+on that server and distribute the public key to the Observer installations using it.
+
+```bash
+umask 077
+openssl genpkey -algorithm Ed25519 -out registration-private.pem
+openssl pkey -in registration-private.pem -pubout -out registration-public.pem
+```
+
+Set the following environment on the registration server. Use the same HTTPS origin on the installer
+and the server. Use a URL-encoded SMTP credential and set it through the service environment.
+
+```dotenv
+OBSERVE_REGISTRATION_URL=https://register.example.com
+OBSERVE_REGISTRATION_DB=/var/lib/observer-registration/registrations.sqlite
+OBSERVE_REGISTRATION_PRIVATE_KEY_FILE=/etc/observer-registration/private.pem
+OBSERVE_REGISTRATION_SMTP_URL=smtps://user:password@smtp.example.com:465
+OBSERVE_REGISTRATION_FROM=Observer Registration <registration@example.com>
+```
+
+Run `npx next-observer registration-server`. The process binds to loopback on port 4320 by default.
+Expose it at the configured HTTPS origin through a reverse proxy. The service records the owner email,
+installation ID and issuance timestamps needed to resend the same key. Requests carry the installation ID
+and email. Telemetry and project data stay in Observer's own storage.
+
+### Require activation in an Observer instance
+
+Configure the collector with both the registration URL and the verification key from the registration service.
+For an existing collector, also configure an owner database. A new persistent collector creates it
+automatically. Preserve the owner database when restoring backups to retain the same installation ID.
+
+```dotenv
+OBSERVE_REGISTRATION_URL=https://register.example.com
+OBSERVE_REGISTRATION_PUBLIC_KEY_FILE=/etc/next-observer/registration-public.pem
+```
+
+Restart the collector, then open its UI as the owner. The first request for a key uses the registration service.
+Pasting a key from the inbox and all later sign-ins work without a connection to that service.
+Changing the registration origin or rotating the verification key requires the owner to request
+and apply a new key.
+
 ## Use your own PostgreSQL
 
 Set `OBSERVE_POSTGRES_URL` to store incoming traces and metrics in PostgreSQL, including a Supabase
@@ -563,6 +616,8 @@ investigated. Questions you ask are not counted. `GET /api/chat` shows how much 
 | `OBSERVE_UI_PASSWORD` | — | shared browser password when an authentication database is not configured |
 | `OBSERVE_AUTH_DB` | — | persistent SQLite file for owner setup and browser sessions (`--auth-db`) |
 | `OBSERVE_PUBLIC_URL` | — | external HTTPS origin for owner authentication on a public installation |
+| `OBSERVE_REGISTRATION_URL` | — | HTTPS origin of the registration issuer |
+| `OBSERVE_REGISTRATION_PUBLIC_KEY_FILE` | — | local public key PEM file. Set with the issuer URL to require free activation |
 | `OBSERVE_PORT`, `OBSERVE_HOST`, `OBSERVE_ROOT` | `4318`, `127.0.0.1`, `.` | same as `--port`, `--host`, `--root` |
 
 Accepts OTLP/HTTP traces from any OpenTelemetry SDK or Collector: `application/json` and `application/x-protobuf`,

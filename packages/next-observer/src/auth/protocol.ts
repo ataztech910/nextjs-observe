@@ -45,6 +45,11 @@ export function safeReturnTo(raw: unknown): string {
   if (typeof raw !== 'string' || raw.length > 2000 || !raw.startsWith('/') || /^\/[/\\]/.test(raw)
     || /[\\\u0000-\u0020\u007f]/.test(raw)) return '/'
   const url = new URL(raw, 'https://observer.invalid')
-  if (url.origin !== 'https://observer.invalid' || url.pathname.startsWith('//') || /^\/(?:login|setup|api|v1)(?:\/|$)/.test(url.pathname)) return '/'
+  if (url.origin !== 'https://observer.invalid' || url.pathname.startsWith('//') || /^\/(?:login|setup|activation|api|v1)(?:\/|$)/.test(url.pathname)) return '/'
   return url.pathname + url.search + url.hash
+}
+
+export function normalizedOwnerEmail(value: unknown): string | undefined {
+  const email = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  if (email.length <= 254 && /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(email)) return email
 }

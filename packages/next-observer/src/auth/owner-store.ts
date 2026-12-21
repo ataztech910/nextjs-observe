@@ -1,8 +1,8 @@
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { closeSync, openSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 
-import { OwnerAuthError, SESSION_SECONDS } from './protocol.js'
+import { normalizedOwnerEmail, OwnerAuthError, SESSION_SECONDS } from './protocol.js'
 const SESSION_MS = SESSION_SECONDS * 1000
 const LOGIN_WINDOW_MS = 60_000
 const MAX_ATTEMPTS = 12
@@ -19,10 +19,8 @@ function passwordHash(password: string, salt: string): Promise<Buffer> {
 }
 
 function validEmail(value: unknown): string {
-  const email = typeof value === 'string' ? value.trim().toLowerCase() : ''
-  if (email.length > 254 || !/^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(email)) {
-    throw new OwnerAuthError(400, 'Enter a valid email address.')
-  }
+  const email = normalizedOwnerEmail(value)
+  if (!email) throw new OwnerAuthError(400, 'Enter a valid email address.')
   return email
 }
 
@@ -59,12 +57,28 @@ export class OwnerAuthStore {
           token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS owner_sessions_expiry ON owner_sessions(expires_at);
+        CREATE TABLE IF NOT EXISTS observer_installation (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          installation_id TEXT UNIQUE NOT NULL, activation_key TEXT
+        );
       `)
+      this.db.prepare('INSERT OR IGNORE INTO observer_installation (id, installation_id) VALUES (1, ?)').run(randomUUID())
       if (!this.owner()) this.bootstrap = randomBytes(32).toString('base64url')
     } catch (error) {
       this.db.close()
       throw error
     }
+  }
+
+  get ownerEmail(): string | undefined { return this.owner()?.email }
+
+  installation(): { id: string; activationKey: string | null } {
+    return this.db.prepare('SELECT installation_id AS id, activation_key AS activationKey FROM observer_installation WHERE id = 1')
+      .get() as { id: string; activationKey: string | null }
+  }
+
+  activateInstallation(key: string): void {
+    this.db.prepare('UPDATE observer_installation SET activation_key = ? WHERE id = 1').run(key)
   }
 
   get setupCode(): string | undefined { return this.bootstrap }
