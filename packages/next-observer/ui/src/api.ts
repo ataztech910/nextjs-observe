@@ -1,3 +1,5 @@
+import type { N8nConfiguration, N8nConnection, N8nProbe, N8nTarget } from '../../src/settings/n8n-types'
+export type { N8nConnection, N8nProbe }
 import type { AlertDelivery, AlertRule, AlertRuleInput, AlertSettingsView } from '../../src/alerts/types'
 export type { AlertDelivery, AlertRule, AlertRuleInput, AlertSettingsView }
 import type { AiSettingsView, CatalogProvider, ModelCatalogView, TelemetrySettingsView, UsageReport, UsageRow, UsageScope } from '../../src/settings/types'
@@ -75,6 +77,9 @@ export const api = {
   saveAlertSettings: (body: Pick<AlertSettingsView, 'enabled' | 'chatId'> & { botToken?: string | null }) =>
     post<AlertSettingsView>('/api/alerts/settings', body),
   testAlert: () => post<AlertDelivery>('/api/alerts/test', {}),
+  n8nConnections: () => get<N8nConnection[]>('/api/settings/n8n'),
+  testN8nConnection: (body: N8nTarget) => post<N8nProbe>('/api/settings/n8n/test', body),
+  saveN8nConnection: (body: N8nConfiguration) => post<N8nConnection>('/api/settings/n8n', body),
   aiSettings: () => get<AiSettingsView>('/api/settings/ai'),
   aiModels: (provider: CatalogProvider, key?: string) => post<ModelCatalogView>('/api/settings/models', { provider, key }),
   saveAiSettings: (body: Omit<AiSettingsView, 'hasKey'> & { key?: string }) => post<AiSettingsView>('/api/settings/ai', body),

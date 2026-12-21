@@ -249,6 +249,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const ownerAuth = options.ownerAuth
   const ownerHost = options.host ?? '127.0.0.1'
   const registration = options.registration
+  const n8n = ownerAuth?.n8nSettings()
   const alerts = ownerAuth ? options.alerts ?? ownerAuth.telegramAlerts() : undefined
   if (registration && !ownerAuth) throw new Error('Free registration requires owner authentication.')
   const ownerOrigin = ownerAuth ? ownerTransport(ownerHost, options.publicUrl, options.apiKey) : undefined
@@ -727,8 +728,18 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       throw new HttpError(405, 'method not allowed')
     }
     if (url.pathname.startsWith('/api/settings/')) {
-      if (!ownerAuth || !options.aiSettings) throw new HttpError(404, 'settings are unavailable')
+      if (!ownerAuth) throw new HttpError(404, 'settings are unavailable')
       if (!ownerRequestOrigin(req) || (req.headers.origin && req.headers.origin !== ownerRequestOrigin(req))) throw new HttpError(403, 'expected same origin')
+      if (n8n && (url.pathname === '/api/settings/n8n' || url.pathname === '/api/settings/n8n/test')) {
+        res.setHeader('Cache-Control', 'no-store')
+        const test = url.pathname.endsWith('/test')
+        if (!test && req.method === 'GET') return send(res, 200, n8n.list())
+        if (req.method !== 'POST') throw new HttpError(405, 'method not allowed')
+        if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
+        const input = parseSemanticJson((await readBody(req, 256 * 1024)).toString('utf8'))
+        return send(res, 200, test ? await n8n.test(input) : await n8n.save(input))
+      }
+      if (!options.aiSettings) throw new HttpError(404, 'settings are unavailable')
       if (url.pathname === '/api/settings/usage' && req.method === 'GET') {
         const scope = q.get('scope')
         if (scope !== null && scope !== 'investigations' && scope !== 'boards' && scope !== 'applications') throw new HttpError(400, 'invalid AI usage area')

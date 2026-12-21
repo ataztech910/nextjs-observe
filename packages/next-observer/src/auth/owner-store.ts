@@ -1,5 +1,6 @@
 import { TelegramAlerts } from '../alerts/telegram.js'
 import { TelemetrySettings } from '../settings/telemetry.js'
+import { N8nSettings } from '../settings/n8n.js'
 import { AiSettings } from '../settings/ai.js'
 import type { Env } from '../agents/model.js'
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
@@ -51,6 +52,8 @@ export class OwnerAuthStore {
   private failures = 0
 
   telegramAlerts() { return new TelegramAlerts(this.db) }
+
+  n8nSettings() { return new N8nSettings(this.db) }
 
   aiSettings(env: Env): AiSettings { return new AiSettings(this.db, env) }
 

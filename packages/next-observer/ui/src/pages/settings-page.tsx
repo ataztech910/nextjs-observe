@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { N8nSettingsPanel } from './n8n-settings'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/page-header'
 import { api, type AiSettingsView, type CatalogProvider, type TelemetrySettingsView } from '@/api'
@@ -17,17 +18,19 @@ const providers = {
 const databases = { sqlite: 'SQLite', postgres: 'PostgreSQL / Supabase', clickhouse: 'ClickHouse' }
 
 export function SettingsPage() {
-  const [tab, setTab] = useState<'ai' | 'database'>('ai')
+  const sections = { ai: 'AI models', database: 'Database', integrations: 'Integrations' }
+  const [tab, setTab] = useState<keyof typeof sections>('ai')
   const ai = useQuery({ queryKey: ['ai-settings'], queryFn: api.aiSettings, enabled: tab === 'ai', retry: false })
   const database = useQuery({ queryKey: ['telemetry-settings'], queryFn: api.telemetrySettings, enabled: tab === 'database', retry: false })
   return <div className="space-y-5">
     <PageHeader title="Settings" />
     <nav aria-label="Settings sections" className="flex flex-wrap gap-2">
-      {(['ai', 'database'] as const).map(value => <Button key={value} type="button" variant={value === tab ? 'secondary' : 'ghost'} aria-pressed={value === tab} onClick={() => setTab(value)}>
-        {value === 'ai' ? 'AI models' : 'Database'}
+      {(Object.keys(sections) as (keyof typeof sections)[]).map(value => <Button key={value} type="button" variant={value === tab ? 'secondary' : 'ghost'} aria-pressed={value === tab} onClick={() => setTab(value)}>
+        {sections[value]}
       </Button>)}
     </nav>
     {tab === 'ai' && (ai.data ? <AiForm initial={ai.data} /> : <p role="status">{ai.error ? 'AI settings require owner access.' : 'Loading AI settings…'}</p>)}
+    {tab === 'integrations' && <N8nSettingsPanel />}
     {tab === 'database' && (database.data ? <DatabaseForm initial={database.data} /> : <p role="status">{database.error ? 'Telemetry database settings are unavailable for this installation.' : 'Loading database settings…'}</p>)}
   </div>
 }

@@ -563,6 +563,18 @@ telemetry you already have stays. A file that does not load keeps what was runni
 one file is reloaded (not modules it imports); reloaded agents start new chat conversations, reloaded checks start
 with a fresh history.
 
+## Connect n8n to Observer
+
+Open **Settings → Integrations → Connect n8n** as the Observer owner. Set the project ID
+used for this application in Observer, then enter your n8n instance URL and an API key
+with `workflow:list`, `workflow:read`, `execution:list` and `execution:read`.
+
+Select **Test connection** to check access and load workflows. Choose the workflows to track
+and select **Save connection**. Observer stores the key in the owner database and keeps it
+out of browser responses. To change to another instance URL, supply a key for that instance.
+This screen saves the connection and workflow selection. Execution history and charts are a
+subsequent step.
+
 ## Telegram alerts
 
 Sign in as the Observer owner and open **Alerts**. Save the Telegram bot token and chat ID,
