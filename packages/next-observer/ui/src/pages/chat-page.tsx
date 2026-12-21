@@ -1,3 +1,4 @@
+import { AiUsageSummary } from '@/components/ai-usage'
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef, useSyncExternalStore } from 'react'
@@ -85,7 +86,10 @@ export function ChatPage() {
     </nav>
   )
 
-  const turn = shown && <TurnView key={shown.id} turn={shown} onStop={() => chatStore.stop(shown)} />
+  const turn = shown && <>
+    <AiUsageSummary scope="investigations" reference={shown.id} live={shown.running} />
+    <TurnView key={shown.id} turn={shown} onStop={() => chatStore.stop(shown)} />
+  </>
 
   return (
     <div data-conversation="incident" className="mx-auto max-w-6xl space-y-4">

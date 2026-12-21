@@ -3,6 +3,7 @@
 // the user waited three minutes for "took longer than 180s". This wrapper gives every single call its own deadline and
 // starts it again when it passes.
 import { BaseLlm, type BaseLlmConnection, type LlmRequest, type LlmResponse } from '@google/adk'
+import { recordCall, type usageRates } from '../settings/ai.js'
 import { explainModelError, isTransient, parseModelError } from './model-errors.js'
 
 export interface ResilientLlmOptions {
@@ -12,6 +13,7 @@ export interface ResilientLlmOptions {
    * from one CLI to another inside a call) — abandoning a healthy call only starts a duplicate next to it.
    */
   callTimeoutMs?: number
+  rates?: ReturnType<typeof usageRates>
   /** Calls in total, the first one included. Default 2. */
   attempts?: number
   /**
@@ -78,6 +80,8 @@ export class ResilientLlm extends BaseLlm {
       abortSignal?.addEventListener('abort', abort, { once: true })
       const responses = this.inner.generateContentAsync(request, stream, controller.signal)
       let answered = false
+      let usage: LlmResponse['usageMetadata']
+      let priced = true
       try {
         for (;;) {
           let timer: ReturnType<typeof setTimeout> | undefined
@@ -134,11 +138,14 @@ export class ResilientLlm extends BaseLlm {
             break
           }
           if (next.done) return
+          if (next.value.usageMetadata) usage = { ...usage, ...next.value.usageMetadata }
+          if (next.value.customMetadata?.unpriced) priced = false
           answered = true
           yield next.value
         }
       } finally {
         abortSignal?.removeEventListener('abort', abort)
+        if (this.inner.model !== 'mock') recordCall(usage, priced ? this.options.rates : undefined)
       }
     }
   }

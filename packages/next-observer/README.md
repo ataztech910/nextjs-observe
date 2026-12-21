@@ -401,6 +401,24 @@ Pasting a key from the inbox and all later sign-ins work without a connection to
 Changing the registration origin or rotating the verification key requires the owner to request
 and apply a new key.
 
+## Change the telemetry database from Settings
+
+Sign in as the instance owner and open **Settings → Database**. Switch between the local SQLite trace
+store, PostgreSQL (including a Supabase PostgreSQL connection), and ClickHouse. Observer initializes its
+telemetry tables in the destination and applies the switch while it is running. The selected connection
+takes precedence over the telemetry environment settings on restart. The UI never returns its credentials.
+
+- **Connect and use the destination as is** starts writing to that database. Use an empty database or
+  schema for a fresh start. Observer also reads existing data in a previously configured destination.
+- **Copy existing traces and metrics, then switch** copies retained SQLite traces and metrics still in
+  memory to PostgreSQL or ClickHouse. Existing trace and span identifiers stay the same. Ingest responds
+  with a retryable 503 during the copy. If the switch fails before activation, Observer keeps using the
+  source. Retrying the copy deduplicates previously transferred points and spans.
+
+This screen covers trace and metric storage. Semantic sessions, goals, tasks, boards, scheduled checks,
+owner accounts and AI settings still use their local installation files. For an endpoint with its own remote
+credentials, use TLS and a database account with permission to initialize Observer's telemetry schema.
+
 ## Use your own PostgreSQL
 
 Set `OBSERVE_POSTGRES_URL` to store incoming traces and metrics in PostgreSQL, including a Supabase
@@ -470,6 +488,19 @@ npx next-observer migrate-traces --from ./observer-traces-snapshot.sqlite
 ```
 
 ## Models for the AI agents
+
+With owner sign-in enabled, use **Settings → AI models** to select Google Gemini, Anthropic, OpenAI,
+Kitana, the mock model, or the server's environment configuration. A direct API key stays in the local
+owner database and is never echoed back to the browser. Restrict access to this file and its backups.
+Saving the setting applies it to new Investigations and Board messages. Active calls finish on their
+previous model, and the next investigation starts a fresh model conversation.
+
+**Settings → AI usage** lists new questions and separates totals by Investigations and Boards. USD
+estimates use the rates you enter for input, output and cached input per million tokens. Configure the
+rates for your selected model. The report marks calls whose provider skipped token metadata, such as
+the current Kitana adapter, and marks totals with partially priced or partially measured calls. Rates
+apply when the call executes. Historical questions from before metering do not have usage records.
+
 
 | `OBSERVE_AI` | Model |
 |---|---|

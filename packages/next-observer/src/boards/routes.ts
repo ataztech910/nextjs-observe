@@ -1,3 +1,4 @@
+import type { AiSettings } from '../settings/ai.js'
 // The boards API. Behind the UI password like the rest of /api (the collector checks it before routing here); a change
 // is also same-origin only — the API answers with CORS *, and a page elsewhere must not be able to edit boards.
 //   GET  /api/boards                          [{ id, title, blocks, updatedAt }]
@@ -27,6 +28,7 @@ export interface BoardRoutesOptions extends SourceContext {
   boards: Boards
   /** Builds boards from what a person writes; absent without a model (OBSERVE_AI=mock). */
   builder?: BoardBuilder
+  usage?: AiSettings
 }
 
 /** Sends the answer; true tells the collector the request was handled. */
@@ -80,7 +82,8 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
    * sent (no model, no board, busy, bad request) are ordinary HTTP errors; later ones are the last line of the stream.
    */
   async function chat(req: IncomingMessage, res: ServerResponse, id: string): Promise<true> {
-    if (!options.builder) throw new BoardError(503, 'Building boards by chat needs a model: start the observer with OBSERVE_AI=real.')
+    const builder = options.builder
+    if (!builder) throw new BoardError(503, 'Building boards by chat needs a model: start the observer with OBSERVE_AI=real.')
     const body = await json(req)
     if (typeof body.message !== 'string') throw new BoardError(400, 'message is required')
     const source = sessionGoalSource.optional().safeParse(body.goalSource)
@@ -92,7 +95,9 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
       if (!res.writableEnded) res.write(JSON.stringify(event) + '\n')
     }
     try {
-      await options.builder.turn(id, body.message, { emit, signal: stop.signal, goalSource: source.data })
+      const message = body.message
+      const turn = () => builder.turn(id, message, { emit, signal: stop.signal, goalSource: source.data })
+      await (options.usage ? options.usage.run('boards', id, message, turn) : turn())
     } catch (error) {
       if (!res.headersSent) throw error
       emit({ type: 'error', message: error instanceof Error ? error.message : String(error) })
