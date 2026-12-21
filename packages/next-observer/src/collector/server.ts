@@ -63,6 +63,10 @@ import { goalTraces } from './goal-traces.js'
 import { DAY_MS, MAX_OVERVIEW_WINDOW_MS } from './overview-window.js'
 import type { SemanticStore } from './semantic.js'
 import { serveUi } from './static.js'
+import type { InstallationRegistration } from '../registration/client.js'
+import { RegistrationError } from '../registration/protocol.js'
+import type { OwnerAuthStore } from '../auth/owner-store.js'
+import { loopbackHost, OwnerAuthError, ownerCookie, ownerToken, ownerTransport, safeReturnTo } from '../auth/protocol.js'
 import type { NormalizedSpan, StorageAdapter } from './types.js'
 import type { BaseLlm } from '@google/adk'
 
@@ -81,6 +85,11 @@ export interface CollectorOptions {
    * Password for the UI, the query API and the chat (HTTP Basic Auth, any user name) — what people open in a browser.
    * Ingest keeps its x-api-key, /health stays open for uptime checks.
    */
+  ownerAuth?: OwnerAuthStore
+  standaloneOwnerSetup?: boolean
+  registration?: InstallationRegistration
+  /** Public origin of the cookie-authenticated UI, including scheme and port. */
+  publicUrl?: string
   uiPassword?: string
   /** Default 10 MB. */
   maxBodyBytes?: number
@@ -112,7 +121,7 @@ export interface CollectorOptions {
   /** The model that builds boards from what a person writes; absent → boards are built by hand and pinned from the chat. */
   boardModel?: BaseLlm | string
   /** Scheduled checks (observe.checks.ts) whose results /api/checks reports; absent → none configured. */
-  checks?: Pick<CheckRunner, 'list'> & Partial<Pick<CheckRunner, 'isCheckTrace' | 'checkOf' | 'runNow'>> & { /** Checks that keep failing, as anomalies; taken on the detector's timer. */ anomalies?: () => Anomaly[]; /** The thresholds behind `anomalies`, for the Checks page. */ rule?: CheckRule }
+  checks?: Pick<CheckRunner, 'list'> & Partial<Pick<CheckRunner, 'isCheckTrace' | 'checkOf' | 'runNow'>> & { /** Checks that keep failing, as anomalies; taken on the detector's timer. */ anomalies?: () => Anomaly[]; /** The thresholds behind `anomalies`, for the Checks page. */ rule?: CheckRule; manage?: (action: unknown) => void; playwrightSpecs?: () => string[]; playwrightUploads?: boolean }
 }
 
 const REPLAY_EVENTS = 200
@@ -227,19 +236,28 @@ function appSemanticRoute(method: string | undefined, path: string): boolean {
 }
 
 export async function startCollector(options: CollectorOptions = {}): Promise<Collector> {
+  const uiDir = options.uiDir ?? DEFAULT_UI_DIR
+  const ownerAuth = options.ownerAuth
+  const ownerHost = options.host ?? '127.0.0.1'
+  const registration = options.registration
+  if (registration && !ownerAuth) throw new Error('Free registration requires owner authentication.')
+  const ownerOrigin = ownerAuth ? ownerTransport(ownerHost, options.publicUrl, options.apiKey) : undefined
+  const secureOwnerCookie = ownerOrigin?.startsWith('https://') ?? false
+  const publicSetupHost = secureOwnerCookie && ownerOrigin && options.standaloneOwnerSetup
+    ? new URL(ownerOrigin).host : undefined
   // Semantic sessions are what real visitors did. Off this machine they are written only with the ingest key and read
   // only with the UI password — both must be set.
-  if (options.semantic && !['127.0.0.1', '::1'].includes(options.host ?? '127.0.0.1') && !(options.apiKey && options.uiPassword)) {
+  if (options.semantic && !['127.0.0.1', '::1'].includes(options.host ?? '127.0.0.1') && !(options.apiKey && (options.uiPassword || ownerAuth))) {
     throw new Error('semantic recording on a non-loopback host needs both an ingest key (--api-key) and a UI password (--ui-password)')
   }
   const replayOrigin = semanticReplayOrigin(options.semanticReplayUrl)
-  const storage = options.storage ?? new MemoryStorage()
+  const storage: StorageAdapter = options.storage ?? new MemoryStorage()
   const metricStorage = options.metricStorage === false ? undefined : options.metricStorage ?? new MemoryMetricStorage()
   const maxBodyBytes = options.maxBodyBytes ?? 10 * 1024 * 1024
   const boards = options.boards ?? new Boards(new MemoryBoardStore())
   const sources = { storage, now: Date.now, checks: () => options.checks?.list() ?? [], checkOf: (traceId: string) => options.checks?.checkOf?.(traceId), goals: options.semantic?.goals, recordedApplications: () => options.semantic?.recordedApplications() ?? [] }
   // The builder pulls in the agent framework: loaded only when there is a model to run it.
-  const builder = options.boardModel ? (await import('../boards/builder.js')).createBoardBuilder({ boards, sources, model: options.boardModel }) : undefined
+  const builder = options.boardModel ? (await import('../boards/builder.js')).createBoardBuilder({ boards, sources, model: options.boardModel, goalEvidence: (source) => options.semantic?.goalEvidence(source) }) : undefined
   const boardRoutes = createBoardRoutes({ boards, ...sources, builder })
 
   async function ingest(req: IncomingMessage, res: ServerResponse, signal: 'traces' | 'metrics') {
@@ -435,6 +453,20 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     send(res, start.started ? 202 : start.reason?.startsWith('no check') ? 404 : 409, start)
   }
 
+  async function manageChecks(req: IncomingMessage, res: ServerResponse) {
+    if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}` && req.headers.origin !== `https://${req.headers.host}`) throw new HttpError(403, 'expected same origin')
+    if (!options.checks?.manage) throw new HttpError(404, 'test management is unavailable')
+    const maxBytes = options.checks.playwrightUploads ? 6 * 1024 * 1024 + 4096 : 64 * 1024
+    const body = parseSemanticJson((await readBody(req, maxBytes)).toString('utf8'))
+    try {
+      options.checks.manage(body)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code) throw new HttpError(500, 'could not save the test configuration')
+      throw new HttpError(400, (error as Error).message)
+    }
+    send(res, 200, { updated: true })
+  }
+
   /**
    * Product analytics: goals over the recorded sessions (src/collector/semantic-goals.ts). Behind the UI password like the
    * rest of /api; changes are same-origin only.
@@ -475,6 +507,72 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     throw new HttpError(404, 'not found')
   }
 
+  function isDirectLocalSetup(req: IncomingMessage): boolean {
+    if (!options.standaloneOwnerSetup || ownerOrigin || !['127.0.0.1', '::1'].includes(ownerHost)
+      || req.socket.remoteAddress !== ownerHost || !loopbackHost(req.headers.host)) return false
+    const port = req.headers.host?.match(/:(\d+)$/)?.[1]
+    if (Number(port ?? 80) !== req.socket.localPort) return false
+    return !Object.keys(req.headers).some((name) =>
+      name === 'forwarded' || name === 'via' || name.startsWith('x-forwarded-'))
+  }
+
+  function canSetUpWithoutCode(req: IncomingMessage): boolean {
+    if (isDirectLocalSetup(req)) return true
+    if (!publicSetupHost || !ownerAuth?.setupCode || req.headers.host !== publicSetupHost
+      || req.headers['x-forwarded-proto'] !== 'https') return false
+    const peer = req.socket.remoteAddress
+    return peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1'
+  }
+
+  function ownerRequestOrigin(req: IncomingMessage): string | undefined {
+    return ownerOrigin ?? (loopbackHost(req.headers.host) ? `http://${req.headers.host}` : undefined)
+  }
+
+  async function ownerAction(req: IncomingMessage, res: ServerResponse, pathname: string, token: string | undefined) {
+    if (!ownerAuth) throw new HttpError(404, 'owner authentication is disabled')
+    const origin = ownerRequestOrigin(req)
+    if (!origin || req.headers.origin !== origin) throw new HttpError(403, 'expected same origin')
+    if (req.method !== 'POST') throw new HttpError(405, 'expected POST')
+    if (pathname === '/api/auth/logout') {
+      ownerAuth.signOut(token)
+      res.setHeader('Set-Cookie', ownerCookie(undefined, secureOwnerCookie))
+      return send(res, 200, { signedIn: false })
+    }
+    if (pathname !== '/api/auth/setup' && pathname !== '/api/auth/login') throw new HttpError(404, 'not found')
+    if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
+    const body = parseSemanticJson((await readBody(req, 4096)).toString('utf8')) as Record<string, unknown> | null
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'expected a JSON object')
+    try {
+      const session = pathname === '/api/auth/setup'
+        ? await ownerAuth.setup(body.code ?? (canSetUpWithoutCode(req) ? ownerAuth.setupCode : undefined), body.email, body.password, token)
+        : await ownerAuth.signIn(body.email, body.password, token)
+      res.setHeader('Set-Cookie', ownerCookie(session, secureOwnerCookie))
+      return send(res, 200, { destination: safeReturnTo(body.returnTo) })
+    } catch (error) {
+      if (error instanceof OwnerAuthError) throw new HttpError(error.status, error.message)
+      throw error
+    }
+  }
+
+  async function registrationAction(req: IncomingMessage, res: ServerResponse, pathname: string, email: string) {
+    if (!registration) throw new HttpError(404, 'registration is disabled')
+    if (req.method !== 'POST') throw new HttpError(405, 'expected POST')
+    try {
+      if (pathname === '/api/registration/request') {
+        await registration.sendKey(email)
+        return send(res, 202, { sent: true })
+      }
+      if (pathname !== '/api/registration/activate') throw new HttpError(404, 'not found')
+      if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
+      const body = parseSemanticJson((await readBody(req, 4096)).toString('utf8')) as Record<string, unknown> | null
+      await registration.apply(body?.key, email)
+      return send(res, 200, { destination: safeReturnTo(body?.returnTo) })
+    } catch (error) {
+      if (error instanceof RegistrationError) throw new HttpError(error.status, error.message)
+      throw error
+    }
+  }
+
   async function route(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://collector')
     const q = url.searchParams
@@ -489,7 +587,63 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     const ownSession = (session: unknown) => {
       if (fromApp && session !== appSession) throw new HttpError(403, "not this visitor's session")
     }
-    if (options.uiPassword && url.pathname !== '/health' && !fromApp && !passwordMatches(req.headers.authorization, options.uiPassword)) {
+    const token = ownerAuth ? ownerToken(req.headers.cookie, secureOwnerCookie) : undefined
+    const worker = Boolean(ownerAuth && options.semantic && options.taskWorkflow && req.method === 'POST'
+      && /^\/api\/semantic\/worker\/(claim|finish)$/.test(url.pathname))
+    if (url.pathname === '/api/auth/status' && req.method === 'GET') {
+      if (ownerAuth && !ownerRequestOrigin(req)) throw new HttpError(403, 'expected loopback host')
+      res.setHeader('Cache-Control', 'no-store')
+      const status = ownerAuth?.status(token)
+      return send(res, 200, status ? {
+        enabled: true, ...status,
+        ...(status.setupRequired && canSetUpWithoutCode(req) ? { setupWithoutCode: true } : {}),
+        ...(registration && status.email ? { registrationRequired: registration.required } : {}),
+      } : { enabled: false })
+    }
+    if (ownerAuth && url.pathname.startsWith('/api/auth/')) {
+      res.setHeader('Cache-Control', 'no-store')
+      return ownerAction(req, res, url.pathname, token)
+    }
+    if (ownerAuth && url.pathname !== '/health' && !fromApp && !worker) {
+      const origin = ownerRequestOrigin(req)
+      if (!origin) throw new HttpError(403, 'expected loopback host')
+      const auth = ownerAuth.status(token)
+      res.setHeader('Cache-Control', 'no-store')
+      const redirect = (location: string) => res.writeHead(303, { Location: location, 'Cache-Control': 'no-store' }).end()
+      const authPage = auth.setupRequired ? '/setup' : '/login'
+      const activation = url.pathname === '/activation'
+      const returnTo = activation ? safeReturnTo(q.get('returnTo')) : safeReturnTo(url.pathname + url.search)
+      if (req.method === 'GET' && (url.pathname === '/login' || url.pathname === '/setup')) {
+        const requested = safeReturnTo(q.get('returnTo'))
+        if (auth.email) return void redirect(requested)
+        if (url.pathname !== authPage) return void redirect(`${authPage}?returnTo=${encodeURIComponent(requested)}`)
+        if (uiDir && await serveUi(uiDir, url.pathname, res)) return
+        throw new HttpError(404, 'the Observer UI is not installed')
+      }
+      const asset = req.method === 'GET' && /^\/assets\/[A-Za-z0-9._-]+$/.test(url.pathname)
+      if (!auth.email && !asset) {
+        if (req.method === 'GET' && !url.pathname.startsWith('/api/') && !url.pathname.startsWith('/v1/')) {
+          return void redirect(`${authPage}?returnTo=${encodeURIComponent(returnTo)}`)
+        }
+        throw new HttpError(401, 'sign in to Observer')
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD' && req.headers.origin !== origin) throw new HttpError(403, 'expected same origin')
+      if (auth.email && url.pathname.startsWith('/api/registration/')) {
+        return registrationAction(req, res, url.pathname, auth.email)
+      }
+      if (auth.email && activation && req.method === 'GET') {
+        if (!registration?.required) return void redirect(returnTo)
+        if (uiDir && await serveUi(uiDir, url.pathname, res)) return
+        throw new HttpError(404, 'the Observer UI is not installed')
+      }
+      if (auth.email && registration?.required && !asset) {
+        if (req.method === 'GET' && !url.pathname.startsWith('/api/') && !url.pathname.startsWith('/v1/')) {
+          return void redirect(`/activation?returnTo=${encodeURIComponent(returnTo)}`)
+        }
+        throw new HttpError(403, 'activate this Observer installation')
+      }
+    }
+    if (!ownerAuth && options.uiPassword && url.pathname !== '/health' && !fromApp && !passwordMatches(req.headers.authorization, options.uiPassword)) {
       // The browser shows its own login dialog and then sends the password with every request of the page.
       return void res
         .writeHead(401, { 'www-authenticate': 'Basic realm="next-observer", charset="UTF-8"', 'content-type': 'text/plain; charset=utf-8' })
@@ -498,7 +652,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (url.pathname.startsWith('/api/semantic/')) {
       // Locally: only through the loopback host. On a server (key and password set): the UI with its password, the
       // app's server with the key. Browser requests from another origin never.
-      const protectedServer = Boolean(options.apiKey && options.uiPassword)
+      const protectedServer = Boolean(options.apiKey && (options.uiPassword || ownerAuth))
       if (!fromApp && !protectedServer && !/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/.test(req.headers.host ?? '')) throw new HttpError(403, 'expected loopback host')
       if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}` && req.headers.origin !== `https://${req.headers.host}`) throw new HttpError(403, 'expected same origin')
       if (!options.semantic) throw new HttpError(404, 'semantic recording is disabled')
@@ -662,6 +816,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (req.method === 'POST' && url.pathname === '/api/chat') return chat(req, res)
     if (req.method === 'POST' && url.pathname === '/api/chat/stop') return stopProactive(req, res)
     if (req.method === 'POST' && url.pathname === '/api/checks/run') return runCheckNow(req, res)
+    if (req.method === 'POST' && url.pathname === '/api/checks/manage') return manageChecks(req, res)
     if (req.method !== 'GET') throw new HttpError(404, 'not found')
 
     if (url.pathname === '/api/chat/events') return events(req, res)
@@ -743,10 +898,12 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       const operation = isOverview ? undefined : stringParam(q, 'operation')
       if (!isOverview && !operation) throw new HttpError(400, 'operation is required')
       // Two windows: the current one and the one before it, for "since last period".
-      const spans = await storage.querySpans({ fromMs: nowMs - 2 * windowMs, toMs: nowMs, service, operation, kind: isOverview ? 'server' : undefined, limit: Number.MAX_SAFE_INTEGER })
-      const overviewOptions = { nowMs, windowMs, endExclusive, buckets: OVERVIEW_BUCKETS, service, isColdStart: (s: NormalizedSpan) => storage.isColdStart(s) }
+      const query = { nowMs, windowMs, endExclusive, buckets: OVERVIEW_BUCKETS, service }
+      const overviewOptions = { ...query, isColdStart: (s: NormalizedSpan) => storage.isColdStart(s) }
       if (isOverview) {
-        const overview = computeOverview(spans, overviewOptions)
+        const overview = storage.getOverview
+          ? await storage.getOverview(query)
+          : computeOverview(await storage.querySpans({ fromMs: nowMs - 2 * windowMs, toMs: nowMs, service, kind: 'server', limit: Number.MAX_SAFE_INTEGER }), overviewOptions)
         if (options.semantic) {
           overview.recordedVisits = options.semantic.recordedTraffic(overview.fromMs, overview.toMs, OVERVIEW_BUCKETS, {
             app: overviewOptions.service, endExclusive,
@@ -755,10 +912,14 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         }
         return send(res, 200, overview)
       }
+      const spans = await storage.querySpans({ fromMs: nowMs - 2 * windowMs, toMs: nowMs, service, operation, limit: Number.MAX_SAFE_INTEGER })
       return send(res, 200, computeOperation(spans, { ...overviewOptions, operation: operation! }))
     }
+    if (url.pathname === '/api/checks/playwright-specs') {
+      return send(res, 200, { specs: options.checks?.playwrightSpecs?.() ?? [], uploadsEnabled: options.checks?.playwrightUploads === true })
+    }
     if (url.pathname === '/api/checks') {
-      const report: ChecksReport = { checks: options.checks?.list() ?? [], nowMs: Date.now(), rule: options.checks?.rule ?? CHECK_RULE, investigates: Boolean(options.checks?.anomalies && options.chat) }
+      const report: ChecksReport = { checks: options.checks?.list() ?? [], nowMs: Date.now(), rule: options.checks?.rule ?? CHECK_RULE, investigates: Boolean(options.checks?.anomalies && options.chat), ...(options.checks?.manage ? { managesChecks: true } : {}) }
       return send(res, 200, report)
     }
     if (url.pathname === '/api/defects') {
@@ -795,7 +956,6 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       return send(res, 200, { regression: findRegression(changes) })
     }
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/v1/')) throw new HttpError(404, 'not found')
-    const uiDir = options.uiDir ?? DEFAULT_UI_DIR
     if (uiDir && (await serveUi(uiDir, url.pathname, res))) return
     throw new HttpError(404, 'not found')
   }

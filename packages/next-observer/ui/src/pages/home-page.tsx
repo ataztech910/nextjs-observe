@@ -4,7 +4,7 @@ import { ChevronDown } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { api, type Board, type HomeMode } from '@/api'
 import { DashboardPage } from '@/pages/dashboard-page'
-import { Grid } from '@/pages/board-page'
+import { Grid } from '@/components/boards/board-grid'
 import { cn } from '@/lib/utils'
 
 const homeRoute = getRouteApi('/')

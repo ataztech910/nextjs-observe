@@ -1,6 +1,8 @@
 // A board is a spec: blocks that each keep a query (source), how to show it (view), where it sits (layout) and style
 // tokens. The UI only draws the spec; chat and mouse only change it. docs/specs/boards.md is the design.
 import { z } from 'zod'
+import { COLUMNS, MAX_HEIGHT, MAX_ROW, type Layout } from './layout.js'
+export { COLUMNS, type Layout } from './layout.js'
 
 export const WINDOWS = { '15m': 15, '1h': 60, '6h': 360, '24h': 1440, '7d': 10_080, '14d': 20_160 } as const
 export type WindowKey = keyof typeof WINDOWS
@@ -68,17 +70,14 @@ export const SOURCE_VIEWS: Record<SourceKind, readonly View[]> = {
 const SIZES = ['S', 'M', 'L', 'XL'] as const
 export const ACCENTS = ['signal', 'blue', 'violet', 'amber', 'red', 'green'] as const
 
-export const COLUMNS = 12
 export const MAX_BLOCKS = 24
-const MAX_ROWS = 200
 
-const layoutSchema = z.strictObject({
+export const layoutSchema = z.strictObject({
   x: z.number().int().min(0).max(COLUMNS - 1),
-  y: z.number().int().min(0).max(MAX_ROWS),
+  y: z.number().int().min(0).max(MAX_ROW),
   w: z.number().int().min(1).max(COLUMNS),
-  h: z.number().int().min(1).max(24),
+  h: z.number().int().min(1).max(MAX_HEIGHT),
 }).refine((l) => l.x + l.w <= COLUMNS, { message: `a block must fit in ${COLUMNS} columns (x + w ≤ ${COLUMNS})` })
-export type Layout = z.infer<typeof layoutSchema>
 
 const styleSchema = z.strictObject({
   size: z.enum(SIZES).optional(),
@@ -142,7 +141,7 @@ export const DEFAULT_SIZE: Record<View, { w: number; h: number }> = {
 /** First free place, left to right, top to bottom, for a block of this size. */
 export function place(blocks: Pick<Block, 'layout'>[], size: { w: number; h: number }): Layout {
   const taken = (x: number, y: number) => blocks.some(({ layout: l }) => x < l.x + l.w && x + size.w > l.x && y < l.y + l.h && y + size.h > l.y)
-  for (let y = 0; y <= MAX_ROWS; y++) {
+  for (let y = 0; y <= MAX_ROW; y++) {
     for (let x = 0; x + size.w <= COLUMNS; x++) if (!taken(x, y)) return { x, y, ...size }
   }
   throw new BoardError(400, 'the board is full: no free place for a block of this size')

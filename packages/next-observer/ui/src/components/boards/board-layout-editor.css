@@ -1,0 +1,18 @@
+.observer-layout-editor .react-grid-item[data-selected='true'] > section {
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
+}
+
+.observer-layout-editor .react-grid-item.react-grid-placeholder {
+  border: 1px dashed var(--signal);
+  border-radius: var(--radius);
+  background: var(--signal);
+}
+
+.observer-layout-editor .react-grid-item[data-selected='true'] > .react-resizable-handle {
+  opacity: 1;
+}
+
+.observer-layout-editor .react-grid-item > .react-resizable-handle::after {
+  border-color: var(--muted-foreground);
+}
