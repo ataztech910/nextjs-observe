@@ -550,6 +550,20 @@ telemetry you already have stays. A file that does not load keeps what was runni
 one file is reloaded (not modules it imports); reloaded agents start new chat conversations, reloaded checks start
 with a fresh history.
 
+## Telegram alerts
+
+Sign in as the Observer owner and open **Alerts**. Save the Telegram bot token and chat ID,
+enable Telegram, then choose which events to send. **Send test notification** checks the saved
+destination. The delivery history shows the latest attempts, their source and the Telegram message
+ID when delivery is confirmed. An unconfirmed entry means Observer could not verify the outcome.
+
+Enable **Observer incidents** to notify when the detector or a scheduled check raises an incident.
+Enable **External alerts from apps with an ingest key** to accept alerts from another process,
+such as the registration regression demo. Applications submit JSON to `POST /api/alerts/events`
+with the same `x-api-key` used for ingest. The JSON object contains `id`, `title`, `body` and an
+optional `traceId`. Use a stable, project-specific event ID so a replay cannot create another
+delivery inside the retained history. Links in the Telegram message use the Observer public URL.
+
 ## Scheduled checks
 
 Put `observe.checks.ts` (or `.mts`, `.js`, `.mjs`) in the app root to have the observer ask the app on a timer: is it

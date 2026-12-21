@@ -1,3 +1,4 @@
+import { TelegramAlerts } from '../alerts/telegram.js'
 import { TelemetrySettings } from '../settings/telemetry.js'
 import { AiSettings } from '../settings/ai.js'
 import type { Env } from '../agents/model.js'
@@ -48,6 +49,8 @@ export class OwnerAuthStore {
   private working = false
   private failureWindow = 0
   private failures = 0
+
+  telegramAlerts() { return new TelegramAlerts(this.db) }
 
   aiSettings(env: Env): AiSettings { return new AiSettings(this.db, env) }
 

@@ -1,3 +1,4 @@
+import { AlertError, type TelegramAlerts } from '../alerts/telegram.js'
 import type { UsageScope } from '../settings/types.js'
 import type { TelemetrySettings } from '../settings/telemetry.js'
 // OTLP/HTTP collector + query API. Node built-ins only.
@@ -125,6 +126,7 @@ export interface CollectorOptions {
   /** The model that builds boards from what a person writes; absent → boards are built by hand and pinned from the chat. */
   boardModel?: BaseLlm | string
   aiSettings?: AiSettings
+  alerts?: TelegramAlerts
   telemetry?: TelemetrySettings
   activateAi?: (env: Env) => Promise<() => void>
   /** Scheduled checks (observe.checks.ts) whose results /api/checks reports; absent → none configured. */
@@ -247,8 +249,10 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const ownerAuth = options.ownerAuth
   const ownerHost = options.host ?? '127.0.0.1'
   const registration = options.registration
+  const alerts = ownerAuth ? options.alerts ?? ownerAuth.telegramAlerts() : undefined
   if (registration && !ownerAuth) throw new Error('Free registration requires owner authentication.')
   const ownerOrigin = ownerAuth ? ownerTransport(ownerHost, options.publicUrl, options.apiKey) : undefined
+  const alertOrigin = () => ownerOrigin ?? `http://${ownerHost === '::1' ? '[::1]' : ownerHost}:${port}`
   const secureOwnerCookie = ownerOrigin?.startsWith('https://') ?? false
   const publicSetupHost = secureOwnerCookie && ownerOrigin && options.standaloneOwnerSetup
     ? new URL(ownerOrigin).host : undefined
@@ -358,6 +362,10 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     for (const anomaly of [...(options.detector?.check() ?? []), ...(options.checks?.anomalies?.() ?? [])]) {
       const turnId = anomaly.id
       broadcast({ turnId, event: { type: 'anomaly', anomaly } })
+      if (alerts) {
+        try { alerts.incident(anomaly, alertOrigin()) }
+        catch { console.warn('[next-observer] could not initialize an incident alert') }
+      }
       if (!options.chat) continue
       const chat = options.chat
       // The queue is looked at first: an anomaly turned away because enough are waiting must not use up the budget.
@@ -611,6 +619,15 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     const ownSession = (session: unknown) => {
       if (fromApp && session !== appSession) throw new HttpError(403, "not this visitor's session")
     }
+    if (url.pathname === '/api/alerts/events') {
+      if (!alerts || !options.apiKey) throw new HttpError(404, 'external alerts are unavailable')
+      if (req.method !== 'POST') throw new HttpError(405, 'expected POST')
+      if (req.headers['x-api-key'] !== options.apiKey) throw new HttpError(401, 'invalid x-api-key')
+      if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
+      res.setHeader('Cache-Control', 'no-store')
+      const body = parseSemanticJson((await readBody(req, 16 * 1024)).toString('utf8'))
+      return send(res, 200, await alerts.external(body, alertOrigin()))
+    }
     const token = ownerAuth ? ownerToken(req.headers.cookie, secureOwnerCookie) : undefined
     const worker = Boolean(ownerAuth && options.semantic && options.taskWorkflow && req.method === 'POST'
       && /^\/api\/semantic\/worker\/(claim|finish)$/.test(url.pathname))
@@ -672,6 +689,21 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       return void res
         .writeHead(401, { 'www-authenticate': 'Basic realm="next-observer", charset="UTF-8"', 'content-type': 'text/plain; charset=utf-8' })
         .end('next-observer: password required')
+    }
+    if (url.pathname === '/api/alerts' || url.pathname === '/api/alerts/settings' || url.pathname === '/api/alerts/test') {
+      if (!ownerAuth || !alerts) throw new HttpError(404, 'alert management requires owner authentication')
+      if (req.method === 'GET' && url.pathname === '/api/alerts') {
+        return send(res, 200, { settings: alerts.view(Boolean(options.apiKey)), deliveries: alerts.history() })
+      }
+      if (req.method === 'POST' && url.pathname === '/api/alerts/settings') {
+        if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
+        const body = parseSemanticJson((await readBody(req, 4096)).toString('utf8'))
+        return send(res, 200, alerts.save(body, Boolean(options.apiKey)))
+      }
+      if (req.method === 'POST' && url.pathname === '/api/alerts/test') {
+        return send(res, 200, await alerts.test(alertOrigin()))
+      }
+      throw new HttpError(405, 'method not allowed')
     }
     if (url.pathname.startsWith('/api/settings/')) {
       if (!ownerAuth || !options.aiSettings) throw new HttpError(404, 'settings are unavailable')
@@ -1017,7 +1049,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const server: Server = createServer((req, res) => {
     route(req, res).catch((error: unknown) => {
       if (res.headersSent) return
-      const known = error instanceof HttpError || error instanceof CaptureError || error instanceof BoardError || error instanceof SettingsError
+      const known = error instanceof HttpError || error instanceof CaptureError || error instanceof BoardError || error instanceof SettingsError || error instanceof AlertError
       const status = known ? error.status : error instanceof OtlpValidationError ? 400 : 500
       const message = known || error instanceof OtlpValidationError ? error.message : 'internal error'
       if (!known && !(error instanceof OtlpValidationError)) console.error('[next-observer collector]', error)
@@ -1055,7 +1087,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     storage,
     metricStorage,
     close: () =>
-      new Promise((resolve, reject) => {
+      new Promise<void>((resolve, reject) => {
         clearInterval(detectorTimer)
         clearInterval(heartbeat)
         for (const res of subscribers) res.end()
@@ -1063,6 +1095,6 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         server.close((error) => (error ? reject(error) : resolve()))
         // Defensive: don't let any lingering client socket delay shutdown (a hang was seen once in e2e, cause not reproduced).
         server.closeAllConnections()
-      }),
+      }).then(() => alerts?.close()),
   }
 }
