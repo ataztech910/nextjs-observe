@@ -223,6 +223,7 @@ Metric collection in Observe, experiment run partitions/capture and metric visua
 ## Commands
 
 ```bash
+next-observer [start]                                             # standalone, persistent
 next-observer init [--root <dir>] [--proxy]                          # connect a Next.js app (see below)
 next-observer dev [--root <dir>] [--port <n>] [-- <next dev args>]   # the observer + your app's `next dev`
 next-observer collector [--host <h>] [--port <n>] [--api-key <k>] [--ui-password <p>] [--demo]   # the observer alone
@@ -250,27 +251,32 @@ the AI agents have something to find without an app.
 
 ## On a server
 
-The observer started with `--host 0.0.0.0` is reachable from outside — protect both doors:
+Run standalone Observer behind an HTTPS reverse proxy on the same host. Set the public origin and the
+ingest key in the service environment. The proxy preserves the public Host header and sets
+`X-Forwarded-Proto: https`. The setup form is available until the first owner is created, so restrict
+access during initial deployment.
 
-```bash
-next-observer collector --host 0.0.0.0 --api-key <ingest key> --ui-password <password> --trace-db /var/lib/observer/traces.sqlite
+```dotenv
+OBSERVE_PUBLIC_URL=https://observer.example.com
+OBSERVE_API_KEY=replace-with-ingest-key
+OBSERVE_DATA_DIR=/var/lib/next-observer
 ```
 
-`--api-key` is for the apps sending traces (`OBSERVE_API_KEY` in the app), `--ui-password` for the people opening the
-UI and the chat (the browser asks for it). `/health` stays open for uptime checks. Without them the banner warns.
+```bash
+npx next-observer start
+```
 
-**Traces on a server** belong on disk (`--trace-db`): an upgrade or a restart then keeps the history, and the comparison
-of versions still sees the version before the last deployment. Traces that ended longer ago than the retention are
-deleted as new ones arrive. About a million spans (two weeks of a small site) take some 700 MB; listing and filtering
-traces stays in milliseconds, statistics for the last hour or day in well under a second.
+By default Observer listens on loopback. The app uses the reachable collector address and the same
+ingest key. `/health` stays available for uptime checks. The `collector` command still supports
+`--ui-password` for installations using a shared password. To switch to a persistent owner account,
+follow [the migration steps below](#migrate-a-server-using-a-shared-password).
 
-**Semantic sessions on a server** (`--semantic-db`) need both: they are what real visitors did. The app's own server
-sends them with the ingest key — record a checkpoint, read one session back for replay, leave feedback; nothing else
-opens with the key — and the people reading them use the UI password. Without both, the observer refuses to start with
-`--semantic-db` on anything but a loopback address. The app's side: the server route that forwards the page's
-checkpoints sends `x-api-key` and `x-observe-session` — the visitor's own session, taken from their cookie, never from
-the request — and never exposes the key to the browser. A key-authenticated request reads, writes and leaves or
-confirms feedback only for that session.
+Use persistent storage for the telemetry and application state. The trace retention setting
+controls how long previous versions are available for comparison. On a public collector, the
+app's server sends semantic checkpoints with `x-api-key` and `x-observe-session` set to the
+visitor's recorded session. This permits writing the checkpoint, replaying that session and
+recording its feedback. The ingest key stays on the app's server.
+
 
 ## Set up the instance owner
 
@@ -281,8 +287,9 @@ npx next-observer
 ```
 
 Open `http://127.0.0.1:4318` if the browser did not open automatically. On a direct local connection,
-you create the owner by entering an email and password. Then request a free activation key from
-the setup screen. Observer keeps local application data in `~/.next-observer` by default.
+you create the owner by entering an email and password. The form shows the rules, a strength bar,
+and a button to reveal the password. Then request a free activation key from the setup screen.
+[Follow the illustrated setup and activation guide](../../docs/OBSERVER_WORKFLOWS.md#start-observer-and-create-the-owner). Observer keeps local application data in `~/.next-observer` by default.
 Set `OBSERVE_DATA_DIR` to choose another directory.
 
 ### Operate a collector directly
@@ -344,9 +351,10 @@ unset observer_new_password
 
 A configured registration service adds an **Activate your free copy** step after owner setup.
 The owner requests a free key for their account email, receives the activation key in the email
-and pastes it into Observer. The key is tied to that installation and owner email. Observer verifies it
-locally and keeps it in the authentication database. The collector can restart and keep working
-when the registration service is offline.
+and pastes it into Observer. In the hosted email, select **Copy activation key** and then **Copy key**
+in the browser, or select the key shown in the message. The key is tied to that installation and owner
+email. Observer verifies it locally and keeps it in the authentication database. The collector can
+restart and keep working when the registration service is offline.
 
 ![Observer's free activation page with the email request and activation key field](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/observer-activation.png)
 
@@ -396,7 +404,8 @@ and apply a new key.
 ## Use your own PostgreSQL
 
 Set `OBSERVE_POSTGRES_URL` to store incoming traces and metrics in PostgreSQL, including a Supabase
-Postgres database. Observer creates its tables and indexes in the `observer_telemetry` schema. The role
+Postgres database. Owner accounts and sessions continue to use Observer's local SQLite database. Observer
+creates its telemetry tables and indexes in the `observer_telemetry` schema. The role
 needs permission to create that schema on first start, or to create and modify tables and indexes in
 an existing schema. Use a dedicated schema owner or application role.
 
