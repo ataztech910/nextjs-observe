@@ -1,8 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
-
-const goalsRoute = getRouteApi('/goals')
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api, type Goal, type GoalCatalog, type GoalInput, type GoalResult } from '@/api'
 import { PageHeader } from '@/components/page-header'
@@ -12,7 +10,10 @@ import { Card } from '@/components/ui/card'
 import { useConfirm } from '@/components/ui/confirm'
 import { Input } from '@/components/ui/input'
 import { blankCondition, conversionChange, goalWords, KIND_LABEL, percent, PERIODS, type PeriodKey } from '@/lib/goals'
+import { rememberApplication, usePreferredApplication } from '@/lib/application-preference'
 import { cn } from '@/lib/utils'
+
+const goalsRoute = getRouteApi('/goals')
 
 type Condition = Extract<GoalInput, { conditions: unknown }>['conditions'][number]
 type Step = Extract<GoalInput, { kind: 'steps' }>['steps'][number]
@@ -20,13 +21,23 @@ type Step = Extract<GoalInput, { kind: 'steps' }>['steps'][number]
 /** Goals and conversions, the way Yandex Metrica reports them — over the sessions Semantic records. */
 export function GoalsPage() {
   const apps = useQuery({ queryKey: ['analytics-apps'], queryFn: api.analyticsApps })
-  const [chosenApp, setApp] = useState<string>()
-  const app = chosenApp ?? apps.data?.[0]
-  // The period lives in the address: a goal opened from here, and a link shared, keep it.
-  const { period = '7d' } = goalsRoute.useSearch()
+  const preferred = usePreferredApplication()
+  const { app: linkedApp, period = '7d' } = goalsRoute.useSearch()
+  const choices = apps.data ?? []
+  const app = linkedApp ?? (preferred && choices.includes(preferred) ? preferred : choices[0])
   const navigate = useNavigate({ from: '/goals' })
-  const setPeriod = (next: PeriodKey) => void navigate({ search: { period: next === '7d' ? undefined : next }, replace: true })
-  const [editing, setEditing] = useState<Goal | 'new'>()
+  const setPeriod = (next: PeriodKey) => void navigate({
+    search: (previous) => ({ ...previous, period: next === '7d' ? undefined : next }),
+    replace: true,
+  })
+  const [editor, setEditor] = useState<{ app: string; goal: Goal | 'new' }>()
+  const editing = editor?.app === app ? editor?.goal : undefined
+
+  function selectApplication(next: string) {
+    setEditor(undefined)
+    rememberApplication(next)
+    void navigate({ search: (previous) => ({ ...previous, app: next }), replace: true })
+  }
   const range = useMemo(() => {
     const toMs = Date.now()
     return { fromMs: toMs - PERIODS.find((p) => p.key === period)!.ms, toMs }
@@ -52,9 +63,10 @@ export function GoalsPage() {
   return (
     <div className="space-y-5">
       <PageHeader title="Goals" count={report.data?.goals.length} subtitle="Conversions of recorded visits — which goals people reach, and how often.">
-        {(apps.data?.length ?? 0) > 1 && (
-          <select aria-label="Application" value={app} onChange={(event) => setApp(event.target.value)} className="h-8 rounded-md border bg-card px-2 text-sm">
-            {apps.data!.map((a) => <option key={a}>{a}</option>)}
+        {(choices.length > 1 || (linkedApp && !choices.includes(linkedApp))) && (
+          <select aria-label="Application" value={app} onChange={(event) => selectApplication(event.target.value)} className="h-8 rounded-md border bg-card px-2 text-sm">
+            {linkedApp && !choices.includes(linkedApp) && <option>{linkedApp}</option>}
+            {choices.map((name) => <option key={name}>{name}</option>)}
           </select>
         )}
         <div className="flex rounded-md border p-0.5" role="group" aria-label="Period">
@@ -65,12 +77,12 @@ export function GoalsPage() {
             </button>
           ))}
         </div>
-        <Button onClick={() => setEditing('new')} disabled={!app}><Plus aria-hidden /> New goal</Button>
+        <Button onClick={() => app && setEditor({ app, goal: 'new' })} disabled={!app}><Plus aria-hidden /> New goal</Button>
       </PageHeader>
 
       {!app && <Card className="max-w-xl gap-1 px-4 py-4"><h2 className="font-medium">No recorded visits yet</h2><p className="text-sm text-muted-foreground">Goals are counted over the sessions Semantic records. Once the application sends some, create goals here.</p></Card>}
       {/* Keyed by what is edited: the form keeps its fields in state, and another goal must not inherit them. */}
-      {editing && app && <GoalForm key={editing === 'new' ? 'new' : editing.id} app={app} goal={editing === 'new' ? undefined : editing} range={range} onDone={() => { setEditing(undefined); void invalidate() }} />}
+      {editing && app && <GoalForm key={editing === 'new' ? 'new' : editing.id} app={app} goal={editing === 'new' ? undefined : editing} range={range} onDone={() => { setEditor(undefined); void invalidate() }} />}
       {report.error && <p role="alert" className="text-sm text-destructive">{report.error.message}</p>}
       {report.data && report.data.goals.length === 0 && !editing && (
         <Card className="max-w-xl gap-1 px-4 py-4">
@@ -96,7 +108,7 @@ export function GoalsPage() {
             <tbody>
               {report.data.goals.map((row) => {
                 const goal = goals.data?.find((g) => g.id === row.goalId)
-                return <GoalRow key={row.goalId} row={row} goal={goal} period={period} onEdit={() => goal && setEditing(goal)} onRemove={async () => {
+                return <GoalRow key={row.goalId} row={row} goal={goal} period={period} onEdit={() => goal && setEditor({ app: goal.app, goal })} onRemove={async () => {
                   const choice = await confirm({ title: `Archive the goal “${row.name}”?`, body: 'It stops being counted and shown here; its definition is kept. Recorded visits are not touched.', action: 'Archive goal' })
                   if (choice) change.mutate({ id: row.goalId, action: 'archive' })
                 }} />

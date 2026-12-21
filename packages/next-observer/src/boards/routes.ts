@@ -14,6 +14,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { z } from 'zod'
 import type { BoardBuilder, BoardTurnEvent } from './builder.js'
+import { sessionGoalSource } from './session-goal.js'
+import { INCOMPLETE_REPLY, isBoardToolReply } from './reply.js'
 import { blockFromCard, pinnableCard } from './pin.js'
 import { fetchSource, type BlockData, type SourceContext } from './sources.js'
 import { BoardError, makeBlock, refreshMs, type Source } from './spec.js'
@@ -81,6 +83,8 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
     if (!options.builder) throw new BoardError(503, 'Building boards by chat needs a model: start the observer with OBSERVE_AI=real.')
     const body = await json(req)
     if (typeof body.message !== 'string') throw new BoardError(400, 'message is required')
+    const source = sessionGoalSource.optional().safeParse(body.goalSource)
+    if (!source.success) throw new BoardError(400, 'invalid session goal source')
     const stop = new AbortController()
     res.on('close', () => { if (!res.writableEnded) stop.abort() })
     const emit = (event: BoardTurnEvent) => {
@@ -88,7 +92,7 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
       if (!res.writableEnded) res.write(JSON.stringify(event) + '\n')
     }
     try {
-      await options.builder.turn(id, body.message, { emit, signal: stop.signal })
+      await options.builder.turn(id, body.message, { emit, signal: stop.signal, goalSource: source.data })
     } catch (error) {
       if (!res.headersSent) throw error
       emit({ type: 'error', message: error instanceof Error ? error.message : String(error) })
@@ -144,7 +148,8 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
       const [, id, what] = talk
       if (what === 'messages' && req.method === 'GET') {
         boards.get(id)
-        return reply(res, 200, boards.store.messages(id))
+        return reply(res, 200, boards.store.messages(id).map((message) =>
+          message.role === 'assistant' && isBoardToolReply(message.text) ? { ...message, text: INCOMPLETE_REPLY } : message))
       }
       if (what === 'chat' && req.method === 'POST') return chat(req, res, id)
       throw new BoardError(404, 'not found')
@@ -163,6 +168,7 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
     if (req.method === 'POST') {
       const { version, ...action } = await json(req)
       if (version !== undefined && !Number.isSafeInteger(version)) throw new BoardError(400, 'version must be an integer')
+      if (action.action === 'set_layout' && version === undefined) throw new BoardError(400, 'version is required to save a layout')
       if (action.action === 'delete') {
         boards.remove(id)
         return reply(res, 200, { deleted: id })

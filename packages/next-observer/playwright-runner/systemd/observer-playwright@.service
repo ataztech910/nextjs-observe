@@ -1,0 +1,36 @@
+[Unit]
+Description=Isolated Observer Playwright job
+
+[Service]
+Type=exec
+ExecStart=/opt/observer-playwright-runner/node/bin/node /opt/observer-playwright-runner/systemd/worker.mjs
+StandardInput=socket
+StandardOutput=inherit
+StandardError=journal
+DynamicUser=yes
+RuntimeDirectory=observer-playwright-%i
+RuntimeDirectoryMode=0700
+RuntimeMaxSec=16min
+TimeoutStopSec=3s
+KillMode=control-group
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+PrivateDevices=yes
+PrivateTmp=yes
+InaccessiblePaths=-/opt/next-observer -/etc/next-observer -/run/systemd/private -/run/dbus/system_bus_socket
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+IPAddressDeny=any
+
+MemoryMax=1G
+CPUQuota=100%
+TasksMax=192
+LimitFSIZE=67108864
+UMask=0077

@@ -93,16 +93,18 @@ const performanceRoute = createRoute({ getParentRoute: () => rootRoute, path: '/
 
 const SemanticPage = lazyRouteComponent(() => import('@/pages/semantic-page'), 'SemanticPage')
 
+const semanticId = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(value) ? value : undefined
+
 const semanticRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/semantic',
-  validateSearch: (search: Record<string, unknown>): { replay?: string; view?: 'feedback'; app?: string; session?: string } => {
-    const id = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(value) ? value : undefined
+  validateSearch: (search: Record<string, unknown>): { replay?: string; view?: 'feedback'; app?: string; session?: string; checkpoint?: string } => {
     return {
       replay: typeof search.replay === 'string' ? search.replay : undefined,
       view: search.view === 'feedback' ? 'feedback' : undefined,
-      app: id(search.app),
-      session: id(search.session),
+      app: semanticId(search.app),
+      session: semanticId(search.session),
+      checkpoint: semanticId(search.checkpoint),
     }
   },
   component: SemanticPage,
@@ -116,7 +118,15 @@ const GoalsPage = lazyRouteComponent(() => import('@/pages/goals-page'), 'GoalsP
 const goalPeriod = (search: Record<string, unknown>): { period?: '24h' | '30d' | '7d' } => ({
   period: search.period === '24h' || search.period === '30d' || search.period === '7d' ? search.period : undefined,
 })
-const goalsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/goals', validateSearch: goalPeriod, component: GoalsPage })
+const goalsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/goals',
+  validateSearch: (search: Record<string, unknown>): ReturnType<typeof goalPeriod> & { app?: string } => ({
+    ...goalPeriod(search),
+    app: semanticId(search.app),
+  }),
+  component: GoalsPage,
+})
 const GoalPage = lazyRouteComponent(() => import('@/pages/goal-page'), 'GoalPage')
 const goalRoute = createRoute({ getParentRoute: () => rootRoute, path: '/goals/$goalId', validateSearch: goalPeriod, component: () => <GoalPage goalId={goalRoute.useParams().goalId} /> })
 
@@ -124,11 +134,20 @@ const boardsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/board
 const boardRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/boards/$boardId',
-  // `ask`: the sentence a new board was started with, sent to its chat once.
-  validateSearch: (search: Record<string, unknown>): { ask?: string } => ({
+  // `ask` starts a normal new board. A session reference opens an editable draft instead.
+  validateSearch: (search: Record<string, unknown>): {
+    ask?: string; goalApp?: string; goalSession?: string; goalCheckpoint?: string
+  } => ({
     ask: typeof search.ask === 'string' && search.ask.trim() ? search.ask.trim().slice(0, 2000) : undefined,
+    goalApp: semanticId(search.goalApp),
+    goalSession: semanticId(search.goalSession),
+    goalCheckpoint: semanticId(search.goalCheckpoint),
   }),
-  component: () => <BoardPage boardId={boardRoute.useParams().boardId} ask={boardRoute.useSearch().ask} />,
+  component: () => {
+    const { ask, goalApp, goalSession, goalCheckpoint } = boardRoute.useSearch()
+    return <BoardPage boardId={boardRoute.useParams().boardId} ask={ask}
+      goalSource={goalApp && goalSession ? { app: goalApp, session: goalSession, checkpoint: goalCheckpoint } : undefined} />
+  },
 })
 
 const TasksPage = lazyRouteComponent(() => import('@/pages/tasks-page'), 'TasksPage')

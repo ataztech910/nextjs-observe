@@ -7,6 +7,7 @@ import { lazy, Suspense, useState } from 'react'
 import { PageHeader } from '@/components/page-header'
 import { OverviewPeriodPicker } from '@/components/overview-period-picker'
 import { DEFAULT_WINDOW, parseWindow } from '@/components/window-picker'
+import { rememberApplication, usePreferredApplication } from '@/lib/application-preference'
 import { OVERVIEW_WINDOWS, parseFixedPeriod } from '@/lib/overview-period'
 import type { TrafficMetric } from '@/components/dashboard/recorded-traffic'
 import { formatDuration } from '@/lib/waterfall'
@@ -18,7 +19,9 @@ const pct = (n: number) => `${Math.round(n * 100)}%`
 
 export function DashboardPage() {
   // `view` is kept as the period changes: with a board on Overview as tabs it says which tab is open.
-  const { window = DEFAULT_WINDOW, service, fromMs, toMs, view } = dashboardRoute.useSearch()
+  const { window = DEFAULT_WINDOW, service: linkedService, fromMs, toMs, view } = dashboardRoute.useSearch()
+  const preferred = usePreferredApplication()
+  const service = linkedService ?? preferred
   const navigate = useNavigate({ from: '/' })
   const [metric, setMetric] = useState<TrafficMetric>('sessions')
   const period = parseFixedPeriod(fromMs, toMs)
@@ -37,6 +40,11 @@ export function DashboardPage() {
   ])].sort()
   const liveErrorWindow = period ? undefined : parseWindow(window)
 
+  function selectService(name: string | undefined) {
+    if (!name || o?.recordedApps?.includes(name)) rememberApplication(name)
+    void navigate({ search: (previous) => ({ ...previous, service: name }), replace: true })
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader title="Overview" subtitle="Requests, latency, errors and recorded traffic compared with the previous period.">
@@ -44,7 +52,7 @@ export function DashboardPage() {
           aria-label="Service or application"
           className="h-8 rounded-md border bg-card px-2 text-sm"
           value={service ?? ''}
-          onChange={(e) => navigate({ search: (prev) => ({ ...prev, service: e.target.value || undefined }), replace: true })}
+          onChange={(event) => selectService(event.target.value || undefined)}
         >
           <option value="">All services and apps</option>
           {choices.map((name) => <option key={name} value={name}>{name}</option>)}
@@ -52,8 +60,8 @@ export function DashboardPage() {
       </PageHeader>
 
       <OverviewPeriodPicker window={window} period={period}
-        onWindow={(next) => void navigate({ search: { view, service, window: next === DEFAULT_WINDOW ? undefined : next } })}
-        onPeriod={(next) => void navigate({ search: { view, service, ...next } })} />
+        onWindow={(next) => void navigate({ search: { view, service: linkedService, window: next === DEFAULT_WINDOW ? undefined : next } })}
+        onPeriod={(next) => void navigate({ search: { view, service: linkedService, ...next } })} />
 
       {o?.recordedVisits && <Suspense fallback={null}>
         <RecordedTraffic traffic={o.recordedVisits} fromMs={o.fromMs} toMs={o.toMs} app={service} metric={metric} onMetricChange={setMetric} />

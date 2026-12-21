@@ -37,7 +37,7 @@ export function GoalPage({ goalId }: { goalId: string }) {
     <div className="space-y-5" data-testid="goal-page">
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1 space-y-1">
-          <Link to="/goals" search={{ period }} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3" aria-hidden /> All goals</Link>
+          <Link to="/goals" search={{ period, app: goal.app }} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3" aria-hidden /> All goals</Link>
           <h1 className="truncate text-2xl font-semibold tracking-tight" title={goal.name}>{goal.name}</h1>
           <p className="truncate font-mono text-sm text-muted-foreground" title={goalWords(goal)}>{KIND_LABEL[goal.kind]} · {goalWords(goal)} · {goal.app}{goal.version > 1 ? ` · v${goal.version}` : ''}</p>
         </div>

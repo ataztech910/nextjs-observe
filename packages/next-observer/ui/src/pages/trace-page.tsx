@@ -91,7 +91,7 @@ export function TracePage() {
             size="sm"
             variant="outline"
             data-testid="trace-investigate"
-            title="Ask the observer's AI agents about this trace in the chat"
+            title="Open an investigation for this trace"
             disabled={trace.data.spans.length === 0}
             onClick={() => void navigate({ to: '/chat', search: { ask: traceQuestion(traceId, trace.data.spans) } })}
           >

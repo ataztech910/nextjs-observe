@@ -59,8 +59,12 @@ const until = async (condition: () => unknown) => {
 const reachable = (url: string) => fetch(`${url}/health`).then(() => true, () => false)
 
 describe('parseCliArgs', () => {
-  it('shows help without a command', () => {
-    expect(parseCliArgs([], {}, '/work').command).toBe('help')
+  it('starts the standalone app without a command and still accepts --help', () => {
+    expect(parseCliArgs([], { OBSERVE_DATA_DIR: '/work/observer-data' }, '/work')).toMatchObject({
+      command: 'start', traceDb: '/work/observer-data/traces.sqlite',
+      authDb: '/work/observer-data/traces.sqlite.auth.sqlite', semanticDb: '/work/observer-data/semantic.sqlite',
+    })
+    expect(parseCliArgs(['--help'], {}, '/work').command).toBe('help')
     expect(parseCliArgs(['dev', '-h'], {}, '/work').command).toBe('help')
   })
 
@@ -105,7 +109,7 @@ describe('parseCliArgs', () => {
 describe('run: help and errors', () => {
   it('prints help and exits 0', async () => {
     const h = harness()
-    expect(await run([], h.deps)).toBe(0)
+    expect(await run(['--help'], h.deps)).toBe(0)
     expect(h.logs).toEqual([HELP])
   })
 
@@ -144,6 +148,78 @@ describe('run collector', () => {
   })
 })
 
+describe('standalone owner setup', () => {
+  it('creates an owner from the local browser without a setup code and refuses forwarded setup', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'nxo-standalone-'))
+    const h = harness({ OBSERVE_DATA_DIR: join(home, 'data') })
+    const opened: string[] = []
+    h.deps.openOwnerSetup = (url) => { opened.push(url) }
+    const running = run(['--port', '0'], h.deps)
+    try {
+      await until(h.collectorUrl)
+      const origin = h.collectorUrl()!
+      expect(opened).toEqual([`${origin}/setup`])
+      const status = (headers?: HeadersInit) => fetch(origin + '/api/auth/status', { headers }).then(res => res.json())
+      expect(await status()).toMatchObject({ enabled: true, setupRequired: true, setupWithoutCode: true })
+      const forwarded = { 'x-forwarded-host': 'public.example.test' }
+      expect(await status(forwarded)).not.toHaveProperty('setupWithoutCode')
+      const setup = (extra: HeadersInit = {}) => fetch(origin + '/api/auth/setup', {
+        method: 'POST', headers: { origin, 'content-type': 'application/json', ...extra },
+        body: JSON.stringify({ email: 'owner@example.test', password: 'A long fixture password 7' }),
+      })
+      const rejected = await setup(forwarded)
+      expect(rejected.status).toBe(401)
+      expect(await status()).toMatchObject({ setupRequired: true })
+      const created = await setup()
+      expect(created.status).toBe(200)
+      const cookie = created.headers.get('set-cookie')!.split(';')[0]
+      expect(await status({ cookie })).toMatchObject({ setupRequired: false, registrationRequired: true })
+      expect((await setup()).status).toBe(409)
+    } finally {
+      h.stop()
+      expect(await running).toBe(0)
+    }
+  })
+
+  it('explains invalid owner provisioning credentials without printing the password', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'nxo-invalid-owner-'))
+    const passwordPath = join(home, 'password')
+    writeFileSync(passwordPath, 'short-test\n', { mode: 0o600 })
+    const h = harness({ OBSERVE_OWNER_EMAIL: 'owner@example.test', OBSERVE_OWNER_PASSWORD_FILE: passwordPath })
+    expect(await run(['collector', '--port', '0', '--auth-db', join(home, 'owner.sqlite')], h.deps)).toBe(1)
+    expect(h.logs.join('')).toContain('Could not provision the first owner. Enter at least 12 password characters')
+    expect(h.logs.join('')).not.toContain('short-test')
+  })
+
+  it('provisions a public owner with a mounted password file before serving requests', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'nxo-provisioned-owner-'))
+    const passwordPath = join(home, 'password')
+    writeFileSync(passwordPath, 'A long fixture password 7\n', { mode: 0o600 })
+    const publicUrl = 'https://observer.example.test'
+    const h = harness({
+      OBSERVE_PUBLIC_URL: publicUrl, OBSERVE_API_KEY: 'test-ingest',
+      OBSERVE_OWNER_EMAIL: 'owner@example.test', OBSERVE_OWNER_PASSWORD_FILE: passwordPath,
+    })
+    const running = run(['collector', '--port', '0', '--auth-db', join(home, 'owner.sqlite')], h.deps)
+    try {
+      await until(h.collectorUrl)
+      const origin = h.collectorUrl()!
+      expect(h.logs[0]).not.toContain('owner setup')
+      const page = await fetch(origin, { redirect: 'manual' })
+      expect(page.headers.get('location')).toBe('/login?returnTo=%2F')
+      const login = await fetch(origin + '/api/auth/login', {
+        method: 'POST', headers: { origin: publicUrl, 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'owner@example.test', password: 'A long fixture password 7' }),
+      })
+      expect(login.status).toBe(200)
+      expect(login.headers.get('set-cookie')).toContain('Secure')
+    } finally {
+      h.stop()
+      expect(await running).toBe(0)
+    }
+  })
+})
+
 describe('run collector with --trace-db', () => {
   it('still has the traces after a restart', async () => {
     const db = join(mkdtempSync(join(tmpdir(), 'nxo-traces-')), 'traces.sqlite')
@@ -157,11 +233,26 @@ describe('run collector with --trace-db', () => {
       }],
     }
     const first = harness()
+    const opened: string[] = []
+    first.deps.openOwnerSetup = (url) => { opened.push(url) }
     const running = run(['collector', '--port', '0', '--trace-db', db], first.deps)
     await until(first.collectorUrl)
     expect(first.logs[0]).toContain(`traces     ${db} · kept 14 days`)
     expect(first.logs[0]).toContain('boards     /boards · kept with the traces')
-    const board = await fetch(`${first.collectorUrl()}/api/boards`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Kept board' }) })
+    const origin = first.collectorUrl()!
+    const link = new URL(first.logs[0].match(/owner setup\s+(https?:\/\/\S+)/)![1])
+    expect(link.origin).toBe(origin)
+    expect(link.pathname).toBe('/setup')
+    expect(link.search).toBe('')
+    expect(opened).toEqual([link.href])
+    const code = new URLSearchParams(link.hash.slice(1)).get('setup')
+    expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    const owner = await fetch(`${origin}/api/auth/setup`, { method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ code, email: 'owner@example.test', password: 'A long fixture password 7' }) })
+    expect(owner.status).toBe(200)
+    const cookie = owner.headers.get('set-cookie')!.split(';')[0]
+    const board = await fetch(`${origin}/api/boards`, { method: 'POST', headers: { 'content-type': 'application/json', origin, cookie }, body: JSON.stringify({ title: 'Kept board' }) })
     expect(board.status).toBe(201)
     const sent = await fetch(`${first.collectorUrl()}/v1/traces`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(trace) })
     expect(sent.status).toBe(200)
@@ -169,13 +260,32 @@ describe('run collector with --trace-db', () => {
     expect(await running).toBe(0)
 
     const second = harness()
+    second.deps.openOwnerSetup = (url) => { opened.push(url) }
     const again = run(['collector', '--port', '0', '--trace-db', db], second.deps)
     await until(second.collectorUrl)
-    const traces = (await (await fetch(`${second.collectorUrl()}/api/traces`)).json()) as { traceId: string; rootName: string; durationMs: number }[]
+    expect(second.logs[0]).not.toContain('owner setup')
+    expect(opened).toEqual([link.href])
+    const traces = (await (await fetch(`${second.collectorUrl()}/api/traces`, { headers: { cookie } })).json()) as { traceId: string; rootName: string; durationMs: number }[]
     expect(traces).toMatchObject([{ traceId: 'ab'.repeat(16), rootName: 'GET /checkout', durationMs: 250 }])
-    expect(await (await fetch(`${second.collectorUrl()}/api/boards`)).json()).toMatchObject([{ title: 'Kept board' }])
+    expect(await (await fetch(`${second.collectorUrl()}/api/boards`, { headers: { cookie } })).json()).toMatchObject([{ title: 'Kept board' }])
     second.stop()
     expect(await again).toBe(0)
+  })
+
+  it('prints the public HTTPS setup link without trying to open a browser on the server', async () => {
+    const db = join(mkdtempSync(join(tmpdir(), 'nxo-public-owner-')), 'owner.sqlite')
+    const h = harness({ OBSERVE_PUBLIC_URL: 'https://observer.example.test', OBSERVE_API_KEY: 'test-ingest' })
+    const opened: string[] = []
+    h.deps.openOwnerSetup = (url) => { opened.push(url) }
+    const running = run(['collector', '--port', '0', '--auth-db', db], h.deps)
+    try {
+      await until(h.collectorUrl)
+      expect(h.logs[0]).toMatch(/owner setup +https:\/\/observer\.example\.test\/setup#setup=[A-Za-z0-9_-]{43}/)
+      expect(opened).toEqual([])
+    } finally {
+      h.stop()
+      expect(await running).toBe(0)
+    }
   })
 
   it('says traces are in memory without it', async () => {
@@ -438,7 +548,7 @@ describe('project checks (observe.checks.*)', () => {
     expect(await failures(off)).toBeGreaterThanOrEqual(2)
     // The Checks page says whether anyone is sent to look.
     const report = async (h: ReturnType<typeof harness>) => (await fetch(`${h.collectorUrl()}/api/checks`)).json()
-    expect(await report(on)).toEqual({ checks: expect.any(Array), nowMs: expect.any(Number), investigates: true, rule: { failuresInRow: 2, shareWindow: 10, shareFailures: 3 } })
+    expect(await report(on)).toEqual({ checks: expect.any(Array), nowMs: expect.any(Number), investigates: true, managesChecks: true, rule: { failuresInRow: 2, shareWindow: 10, shareFailures: 3 } })
     expect(await report(off)).toMatchObject({ investigates: false, rule: { failuresInRow: 2, shareWindow: 10, shareFailures: 3 } })
 
     on.stop()
