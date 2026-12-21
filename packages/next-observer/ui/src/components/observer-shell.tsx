@@ -29,9 +29,13 @@ export function ObserverShell() {
     onSuccess: () => window.location.replace('/login'),
   })
   useEffect(() => {
-    if (owner.data?.enabled && !owner.data.email) {
+    if (!owner.data?.enabled) return
+    const destination = owner.data.setupRequired ? '/setup'
+      : !owner.data.email ? '/login'
+        : owner.data.registrationRequired ? '/activation' : undefined
+    if (destination) {
       const returnTo = window.location.pathname + window.location.search + window.location.hash
-      window.location.replace(`${owner.data.setupRequired ? '/setup' : '/login'}?returnTo=${encodeURIComponent(returnTo)}`)
+      window.location.replace(`${destination}?returnTo=${encodeURIComponent(returnTo)}`)
     }
   }, [owner.data])
   const ToggleIcon = menuOpen ? X : Menu

@@ -63,6 +63,8 @@ import { goalTraces } from './goal-traces.js'
 import { DAY_MS, MAX_OVERVIEW_WINDOW_MS } from './overview-window.js'
 import type { SemanticStore } from './semantic.js'
 import { serveUi } from './static.js'
+import type { InstallationRegistration } from '../registration/client.js'
+import { RegistrationError } from '../registration/protocol.js'
 import type { OwnerAuthStore } from '../auth/owner-store.js'
 import { loopbackHost, OwnerAuthError, ownerCookie, ownerToken, ownerTransport, safeReturnTo } from '../auth/protocol.js'
 import type { NormalizedSpan, StorageAdapter } from './types.js'
@@ -84,6 +86,7 @@ export interface CollectorOptions {
    * Ingest keeps its x-api-key, /health stays open for uptime checks.
    */
   ownerAuth?: OwnerAuthStore
+  registration?: InstallationRegistration
   /** Public origin of the cookie-authenticated UI, including scheme and port. */
   publicUrl?: string
   uiPassword?: string
@@ -234,6 +237,8 @@ function appSemanticRoute(method: string | undefined, path: string): boolean {
 export async function startCollector(options: CollectorOptions = {}): Promise<Collector> {
   const uiDir = options.uiDir ?? DEFAULT_UI_DIR
   const ownerAuth = options.ownerAuth
+  const registration = options.registration
+  if (registration && !ownerAuth) throw new Error('Free registration requires owner authentication.')
   const ownerOrigin = ownerAuth ? ownerTransport(options.host ?? '127.0.0.1', options.publicUrl, options.apiKey) : undefined
   const secureOwnerCookie = ownerOrigin?.startsWith('https://') ?? false
   // Semantic sessions are what real visitors did. Off this machine they are written only with the ingest key and read
@@ -528,6 +533,25 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     }
   }
 
+  async function registrationAction(req: IncomingMessage, res: ServerResponse, pathname: string, email: string) {
+    if (!registration) throw new HttpError(404, 'registration is disabled')
+    if (req.method !== 'POST') throw new HttpError(405, 'expected POST')
+    try {
+      if (pathname === '/api/registration/request') {
+        await registration.sendKey(email)
+        return send(res, 202, { sent: true })
+      }
+      if (pathname !== '/api/registration/activate') throw new HttpError(404, 'not found')
+      if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
+      const body = parseSemanticJson((await readBody(req, 4096)).toString('utf8')) as Record<string, unknown> | null
+      await registration.apply(body?.key, email)
+      return send(res, 200, { destination: safeReturnTo(body?.returnTo) })
+    } catch (error) {
+      if (error instanceof RegistrationError) throw new HttpError(error.status, error.message)
+      throw error
+    }
+  }
+
   async function route(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://collector')
     const q = url.searchParams
@@ -548,7 +572,10 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (url.pathname === '/api/auth/status' && req.method === 'GET') {
       if (ownerAuth && !ownerRequestOrigin(req)) throw new HttpError(403, 'expected loopback host')
       res.setHeader('Cache-Control', 'no-store')
-      return send(res, 200, ownerAuth ? { enabled: true, ...ownerAuth.status(token) } : { enabled: false })
+      const status = ownerAuth?.status(token)
+      return send(res, 200, status ? {
+        enabled: true, ...status, ...(registration && status.email ? { registrationRequired: registration.required } : {}),
+      } : { enabled: false })
     }
     if (ownerAuth && url.pathname.startsWith('/api/auth/')) {
       res.setHeader('Cache-Control', 'no-store')
@@ -561,7 +588,8 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       res.setHeader('Cache-Control', 'no-store')
       const redirect = (location: string) => res.writeHead(303, { Location: location, 'Cache-Control': 'no-store' }).end()
       const authPage = auth.setupRequired ? '/setup' : '/login'
-      const returnTo = safeReturnTo(url.pathname + url.search)
+      const activation = url.pathname === '/activation'
+      const returnTo = activation ? safeReturnTo(q.get('returnTo')) : safeReturnTo(url.pathname + url.search)
       if (req.method === 'GET' && (url.pathname === '/login' || url.pathname === '/setup')) {
         const requested = safeReturnTo(q.get('returnTo'))
         if (auth.email) return void redirect(requested)
@@ -577,6 +605,20 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         throw new HttpError(401, 'sign in to Observer')
       }
       if (req.method !== 'GET' && req.method !== 'HEAD' && req.headers.origin !== origin) throw new HttpError(403, 'expected same origin')
+      if (auth.email && url.pathname.startsWith('/api/registration/')) {
+        return registrationAction(req, res, url.pathname, auth.email)
+      }
+      if (auth.email && activation && req.method === 'GET') {
+        if (!registration?.required) return void redirect(returnTo)
+        if (uiDir && await serveUi(uiDir, url.pathname, res)) return
+        throw new HttpError(404, 'the Observer UI is not installed')
+      }
+      if (auth.email && registration?.required && !asset) {
+        if (req.method === 'GET' && !url.pathname.startsWith('/api/') && !url.pathname.startsWith('/v1/')) {
+          return void redirect(`/activation?returnTo=${encodeURIComponent(returnTo)}`)
+        }
+        throw new HttpError(403, 'activate this Observer installation')
+      }
     }
     if (!ownerAuth && options.uiPassword && url.pathname !== '/health' && !fromApp && !passwordMatches(req.headers.authorization, options.uiPassword)) {
       // The browser shows its own login dialog and then sends the password with every request of the page.
