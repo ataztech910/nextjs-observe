@@ -1,6 +1,7 @@
 import { BaseLlm, type BaseLlmConnection, type LlmRequest, type LlmResponse } from '@google/adk'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createBoardBuilder, describeBoard, type BoardTurnEvent } from '../src/boards/builder.js'
+import { fetchSource } from '../src/boards/sources.js'
 import { Boards, MemoryBoardStore } from '../src/boards/store.js'
 import { MemoryStorage, startCollector, type Collector, type NormalizedSpan } from '../src/collector/index.js'
 
@@ -56,6 +57,37 @@ async function setup(steps: Step[]) {
 const p95 = { title: 'p95 checkout', source: { kind: 'operation', operation: 'POST /api/checkout', window: '1h', metric: 'p95' } }
 
 describe('board builder', () => {
+  it('looks up monitored workflows and builds an n8n failure chart and latency stat from live sources', async () => {
+    const t = await setup([])
+    const sourceId = '00000000-0000-4000-8000-000000000001'
+    const workflowId = 'checkout'
+    const sources = {
+      storage: new MemoryStorage(), now: () => 1_000,
+      flows: {
+        sources: () => [{
+          id: sourceId, project: 'shop', label: 'n8n.example', historyDays: 7 as const,
+          workflows: [{ id: workflowId, name: 'Checkout', active: true }],
+        }],
+        metrics: () => ({ runs: 5, failures: 2, completed: 5, p95Ms: 120, lastRunMs: 500 }),
+        trend: () => ({ fromMs: 1, toMs: 1000, series: [{ startMs: 1, runs: 5, failures: 2 }] }),
+      },
+    }
+    const p95 = { kind: 'flow', sourceId, workflowId, days: 7, metric: 'p95' } as const
+    const trend = { kind: 'flow-trend', sourceId, workflowId, days: 7, metric: 'failures' } as const
+    const llm = new ScriptedLlm([
+      { call: 'list_flows', args: { name: 'checkout', project: 'shop' } },
+      { call: 'add_blocks', args: { blocks: [{ title: 'Checkout failures', source: trend }, { title: 'Checkout duration', source: p95 }] } },
+      { text: 'Added two live workflow blocks.' },
+    ])
+    await createBoardBuilder({ boards: t.boards, sources, model: llm }).turn(t.board.id, 'Show checkout workflow failures and p95.', { emit: t.emit })
+    expect(llm.responses()[0]).toMatchObject({ workflows: [{ sourceId, workflowId, name: 'Checkout' }] })
+    const blocks = t.boards.get(t.board.id).blocks
+    expect(blocks).toMatchObject([{ view: 'line', source: trend }, { view: 'stat', source: p95 }])
+    expect(await fetchSource(blocks[0].source, sources)).toMatchObject({ lines: [{ points: [{ v: 2 }] }] })
+    expect(await fetchSource(blocks[1].source, sources)).toMatchObject({ unit: 'ms', value: 120 })
+  })
+
+
   it('looks up names, adds what is valid, reports what is not, and answers', async () => {
     const t = await setup([
       { call: 'preview_source', args: { source: { kind: 'operations', window: '1h' } } },

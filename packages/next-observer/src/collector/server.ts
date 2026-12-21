@@ -268,7 +268,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const metricStorage = options.metricStorage === false ? undefined : options.metricStorage ?? new MemoryMetricStorage()
   const maxBodyBytes = options.maxBodyBytes ?? 10 * 1024 * 1024
   const boards = options.boards ?? new Boards(new MemoryBoardStore())
-  const sources = { storage, now: Date.now, checks: () => options.checks?.list() ?? [], checkOf: (traceId: string) => options.checks?.checkOf?.(traceId), goals: options.semantic?.goals, recordedApplications: () => options.semantic?.recordedApplications() ?? [] }
+  const sources = { storage, now: Date.now, checks: () => options.checks?.list() ?? [], checkOf: (traceId: string) => options.checks?.checkOf?.(traceId), goals: options.semantic?.goals, recordedApplications: () => options.semantic?.recordedApplications() ?? [], flows: n8n?.flows }
   // The builder pulls in the agent framework: loaded only when there is a model to run it.
   const createBuilder = options.boardModel || options.aiSettings ? (await import('../boards/builder.js')).createBoardBuilder : undefined
   const busyBoards = new Set<string>()
@@ -717,7 +717,14 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         return send(res, 200, alerts.changeRules(input, rule => {
           if (!rule.enabled) return
           if (rule.condition.kind === 'external' && !options.apiKey) throw new AlertError(400, 'Set an Observer ingest key to use external rules.')
-          if (rule.condition.kind === 'goal') {
+          if (rule.condition.kind === 'flow') {
+          const condition = rule.condition
+          const source = n8n?.flows.sources().find(item => item.id === condition.sourceId)
+          if (!source || (condition.workflowId && !source.workflows.some(workflow => workflow.id === condition.workflowId))) {
+            throw new AlertError(400, 'Choose a connected n8n source and monitored workflow.')
+          }
+        }
+        if (rule.condition.kind === 'goal') {
             if (!options.semantic) throw new AlertError(400, 'Enable semantic recording to use goal rules.')
             if (options.semantic.goals.get(rule.condition.goalId).archived) throw new AlertError(400, 'Choose an active goal.')
           }
@@ -734,7 +741,11 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       if (req.method !== 'GET') throw new HttpError(405, 'method not allowed')
       const origin = ownerRequestOrigin(req)
       if (!origin || (req.headers.origin && req.headers.origin !== origin)) throw new HttpError(403, 'expected same origin')
-      if (flowRunRoute) return send(res, 200, await n8n.flows.detail(flowRunRoute[1], flowRunRoute[2]))
+      if (flowRunRoute) {
+        const { traceId, ...detail } = await n8n.flows.detail(flowRunRoute[1], flowRunRoute[2])
+        const found = traceId && await storage.getTrace(traceId).then(spans => spans.length > 0, () => false)
+        return send(res, 200, { ...detail, ...(found ? { traceId } : {}) })
+      }
       if (url.pathname.endsWith('/sources')) return send(res, 200, n8n.flows.sources())
       const filters = flowFilters(q)
       return send(res, 200, url.pathname.endsWith('/report') ? n8n.flows.report(filters) : n8n.flows.history(filters, q.get('cursor')))
@@ -1120,7 +1131,8 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     server.once('error', reject)
     server.listen(options.port ?? 4318, options.host ?? '127.0.0.1', resolve)
   })
-  const stopN8n = n8n?.startSync()
+  const { port } = server.address() as AddressInfo
+  const stopN8n = n8n?.startSync(alerts ? failure => alerts.flowFailure(failure, alertOrigin()) : undefined)
   const detectorTimer = options.detector || options.checks?.anomalies ? setInterval(onAnomalies, options.detectorIntervalMs ?? 5000) : undefined
   const goalStore = options.semantic?.goals
   const goalTimer = alerts && goalStore ? setInterval(() => {
@@ -1151,7 +1163,6 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   detectorTimer?.unref()
   heartbeat.unref()
 
-  const { port } = server.address() as AddressInfo
   const host = options.host ?? '127.0.0.1'
 
   return {
@@ -1169,6 +1180,6 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         server.close((error) => (error ? reject(error) : resolve()))
         // Defensive: don't let any lingering client socket delay shutdown (a hang was seen once in e2e, cause not reproduced).
         server.closeAllConnections()
-      }).finally(async () => { await Promise.all([stopN8n?.(), alerts?.close()]) }),
+      }).finally(async () => { await stopN8n?.(); await alerts?.close() }),
   }
 }

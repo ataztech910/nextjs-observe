@@ -589,6 +589,16 @@ the current layout or shows recorded steps on their own. Select a step to see it
 and timings. Observer requests redacted details and displays the error type when returned.
 Use **Open in n8n** to inspect error messages and execution data with your n8n account.
 
+**Investigate run** opens an editable draft with the execution and selected step. When n8n
+execution custom data includes a `traceId` or `trace_id` and that trace is retained in Observer,
+the run and draft also link to the trace. To build a board, ask the board chat for an n8n
+workflow by name and project, for example “Graph failures in Order intake over the last 7 days.”
+
+To receive a Telegram notification, add an **n8n workflow failed** rule in **Alerts**, choose
+the n8n instance and optionally one monitored workflow, and enable the Telegram destination.
+After the initial history import, the rule matches newly observed failures that happened after
+activation. The message links to the run, and its status appears in **Delivery history**.
+
 ## Telegram alerts
 
 Sign in as the Observer owner and open **Alerts**. Save the Telegram bot token and chat ID,

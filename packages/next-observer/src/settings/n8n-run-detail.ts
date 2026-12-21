@@ -29,6 +29,7 @@ const attempt = z.object({
 const execution = z.object({
   id: z.union([z.string(), z.number()]).transform(String), workflowId: name,
   status: z.string().max(32).optional(), workflowVersionId: name.nullish(), workflowData: z.unknown().optional(),
+  customData: z.unknown().optional(),
   data: z.object({ resultData: z.object({
     runData: z.record(z.string(), z.unknown()).optional(), lastNodeExecuted: name.optional(), redactedError: errorSummary,
   }).optional() }).nullish(),
@@ -189,12 +190,17 @@ export async function n8nRunDetail(request: typeof fetch, url: string, key: stri
   if (!topology && trace.steps.length) kind = 'recorded'
   if (trace.partial || topology?.partial) note ??= 'Some recorded data could not be displayed.'
   if (!trace.steps.length) note ??= 'n8n did not return recorded steps for this execution.'
+  const tags = z.object({ traceId: z.unknown().optional(), trace_id: z.unknown().optional() }).nullish().safeParse(data?.customData)
+  const traceId = tags.success ? [tags.data?.traceId, tags.data?.trace_id].find(
+    (id): id is string => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id) && !/^0+$/.test(id)
+  ) : undefined
   const status = data?.status ?? run.status
   const graph = buildGraph(topology, trace, kind, status)
   return {
     run: { ...run, status }, n8nUrl: url + '/workflow/' + workflow + '/executions/' + id,
     graph: { kind, ...(kind === 'snapshot' && data?.workflowVersionId ? { version: data.workflowVersionId } : {}), ...graph },
     steps: trace.steps,
+    ...(traceId ? { traceId } : {}),
     ...(note ? { note } : {}),
     ...(data?.data?.resultData?.redactedError?.type ? { errorType: data.data.resultData.redactedError.type } : {}),
   }

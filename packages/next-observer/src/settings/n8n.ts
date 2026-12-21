@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import type { N8nConnection, N8nProbe, N8nTarget, N8nWorkflow } from './n8n-types.js'
 import { readN8n } from './n8n-http.js'
+import type { N8nFailure } from './n8n-flow-types.js'
 import { N8nFlowReport } from './n8n-flow-report.js'
 import { N8nSync } from './n8n-sync.js'
 import { SettingsError } from './ai.js'
@@ -55,7 +56,7 @@ export class N8nSettings {
     this.flows = new N8nFlowReport(db, Date.now, request)
   }
 
-  startSync() { return this.sync.start() }
+  startSync(onFailure?: (event: N8nFailure) => Promise<void>) { return this.sync.start(onFailure) }
 
   list(): N8nConnection[] {
     return (this.db.prepare('SELECT * FROM n8n_connections ORDER BY project, url').all() as StoredConnection[]).map(connection => connectionView(connection, this.sync))

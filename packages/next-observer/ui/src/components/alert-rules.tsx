@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, type AlertRule, type AlertRuleInput } from '@/api'
+import { api, type AlertRule, type AlertRuleInput, type FlowSource } from '@/api'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/components/ui/confirm'
 
@@ -10,7 +10,7 @@ const incidentLabels = {
   high_error_rate: 'High error rate', high_latency: 'High latency', no_traffic: 'No traffic',
   data_integrity: 'Data integrity failure', check_failed: 'Synthetic check failed',
 } as const
-const sourceLabels = { incident: 'Observer incident', external: 'External event', goal: 'Goal below target' } as const
+const sourceLabels = { incident: 'Observer incident', external: 'External event', goal: 'Goal below target', flow: 'n8n workflow failed' } as const
 
 export function AlertRulesPanel({ rules, goalsAvailable, externalAvailable }: {
   rules: AlertRule[]; goalsAvailable: boolean; externalAvailable: boolean
@@ -19,6 +19,7 @@ export function AlertRulesPanel({ rules, goalsAvailable, externalAvailable }: {
   const [editor, setEditor] = useState<AlertRule | 'new'>()
   const [dialog, confirm] = useConfirm()
   const goals = useQuery({ queryKey: ['alert-goals'], queryFn: () => api.goals(), enabled: goalsAvailable })
+  const flows = useQuery({ queryKey: ['flow-sources'], queryFn: api.flowSources, retry: false })
   const mutate = useMutation({
     mutationFn: api.changeAlertRule,
     onSuccess: response => {
@@ -35,6 +36,11 @@ export function AlertRulesPanel({ rules, goalsAvailable, externalAvailable }: {
       condition.service,
     ].filter(Boolean).join(' · ')
     if (condition.kind === 'external') return condition.app ?? 'All external applications'
+    if (condition.kind === 'flow') {
+      const source = flows.data?.find(item => item.id === condition.sourceId)
+      const workflow = source?.workflows.find(item => item.id === condition.workflowId)
+      return [source ? `${source.project} · ${source.label}` : 'Unavailable n8n instance', workflow?.name ?? condition.workflowId ?? 'All monitored workflows'].join(' · ')
+    }
     const goal = goals.data?.find(entry => entry.id === condition.goalId)
     return `${goal?.name ?? condition.goalId} · below ${condition.below}${condition.metric === 'conversion' ? '%' : ' conversions'} in ${condition.window}`
   }
@@ -47,7 +53,7 @@ export function AlertRulesPanel({ rules, goalsAvailable, externalAvailable }: {
     {mutate.error && <p role="alert" className="text-sm text-destructive">{mutate.error.message}</p>}
     {editor && <RuleEditor key={editor === 'new' ? 'new' : editor.id} rule={editor === 'new' ? undefined : editor}
       goals={goals.data ?? []} goalsAvailable={goalsAvailable} externalAvailable={externalAvailable}
-      saving={mutate.isPending} close={() => { mutate.reset(); setEditor(undefined) }}
+      flows={flows.data ?? []} saving={mutate.isPending} close={() => { mutate.reset(); setEditor(undefined) }}
       save={rule => mutate.mutate(editor === 'new' ? { action: 'create', rule } : { action: 'update', id: editor.id, rule },
         { onSuccess: () => setEditor(undefined) })} />}
     {rules.length ? <ul className="divide-y border-y">{rules.map(rule => <li key={rule.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
@@ -74,12 +80,15 @@ export function AlertRulesPanel({ rules, goalsAvailable, externalAvailable }: {
   </section>
 }
 
-function RuleEditor({ rule, goals, goalsAvailable, externalAvailable, saving, save, close }: {
+function RuleEditor({ rule, goals, goalsAvailable, externalAvailable, flows, saving, save, close }: {
   rule?: AlertRule; goals: { id: string; name: string; app: string }[]; goalsAvailable: boolean; externalAvailable: boolean
-  saving: boolean; save: (rule: AlertRuleInput) => void; close: () => void
+  flows: FlowSource[]; saving: boolean; save: (rule: AlertRuleInput) => void; close: () => void
 }) {
   const condition = rule?.condition
   const [kind, setKind] = useState<AlertRuleInput['condition']['kind']>(condition?.kind ?? 'incident')
+  const savedFlow = condition?.kind === 'flow' ? condition : undefined
+  const [flowSource, setFlowSource] = useState(savedFlow?.sourceId ?? '')
+  const workflows = flows.find(source => source.id === flowSource)?.workflows ?? []
   const [metric, setMetric] = useState<'converted' | 'conversion'>(condition?.kind === 'goal' ? condition.metric : 'converted')
   const savedService = condition?.kind === 'incident' ? condition.service : undefined
   const [serviceChoice, setServiceChoice] = useState(savedService ? `service:${savedService}` : 'all')
@@ -99,6 +108,7 @@ function RuleEditor({ rule, goals, goalsAvailable, externalAvailable, saving, sa
         : serviceChoice.startsWith('service:') ? serviceChoice.slice('service:'.length) : undefined,
     } })
     if (kind === 'external') save({ ...base, condition: { kind, app: value('app') || undefined } })
+    if (kind === 'flow') save({ ...base, condition: { kind, sourceId: flowSource, workflowId: value('workflow') || undefined } })
     if (kind === 'goal') save({ ...base, condition: {
       kind, goalId: value('goal'), metric, below: Number(value('below')), minVisits: Number(value('minVisits')),
       window: value('window') as '1h' | '24h' | '7d',
@@ -112,7 +122,7 @@ function RuleEditor({ rule, goals, goalsAvailable, externalAvailable, saving, sa
       <label className={fields}>Trigger
         <select className={control} value={kind} onChange={event => setKind(event.target.value as typeof kind)}>
           {Object.entries(sourceLabels).map(([key, label]) => <option key={key} value={key}
-            disabled={key === 'external' && !externalAvailable || key === 'goal' && !goalsAvailable}>{label}</option>)}
+            disabled={key === 'external' && !externalAvailable || key === 'goal' && !goalsAvailable || key === 'flow' && !flows.length && !savedFlow}>{label}</option>)}
         </select>
       </label>
       {kind === 'incident' && <>
@@ -139,6 +149,20 @@ function RuleEditor({ rule, goals, goalsAvailable, externalAvailable, saving, sa
       </>}
       {kind === 'external' && <label className={fields}>Application ID<input className={control} name="app" maxLength={100}
         pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" placeholder="All external applications" defaultValue={condition?.kind === 'external' ? condition.app : ''} /></label>}
+      {kind === 'flow' && <>
+        <label className={fields}>n8n instance<select aria-label="n8n instance" className={control} value={flowSource} onChange={event => setFlowSource(event.target.value)} required>
+          <option value="">Choose an instance</option>
+          {savedFlow && !flows.some(source => source.id === savedFlow.sourceId) && <option value={savedFlow.sourceId}>Unavailable n8n instance</option>}
+          {flows.map(source => <option key={source.id} value={source.id}>{source.project} · {source.label}</option>)}
+        </select></label>
+        <label className={fields}>Workflow<select aria-label="Workflow" key={flowSource} className={control} name="workflow" disabled={!flowSource}
+          defaultValue={flowSource === savedFlow?.sourceId ? savedFlow?.workflowId ?? '' : ''}>
+          <option value="">All monitored workflows</option>
+          {savedFlow?.workflowId && flowSource === savedFlow.sourceId && !workflows.some(workflow => workflow.id === savedFlow.workflowId) &&
+            <option value={savedFlow.workflowId}>Unavailable workflow</option>}
+          {workflows.map(workflow => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}
+        </select></label>
+      </>}
       {kind === 'goal' && <>
         <label className={fields}>Goal<select className={control} name="goal" required defaultValue={condition?.kind === 'goal' ? condition.goalId : ''}>
           <option value="">Choose a goal</option>

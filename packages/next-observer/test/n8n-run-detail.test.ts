@@ -43,7 +43,7 @@ describe('n8n workflow run details', () => {
       expect(String(input)).toBe(url + '/api/v1/executions/42?includeData=true&redactExecutionData=true')
       expect(new Headers(init?.headers).get('x-n8n-api-key')).toBe('private-key')
       return Response.json({
-        id: '42', workflowId: 'one', status: 'success', workflowVersionId: 'version-one', workflowData: graph,
+        id: '42', workflowId: 'one', status: 'success', workflowVersionId: 'version-one', workflowData: graph, customData: { trace_id: 'a'.repeat(32), secret: 'private metadata' },
         data: { resultData: { runData: {
           Taken: [
             { startTime: 1050, executionTime: 2, executionIndex: 2, executionStatus: 'success', source: [{ previousNode: 'Condition', previousNodeOutput: 0 }], data: { body: 'private payload' } },
@@ -64,6 +64,8 @@ describe('n8n workflow run details', () => {
     ])
     expect(detail.graph.edges.find(edge => edge.to === 'Taken' && edge.output === 1)?.observed).toBe(false)
     expect(detail.steps.map(step => [step.node, step.attempt])).toEqual([['Trigger', 1], ['Condition', 1], ['Taken', 1], ['Taken', 2]])
+    expect(detail.traceId).toBe('a'.repeat(32))
+    expect(JSON.stringify(detail)).not.toContain('private metadata')
     expect(detail.n8nUrl).toBe(url + '/workflow/one/executions/42')
     expect(JSON.stringify(detail)).not.toMatch(/private payload|sensitive workflow configuration|private-key/)
   })

@@ -35,5 +35,16 @@ export type FlowGraphEdge = { from: string; to: string; channel: string; output?
 export type FlowRunDetail = {
   run: FlowRun; n8nUrl: string;
   graph: { kind: 'snapshot' | 'current' | 'recorded' | 'unavailable'; version?: string; nodes: FlowGraphNode[]; edges: FlowGraphEdge[] };
-  steps: FlowStep[]; note?: string; errorType?: string;
+  steps: FlowStep[]; note?: string; errorType?: string; traceId?: string;
+}
+
+export type N8nFailure = {
+  sourceId: string; url: string; project: string; workflowId: string; name: string;
+  runId: string; failedAt: number
+}
+
+export interface FlowBoardQueries {
+  sources(): FlowSource[]
+  metrics(search: FlowSearch): FlowStats
+  trend(search: FlowSearch): Pick<FlowReport, 'fromMs' | 'toMs' | 'series'>
 }

@@ -11,7 +11,7 @@ const statusLabel = {
   sending: 'Sending', sent: 'Sent', failed: 'Failed', unconfirmed: 'Unconfirmed', skipped: 'Skipped',
 } satisfies Record<AlertDelivery['status'], string>
 const sourceLabel = {
-  incident: 'Incident', external: 'External', goal: 'Goal', test: 'Test',
+  incident: 'Incident', external: 'External', goal: 'Goal', flow: 'Workflow', test: 'Test',
 } satisfies Record<AlertDelivery['source'], string>
 
 export function AlertsPage() {
