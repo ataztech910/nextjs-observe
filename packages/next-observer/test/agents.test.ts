@@ -60,6 +60,22 @@ describe('MockLlm', () => {
     expect(part).toEqual({ functionCall: { name: 'get_trace', args: { traceId: slow } } })
   })
 
+  it('opens a trace named in the question and puts the recorded errors in the summary', async () => {
+    const traceId = 'c'.repeat(32)
+    const getTrace = tool('get_trace', z.object({ traceId: z.string() }))
+    const contents: LlmRequest['contents'] = [{ role: 'user', parts: [{ text: `Investigate trace ${traceId}` }] }]
+    expect(await turn([tool('search_traces', z.object({})), getTrace], contents))
+      .toEqual({ functionCall: { name: 'get_trace', args: { traceId } } })
+    const summary = await turn([getTrace], [
+      ...contents,
+      { role: 'model', parts: [{ functionCall: { name: 'get_trace', args: { traceId } } }] },
+      { role: 'user', parts: [{ functionResponse: { name: 'get_trace', response: {
+        spans: [{ name: 'POST /register', error: 'error' }, { name: 'INSERT users', error: 'ENOSPC: No space left on device' }],
+      } } }] },
+    ])
+    expect(summary.text).toBe(`${MOCK_PREFIX} get_trace: INSERT users: ENOSPC: No space left on device`)
+  })
+
   it('does not call the same tool twice and ends with a summary of results', async () => {
     const part = await turn([tool('get_services', z.object({}))], [
       { role: 'user', parts: [{ text: 'q' }] },
