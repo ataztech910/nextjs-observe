@@ -502,6 +502,13 @@ rates for your selected model. The report marks calls whose provider skipped tok
 the current Kitana adapter, and marks totals with partially priced or partially measured calls. Rates
 apply when the call executes. Historical questions from before metering do not have usage records.
 
+Connected applications can submit a model-usage record to `POST /api/usage/events` with the
+server-side `x-api-key` used for ingest. Send `id`, `app`, `operation`, `started` (Unix milliseconds),
+`calls`, `input`, `output` and `estimated`, plus `usd` and `traceId` when available.
+Use a stable event ID per application. Replays with the same application and ID are deduplicated.
+The report displays these records under **Applications**. Omit prompts and responses.
+
+
 
 | `OBSERVE_AI` | Model |
 |---|---|

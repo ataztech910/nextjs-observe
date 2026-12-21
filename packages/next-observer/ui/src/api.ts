@@ -78,7 +78,7 @@ export const api = {
   telemetrySettings: () => get<TelemetrySettingsView>('/api/settings/telemetry'),
   saveTelemetrySettings: (body: { target: { backend: TelemetrySettingsView['active']; url?: string; database?: string; username?: string; password?: string }; migrate: boolean }) =>
     post<TelemetrySettingsView>('/api/settings/telemetry', body),
-  aiUsage: (days: number, scope?: UsageScope, reference?: string) => get<UsageReport>('/api/settings/usage' + query({ days, scope, reference })),
+  aiUsage: (days: number, scope?: UsageScope, reference?: string, app?: string) => get<UsageReport>('/api/settings/usage' + query({ days, scope, reference, app })),
   ownerStatus: () => get<{ enabled: false } | { enabled: true; setupRequired: boolean; setupWithoutCode?: boolean; email?: string; registrationRequired?: boolean }>('/api/auth/status'),
   enterOwner: (setup: boolean, data: { email: FormDataEntryValue | null; password: FormDataEntryValue | null; returnTo: string | null; code?: FormDataEntryValue | null }) =>
     post<{ destination: string }>(setup ? '/api/auth/setup' : '/api/auth/login', data),

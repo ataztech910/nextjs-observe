@@ -619,6 +619,15 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     const ownSession = (session: unknown) => {
       if (fromApp && session !== appSession) throw new HttpError(403, "not this visitor's session")
     }
+    if (url.pathname === '/api/usage/events') {
+      if (!options.aiSettings || !options.apiKey) throw new HttpError(404, 'application AI usage is unavailable')
+      if (req.method !== 'POST') throw new HttpError(405, 'expected POST')
+      if (req.headers['x-api-key'] !== options.apiKey) throw new HttpError(401, 'invalid x-api-key')
+      if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
+      res.setHeader('Cache-Control', 'no-store')
+      const body = parseSemanticJson((await readBody(req, 8192)).toString('utf8'))
+      return send(res, 200, options.aiSettings.ingest(body))
+    }
     if (url.pathname === '/api/alerts/events') {
       if (!alerts || !options.apiKey) throw new HttpError(404, 'external alerts are unavailable')
       if (req.method !== 'POST') throw new HttpError(405, 'expected POST')
@@ -710,10 +719,10 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       if (!ownerRequestOrigin(req) || (req.headers.origin && req.headers.origin !== ownerRequestOrigin(req))) throw new HttpError(403, 'expected same origin')
       if (url.pathname === '/api/settings/usage' && req.method === 'GET') {
         const scope = q.get('scope')
-        if (scope !== null && scope !== 'investigations' && scope !== 'boards') throw new HttpError(400, 'invalid AI usage area')
+        if (scope !== null && scope !== 'investigations' && scope !== 'boards' && scope !== 'applications') throw new HttpError(400, 'invalid AI usage area')
         const days = Number(q.get('days') ?? 7)
         if (![1, 7, 30, 90].includes(days)) throw new HttpError(400, 'invalid usage period')
-        return send(res, 200, options.aiSettings.report(days, (scope ?? undefined) as UsageScope | undefined, q.get('reference') ?? undefined))
+        return send(res, 200, options.aiSettings.report(days, (scope ?? undefined) as UsageScope | undefined, q.get('reference') ?? undefined, q.get('app') ?? undefined))
       }
       const ai = url.pathname === '/api/settings/ai'
       const telemetry = url.pathname === '/api/settings/telemetry' ? options.telemetry : undefined
