@@ -1,3 +1,5 @@
+import type { AlertDelivery, AlertSettingsView } from '../../src/alerts/types'
+export type { AlertDelivery, AlertSettingsView }
 import type { AiSettingsView, TelemetrySettingsView, UsageReport, UsageRow, UsageScope } from '../../src/settings/types'
 export type { AiSettingsView, TelemetrySettingsView, UsageRow, UsageScope }
 import type { RunManifest, RunTraceSummary, RunTraceDetail } from '../../src/collector/run-types'
@@ -67,6 +69,10 @@ function query(params: Record<string, string | number | boolean | undefined>): s
 }
 
 export const api = {
+  alerts: () => get<{ settings: AlertSettingsView; deliveries: AlertDelivery[] }>('/api/alerts'),
+  saveAlertSettings: (body: Omit<AlertSettingsView, 'hasBotToken' | 'externalAvailable'> & { botToken?: string | null }) =>
+    post<AlertSettingsView>('/api/alerts/settings', body),
+  testAlert: () => post<AlertDelivery>('/api/alerts/test', {}),
   aiSettings: () => get<AiSettingsView>('/api/settings/ai'),
   saveAiSettings: (body: Omit<AiSettingsView, 'hasKey'> & { key?: string }) => post<AiSettingsView>('/api/settings/ai', body),
   telemetrySettings: () => get<TelemetrySettingsView>('/api/settings/telemetry'),
