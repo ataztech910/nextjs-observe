@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'no
 import { closeSync, openSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 
+import { OWNER_PASSWORD_MAX_BYTES, OWNER_PASSWORD_MIN_LENGTH, ownerPasswordRequirements } from './password-policy.js'
 import { normalizedOwnerEmail, OwnerAuthError, SESSION_SECONDS } from './protocol.js'
 const SESSION_MS = SESSION_SECONDS * 1000
 const LOGIN_WINDOW_MS = 60_000
@@ -24,9 +25,16 @@ function validEmail(value: unknown): string {
   return email
 }
 
-function validPassword(value: unknown, minimumLength: number): string {
-  if (typeof value !== 'string' || value.length < minimumLength || Buffer.byteLength(value) > 256) {
-    throw new OwnerAuthError(400, `Enter at least ${minimumLength} password characters and no more than 256 bytes.`)
+function validPassword(value: unknown): string {
+  if (typeof value !== 'string' || !value.length || Buffer.byteLength(value) > OWNER_PASSWORD_MAX_BYTES) {
+    throw new OwnerAuthError(400, 'Enter a password.')
+  }
+  return value
+}
+
+function validNewPassword(value: unknown): string {
+  if (typeof value !== 'string' || ownerPasswordRequirements(value).some((rule) => !rule.met)) {
+    throw new OwnerAuthError(400, `Enter at least ${OWNER_PASSWORD_MIN_LENGTH} password characters, including an uppercase letter and a number, and no more than ${OWNER_PASSWORD_MAX_BYTES} bytes.`)
   }
   return value
 }
@@ -131,7 +139,7 @@ export class OwnerAuthStore {
   async setup(code: unknown, emailInput: unknown, passwordInput: unknown, replace?: string): Promise<string> {
     if (this.owner()) throw new OwnerAuthError(409, 'The instance owner already exists.')
     const email = validEmail(emailInput)
-    const password = validPassword(passwordInput, 12)
+    const password = validNewPassword(passwordInput)
     this.beginAttempt()
     try {
       if (!this.bootstrap || typeof code !== 'string' || !TOKEN.test(code) ||
@@ -157,7 +165,7 @@ export class OwnerAuthStore {
     const owner = this.owner()
     if (!owner) throw new OwnerAuthError(409, 'Create the instance owner first.')
     const email = validEmail(emailInput)
-    const password = validPassword(passwordInput, 1)
+    const password = validPassword(passwordInput)
     this.beginAttempt()
     try {
       const key = await passwordHash(password, owner.salt)
@@ -177,7 +185,7 @@ export class OwnerAuthStore {
 
   async resetPassword(passwordInput: unknown): Promise<void> {
     if (!this.owner()) throw new OwnerAuthError(409, 'Create the instance owner first.')
-    const password = validPassword(passwordInput, 12)
+    const password = validNewPassword(passwordInput)
     const salt = randomBytes(16).toString('hex')
     const key = await passwordHash(password, salt)
     this.transaction(() => {
