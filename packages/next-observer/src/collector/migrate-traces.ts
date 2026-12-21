@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import type { ClickHouseStorageOptions } from './clickhouse-storage.js'
-import type { NormalizedSpan } from './types.js'
+import type { NormalizedSpan, StorageAdapter } from './types.js'
 
 interface MigrationTarget {
   insertSpansOnce(spans: NormalizedSpan[]): Promise<NormalizedSpan[]>
@@ -13,14 +13,25 @@ export async function migrateSqliteTraces(path: string, options: ClickHouseStora
 }
 
 export async function migrateSqliteTracesTo(path: string, retentionDays: number | undefined, connect: () => Promise<MigrationTarget>): Promise<{ read: number; copied: number }> {
-  const db = new DatabaseSync(path, { readOnly: true })
   let target: MigrationTarget | undefined
+  try {
+    return await copy(path, retentionDays, async () => target = await connect())
+  } finally { await target?.close() }
+}
+
+export function copySqliteTraces(path: string, retentionDays: number | undefined, target: StorageAdapter): Promise<{ read: number; copied: number }> {
+  return copy(path, retentionDays, async () => target)
+}
+
+async function copy(path: string, retentionDays: number | undefined, connect: () => Promise<Pick<StorageAdapter, 'insertSpansOnce'>>): Promise<{ read: number; copied: number }> {
+  const db = new DatabaseSync(path, { readOnly: true })
   try {
     const { last, oldest } = db.prepare('SELECT coalesce(max(seq), 0) AS last, min(start_ms) AS oldest FROM spans').get()!
     if (oldest !== null && Number(oldest) < Date.now() - (retentionDays ?? 14) * 86_400_000) {
       throw new Error('Part of the SQLite history exceeds the destination retention. Set OBSERVE_TRACE_RETENTION_DAYS high enough before creating the target tables.')
     }
-    target = await connect()
+    const target = await connect()
+    if (!target.insertSpansOnce) throw new Error('The destination does not support deduplicated writes.')
     let cursor = 0
     let read = 0
     let copied = 0
@@ -34,8 +45,5 @@ export async function migrateSqliteTracesTo(path: string, retentionDays: number 
       copied += accepted.length
     }
     return { read, copied }
-  } finally {
-    db.close()
-    await target?.close()
-  }
+  } finally { db.close() }
 }

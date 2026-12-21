@@ -6,6 +6,7 @@ import type { QueryOptions } from '../debug/queries.js'
 import { cardKey, cardsFromResult } from './cards.js'
 import { createInvestigator } from './investigator.js'
 import type { SpecialistSpec } from './specialists.js'
+import { usageRates } from '../settings/ai.js'
 import { getModel, resolveAiMode, type Env } from './model.js'
 import { MAX_CALL_TIMEOUT_MS, ResilientLlm } from './resilient-llm.js'
 
@@ -49,6 +50,7 @@ export async function createChatHandler(options: ChatHandlerOptions): Promise<{ 
   // A model given by name (Gemini) becomes an instance here, so every provider gets the same per-call deadline.
   const model = new ResilientLlm(typeof chosen === 'string' ? LLMRegistry.newLlm(chosen) : chosen, {
     callTimeoutMs: modelCallTimeout(options, env),
+    rates: usageRates(env),
     onRetry: ({ attempt, attempts, reason }) => log(`[next-observer] model call: ${reason} — trying again (${attempt}/${attempts})`),
     onError: (message) => log(`[next-observer] model error: ${message}`),
   })

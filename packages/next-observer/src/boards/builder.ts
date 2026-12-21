@@ -114,9 +114,9 @@ How to work:
 
 Calling functions: every call is exactly one JSON object {"tool_call":{"name":"…","args":{…}}} and nothing else in that reply. Never write XML tags such as <invoke> or <parameter>.`
 
-export function createBoardBuilder(options: { boards: Boards; sources: SourceContext; model: BaseLlm | string; goalEvidence?: (source: SessionGoalSource) => SessionGoalEvidence | undefined }): BoardBuilder {
+export function createBoardBuilder(options: { boards: Boards; sources: SourceContext; model: BaseLlm | string; busyBoards?: Set<string>; goalEvidence?: (source: SessionGoalSource) => SessionGoalEvidence | undefined }): BoardBuilder {
   const { boards } = options
-  const busy = new Set<string>()
+  const busy = options.busyBoards ?? new Set<string>()
 
   function tools(boardId: string, emit: (event: BoardTurnEvent) => void, mode: ToolMode, attachedApp?: string) {
     const step = (tool: string) => emit({ type: 'step', tool })

@@ -1,3 +1,6 @@
+import { TelemetrySettings } from '../settings/telemetry.js'
+import { AiSettings } from '../settings/ai.js'
+import type { Env } from '../agents/model.js'
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { closeSync, openSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -45,6 +48,12 @@ export class OwnerAuthStore {
   private working = false
   private failureWindow = 0
   private failures = 0
+
+  aiSettings(env: Env): AiSettings { return new AiSettings(this.db, env) }
+
+  telemetrySettings(env: Env, traceDb?: string, retentionDays?: number) {
+    return TelemetrySettings.open(this.db, env, traceDb, retentionDays)
+  }
 
   constructor(path: string, private readonly now: () => number = Date.now) {
     if (path !== ':memory:') {

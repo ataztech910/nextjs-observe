@@ -1,3 +1,4 @@
+import { AiUsageSummary } from '@/components/ai-usage'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -44,6 +45,7 @@ export function BoardChat({ boardId, empty, first, goalSource, onFirstSent }: { 
       setStatus(undefined)
       await queryClient.invalidateQueries({ queryKey: ['board-messages', boardId] })
       await queryClient.invalidateQueries({ queryKey: ['board', boardId] })
+      void queryClient.invalidateQueries({ queryKey: ['ai-usage'] })
       void queryClient.invalidateQueries({ queryKey: ['boards'] })
       void queryClient.invalidateQueries({ queryKey: ['board-home'] })
     }
@@ -61,6 +63,7 @@ export function BoardChat({ boardId, empty, first, goalSource, onFirstSent }: { 
   const lines: BoardMessage[] = [...(messages.data ?? []), ...(pending ? [{ role: 'user' as const, text: pending, atMs: Date.now(), goalSource }] : [])]
   return (
     <ConversationPanel as="aside" label="Board chat" className="lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)]">
+      <AiUsageSummary scope="boards" reference={boardId} live={pending !== undefined} />
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto" data-testid="board-messages">
         {lines.length === 0 && (
           <p className="text-sm text-muted-foreground">

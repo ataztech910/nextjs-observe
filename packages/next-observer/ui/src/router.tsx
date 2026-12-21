@@ -161,7 +161,10 @@ const tasksRoute = createRoute({
   component: () => <TasksPage taskId={tasksRoute.useSearch().task} />,
 })
 
-export const router = createRouter({ routeTree: rootRoute.addChildren([indexRoute, performanceRoute, errorsRoute, checksRoute, tracesRoute, traceRoute, operationRoute, chatRoute, boardsRoute, boardRoute, goalsRoute, goalRoute, semanticRoute, tasksRoute]) })
+const SettingsPage = lazyRouteComponent(() => import('@/pages/settings-page'), 'SettingsPage')
+const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: SettingsPage })
+
+export const router = createRouter({ routeTree: rootRoute.addChildren([indexRoute, performanceRoute, errorsRoute, checksRoute, tracesRoute, traceRoute, operationRoute, chatRoute, boardsRoute, boardRoute, goalsRoute, goalRoute, semanticRoute, tasksRoute, settingsRoute]) })
 
 declare module '@tanstack/react-router' {
   interface Register {

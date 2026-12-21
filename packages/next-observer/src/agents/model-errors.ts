@@ -52,11 +52,11 @@ export function explainModelError(e: ModelError, tried = 1): string {
       return `The model provider refused the request: the account has no credits left. Top up the account or use another API key, then ask again.${provider}`
     case 401:
     case 403:
-      return `The model provider rejected the API key — check GEMINI_API_KEY (and that the key may use this model).${provider}`
+      return `The model provider rejected the API key — check the configured key and its model permissions.${provider}`
     case 400:
       return `The model provider rejected the request as invalid — this is a bug in next-observer or in a custom specialist, not something to retry.${provider}`
     case 404:
-      return `The model was not found — check the model name in GEMINI_MODEL.${provider}`
+      return `The model was not found — check the configured model ID.${provider}`
     case 500:
     case 502:
     case 503:

@@ -1,3 +1,5 @@
+import type { AiSettingsView, TelemetrySettingsView, UsageReport, UsageRow, UsageScope } from '../../src/settings/types'
+export type { AiSettingsView, TelemetrySettingsView, UsageRow, UsageScope }
 import type { RunManifest, RunTraceSummary, RunTraceDetail } from '../../src/collector/run-types'
 import type { ExperimentReport, PerformanceReportList } from '../../src/collector/performance-report-types'
 import type { MetricObservation } from '../../src/collector/metric-types'
@@ -65,6 +67,12 @@ function query(params: Record<string, string | number | boolean | undefined>): s
 }
 
 export const api = {
+  aiSettings: () => get<AiSettingsView>('/api/settings/ai'),
+  saveAiSettings: (body: Omit<AiSettingsView, 'hasKey'> & { key?: string }) => post<AiSettingsView>('/api/settings/ai', body),
+  telemetrySettings: () => get<TelemetrySettingsView>('/api/settings/telemetry'),
+  saveTelemetrySettings: (body: { target: { backend: TelemetrySettingsView['active']; url?: string; database?: string; username?: string; password?: string }; migrate: boolean }) =>
+    post<TelemetrySettingsView>('/api/settings/telemetry', body),
+  aiUsage: (days: number, scope?: UsageScope, reference?: string) => get<UsageReport>('/api/settings/usage' + query({ days, scope, reference })),
   ownerStatus: () => get<{ enabled: false } | { enabled: true; setupRequired: boolean; setupWithoutCode?: boolean; email?: string; registrationRequired?: boolean }>('/api/auth/status'),
   enterOwner: (setup: boolean, data: { email: FormDataEntryValue | null; password: FormDataEntryValue | null; returnTo: string | null; code?: FormDataEntryValue | null }) =>
     post<{ destination: string }>(setup ? '/api/auth/setup' : '/api/auth/login', data),

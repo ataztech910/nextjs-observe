@@ -3,7 +3,7 @@
 //   OBSERVE_AI=real           → Gemini when GEMINI_API_KEY is set (model name from GEMINI_MODEL, never hardcoded),
 //                               otherwise Kitana (Claude / Codex CLI, Ollama or API key — see @kitana-sdk/adk;
 //                               OBSERVE_KITANA_PROVIDERS / OBSERVE_KITANA_API_MODEL, see kitanaOptions)
-import type { BaseLlm } from '@google/adk'
+import { Gemini, type BaseLlm } from '@google/adk'
 import { MockLlm } from './mock-llm.js'
 
 export type AiMode = 'mock' | 'real'
@@ -19,9 +19,13 @@ export async function getModel(env: Env = process.env): Promise<BaseLlm | string
   if (resolveAiMode(env) === 'mock') return new MockLlm()
   if (env.GEMINI_API_KEY) {
     if (!env.GEMINI_MODEL) throw new Error('GEMINI_API_KEY is set but GEMINI_MODEL is not — set the Gemini model name to use')
-    return env.GEMINI_MODEL // ADK resolves gemini-* names and reads GEMINI_API_KEY itself
+    return env.OBSERVE_UI_GEMINI === 'on' ? new Gemini({ model: env.GEMINI_MODEL, apiKey: env.GEMINI_API_KEY }) : env.GEMINI_MODEL
   }
-  // Optional peer dependency: only needed when running real agents without a Gemini key.
+  const directKey = env.OBSERVE_UI_ANTHROPIC_KEY || env.OBSERVE_UI_OPENAI_KEY
+  if (directKey && env.OBSERVE_KITANA_MODEL) {
+    const { ApiModel } = await import('./api-model.js')
+    return new ApiModel(env.OBSERVE_KITANA_MODEL, env.OBSERVE_UI_ANTHROPIC_KEY ? 'anthropic' : 'openai', directKey)
+  }
   const { KitanaLlm } = await import('@kitana-sdk/adk')
   return new KitanaLlm(kitanaOptions(env) as ConstructorParameters<typeof KitanaLlm>[0])
 }

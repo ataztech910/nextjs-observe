@@ -37,9 +37,9 @@ describe('explainModelError', () => {
       "The model's rate limit is reached (tried 3 times) — ask again in about 8s. Free tiers allow only a few requests per minute, and one investigation makes several. Provider: Quota exceeded.",
     )
     expect(explainModelError({ status: 429, message: '' })).toContain('ask again in a minute.')
-    expect(explainModelError({ status: 403, message: 'API key not valid.' })).toContain('check GEMINI_API_KEY')
-    expect(explainModelError({ status: 401, message: '' })).toContain('check GEMINI_API_KEY')
-    expect(explainModelError({ status: 404, message: 'models/x is not found' })).toContain('check the model name in GEMINI_MODEL')
+    expect(explainModelError({ status: 403, message: 'API key not valid.' })).toContain('check the configured key')
+    expect(explainModelError({ status: 401, message: '' })).toContain('check the configured key')
+    expect(explainModelError({ status: 404, message: 'models/x is not found' })).toContain('check the configured model ID')
     expect(explainModelError({ status: 503, message: 'overloaded' }, 2)).toBe('The model provider is overloaded or unavailable (tried 2 times) — ask again in a minute. Provider: overloaded')
     expect(explainModelError({ message: 'socket hang up' })).toBe('socket hang up')
   })

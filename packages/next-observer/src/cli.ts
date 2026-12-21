@@ -20,6 +20,7 @@ import { AnomalyDetector } from './debug/detector.js'
 import { OwnerAuthError, ownerTransport } from './auth/protocol.js'
 import type { InstallationRegistration } from './registration/client.js'
 import { DEFAULT_REGISTRATION_PUBLIC_KEY, DEFAULT_REGISTRATION_URL } from './registration/default-issuer.js'
+import type { TelemetrySettings } from './settings/telemetry.js'
 import type { OwnerAuthStore } from './auth/owner-store.js'
 import { InvestigationBudget, parseBudget } from './collector/budget.js'
 
@@ -357,9 +358,10 @@ function watchProjectFiles(root: string, onChange: (kind: 'checks' | 'agents') =
 
 /** The agents' model, with the same per-call deadline and retries as the chat's. */
 async function boardModelFor(deps: CliDeps) {
-  const [{ LLMRegistry }, { getModel }, { ResilientLlm }] = await Promise.all([import('@google/adk'), import('./agents/model.js'), import('./agents/resilient-llm.js')])
+  const [{ LLMRegistry }, { getModel }, { ResilientLlm }, { usageRates }] = await Promise.all([import('@google/adk'), import('./agents/model.js'), import('./agents/resilient-llm.js'), import('./settings/ai.js')])
   const chosen = await getModel(deps.env)
   return new ResilientLlm(typeof chosen === 'string' ? LLMRegistry.newLlm(chosen) : chosen, {
+    rates: usageRates(deps.env),
     onRetry: ({ attempt, attempts, reason }) => deps.log(`[next-observer] board model call: ${reason} — trying again (${attempt}/${attempts})`),
   })
 }
@@ -386,6 +388,7 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
   let metricStorage: CollectorOptions['metricStorage']
   let ownerAuth: OwnerAuthStore | undefined
   let registration: InstallationRegistration | undefined
+  let telemetry: TelemetrySettings | undefined
   try {
     if (args.authDb) {
       const { OwnerAuthStore } = await import('./auth/owner-store.js')
@@ -412,7 +415,12 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
     }
     let storage: StorageAdapter = new MemoryStorage()
     const { clickhouseUrl, postgresUrl } = externalStorageUrls(deps.env)
-    if (clickhouseUrl) {
+    if (ownerAuth && (clickhouseUrl || postgresUrl || args.traceDb)) {
+      telemetry = await ownerAuth.telemetrySettings(deps.env, args.traceDb, args.traceRetentionDays)
+      storage = telemetry.storage
+      metricStorage = telemetry.metrics
+      traces = telemetry
+    } else if (clickhouseUrl) {
       const { ClickHouseStorage } = await import('./collector/clickhouse-storage.js')
       const external = await ClickHouseStorage.connect(clickHouseOptions(deps.env, clickhouseUrl, args.traceRetentionDays))
       storage = traces = external
@@ -427,8 +435,9 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
       const local = new SqliteStorage(args.traceDb, { retentionDays: args.traceRetentionDays })
       storage = traces = local
     }
-    const label = clickhouseUrl ? 'ClickHouse' : postgresUrl ? 'PostgreSQL' : args.traceDb
-    return await startWith(storage, args, deps, traces, boardStore, label, metricStorage, ownerAuth, registration)
+    const backend = telemetry?.view().active ?? (clickhouseUrl ? 'clickhouse' : postgresUrl ? 'postgres' : 'sqlite')
+    const label = backend === 'clickhouse' ? 'ClickHouse' : backend === 'postgres' ? 'PostgreSQL' : args.traceDb
+    return await startWith(storage, args, deps, traces, boardStore, label, metricStorage, ownerAuth, registration, telemetry)
   } catch (error) {
     ownerAuth?.close()
     await traces?.close()
@@ -441,13 +450,16 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
   traces: { close(): void | Promise<void> } | undefined, boardStore: BoardStore | undefined, traceLabel?: string, metricStorage?: CollectorOptions['metricStorage'],
   ownerAuth?: OwnerAuthStore,
   registration?: InstallationRegistration,
+  telemetry?: TelemetrySettings,
 ): Promise<{ collector: Collector; chatLine: string; setupUrl?: string; stop: () => Promise<void> }> {
   if (args.demo) await seedDemo(storage)
-  const first = await loadChat(storage, args.root, deps)
+  const aiSettings = ownerAuth?.aiSettings(deps.env)
+  let modelEnv = aiSettings?.modelEnv() ?? deps.env
+  const first = await loadChat(storage, args.root, { ...deps, env: modelEnv })
   const chatLine = first.line
   // The collector keeps this object; a reload of observe.agents.* swaps what is behind it.
   let currentChat = first.chat
-  const chat: CollectorOptions['chat'] = currentChat && { mode: currentChat.mode, handle: (request, emit) => currentChat!.handle(request, emit) }
+  const chat: CollectorOptions['chat'] = currentChat && { get mode() { return currentChat!.mode }, handle: (request, emit) => currentChat!.handle(request, emit) }
   const detector = deps.env.OBSERVE_DETECTOR === 'off' ? undefined : new AnomalyDetector()
   const lines = [chatLine]
   if (detector) {
@@ -474,7 +486,18 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
   lines.push(traceLabel ? `  traces     ${traceLabel} · kept ${args.traceRetentionDays ?? 14} days` : '  traces     in memory, lost on restart (--trace-db <file> keeps them)')
   lines.push(boardStore ? '  boards     /boards · kept with the traces' : '  boards     /boards · in memory, lost on restart (--trace-db <file> keeps them)')
   // Building boards by chat runs on the same model as the agents; with the mock model boards are made by hand.
-  const boardModel = first.chat?.mode === 'real' ? await boardModelFor(deps) : undefined
+  let boardModel = first.chat?.mode === 'real' ? await boardModelFor({ ...deps, env: modelEnv }) : undefined
+  let modelConfigRevision = 0
+  const activateAi = async (env: Env) => {
+    const next = await loadChat(storage, args.root, { ...deps, env })
+    const model = next.chat?.mode === 'real' ? await boardModelFor({ ...deps, env }) : undefined
+    return () => {
+      modelConfigRevision++
+      modelEnv = env
+      currentChat = next.chat
+      boardModel = model
+    }
+  }
   if (!boardModel) lines.push('             building boards by chat needs a model (OBSERVE_AI=real)')
   if (args.semanticDb) lines.push('  semantic   enabled · /semantic')
   const line = lines.join('\n')
@@ -511,7 +534,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
     const capture = args.captureDir ? new RunCapture(args.captureDir) : undefined
     if (args.performanceReportDir && !capture) throw new CliError('--performance-report-dir requires --capture-dir')
     const performanceReports = args.performanceReportDir && capture ? new PerformanceReports(args.performanceReportDir, capture) : undefined
-    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, ownerAuth, registration, publicUrl: args.publicUrl, standaloneOwnerSetup: args.command === 'start', storage, metricStorage, chat, detector, budget, checks, boards: new Boards(boardStore ?? new MemoryBoardStore()), ...(boardModel ? { boardModel } : {}), ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
+    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, ownerAuth, registration, publicUrl: args.publicUrl, standaloneOwnerSetup: args.command === 'start', storage, metricStorage, chat, detector, budget, checks, boards: new Boards(boardStore ?? new MemoryBoardStore()), get boardModel() { return boardModel }, aiSettings, activateAi, telemetry, ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
     current.runner?.start()
     const stopDemo = args.demo ? startLiveDemo({ storage, detector }) : undefined
 
@@ -534,8 +557,9 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
     }
     const reloadAgents = async () => {
       try {
-        const next = await loadChat(storage, args.root, deps, true)
-        if (stopped) return
+        const revision = modelConfigRevision
+        const next = await loadChat(storage, args.root, { ...deps, env: modelEnv }, true)
+        if (stopped || revision !== modelConfigRevision) return
         currentChat = next.chat
         deps.log(next.agents.replace('  agents     ', '  agents     reloaded · '))
       } catch (error) {

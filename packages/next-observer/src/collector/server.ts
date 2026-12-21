@@ -1,3 +1,5 @@
+import type { UsageScope } from '../settings/types.js'
+import type { TelemetrySettings } from '../settings/telemetry.js'
 // OTLP/HTTP collector + query API. Node built-ins only.
 //   POST /v1/metrics                OTLP Sum/Gauge/Histogram ingest (JSON/protobuf, optional gzip)
 //   GET  /api/performance/metrics     raw retained metric points; per-point histogram quantile bounds
@@ -65,6 +67,8 @@ import type { SemanticStore } from './semantic.js'
 import { serveUi } from './static.js'
 import type { InstallationRegistration } from '../registration/client.js'
 import { RegistrationError } from '../registration/protocol.js'
+import { SettingsError, type AiSettings } from '../settings/ai.js'
+import type { Env } from '../agents/model.js'
 import type { OwnerAuthStore } from '../auth/owner-store.js'
 import { loopbackHost, OwnerAuthError, ownerCookie, ownerToken, ownerTransport, safeReturnTo } from '../auth/protocol.js'
 import type { NormalizedSpan, StorageAdapter } from './types.js'
@@ -120,6 +124,9 @@ export interface CollectorOptions {
   boards?: Boards
   /** The model that builds boards from what a person writes; absent → boards are built by hand and pinned from the chat. */
   boardModel?: BaseLlm | string
+  aiSettings?: AiSettings
+  telemetry?: TelemetrySettings
+  activateAi?: (env: Env) => Promise<() => void>
   /** Scheduled checks (observe.checks.ts) whose results /api/checks reports; absent → none configured. */
   checks?: Pick<CheckRunner, 'list'> & Partial<Pick<CheckRunner, 'isCheckTrace' | 'checkOf' | 'runNow'>> & { /** Checks that keep failing, as anomalies; taken on the detector's timer. */ anomalies?: () => Anomaly[]; /** The thresholds behind `anomalies`, for the Checks page. */ rule?: CheckRule; manage?: (action: unknown) => void; playwrightSpecs?: () => string[]; playwrightUploads?: boolean }
 }
@@ -257,8 +264,23 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const boards = options.boards ?? new Boards(new MemoryBoardStore())
   const sources = { storage, now: Date.now, checks: () => options.checks?.list() ?? [], checkOf: (traceId: string) => options.checks?.checkOf?.(traceId), goals: options.semantic?.goals, recordedApplications: () => options.semantic?.recordedApplications() ?? [] }
   // The builder pulls in the agent framework: loaded only when there is a model to run it.
-  const builder = options.boardModel ? (await import('../boards/builder.js')).createBoardBuilder({ boards, sources, model: options.boardModel, goalEvidence: (source) => options.semantic?.goalEvidence(source) }) : undefined
-  const boardRoutes = createBoardRoutes({ boards, ...sources, builder })
+  const createBuilder = options.boardModel || options.aiSettings ? (await import('../boards/builder.js')).createBoardBuilder : undefined
+  const busyBoards = new Set<string>()
+  let lastModel: CollectorOptions['boardModel']
+  let builder: ReturnType<NonNullable<typeof createBuilder>> | undefined
+  const boardRoutes = createBoardRoutes({
+    boards, ...sources, usage: options.aiSettings,
+    get builder() {
+      const model = options.boardModel
+      if (model !== lastModel) {
+        lastModel = model
+        builder = model && createBuilder ? createBuilder({ boards, sources, model, busyBoards, goalEvidence: source => options.semantic?.goalEvidence(source) }) : undefined
+      }
+      return builder
+    },
+  })
+  const recordInvestigation = <T>(id: string, question: string, run: () => T) =>
+    options.aiSettings ? options.aiSettings.run('investigations', id, question, run) : run()
 
   async function ingest(req: IncomingMessage, res: ServerResponse, signal: 'traces' | 'metrics') {
     if (options.apiKey && req.headers['x-api-key'] !== options.apiKey) throw new HttpError(401, 'invalid x-api-key')
@@ -347,12 +369,13 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       const controller = new AbortController()
       proactive.set(turnId, controller)
       // Queued: two investigations at once would double the model load and interleave in the UI.
+      const question = questionFor(anomaly)
       investigations = investigations
         .then(() =>
-          chat.handle({ question: questionFor(anomaly), signal: controller.signal }, (event) => {
+          recordInvestigation(turnId, question, () => chat.handle({ question, signal: controller.signal }, (event) => {
             // Already told to everyone by the stop request itself; and nothing of a stopped turn is news after that.
             if (!controller.signal.aborted) broadcast({ turnId, event })
-          }).catch((error: unknown) => {
+          })).catch((error: unknown) => {
             if (!controller.signal.aborted) broadcast({ turnId, event: { type: 'error', message: error instanceof Error ? error.message : String(error) } })
           }),
         )
@@ -404,7 +427,8 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     }
     res.on('close', onClose)
     try {
-      await options.chat.handle({ question, ...(sessionId ? { sessionId } : {}), signal: controller.signal }, emit)
+      const handler = options.chat.handle
+      await recordInvestigation(turnId, question, () => handler({ question, ...(sessionId ? { sessionId } : {}), signal: controller.signal }, emit))
     } catch (error) {
       emit({ type: 'error', message: error instanceof Error ? error.message : String(error) })
     } finally {
@@ -648,6 +672,36 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       return void res
         .writeHead(401, { 'www-authenticate': 'Basic realm="next-observer", charset="UTF-8"', 'content-type': 'text/plain; charset=utf-8' })
         .end('next-observer: password required')
+    }
+    if (url.pathname.startsWith('/api/settings/')) {
+      if (!ownerAuth || !options.aiSettings) throw new HttpError(404, 'settings are unavailable')
+      if (!ownerRequestOrigin(req) || (req.headers.origin && req.headers.origin !== ownerRequestOrigin(req))) throw new HttpError(403, 'expected same origin')
+      if (url.pathname === '/api/settings/usage' && req.method === 'GET') {
+        const scope = q.get('scope')
+        if (scope !== null && scope !== 'investigations' && scope !== 'boards') throw new HttpError(400, 'invalid AI usage area')
+        const days = Number(q.get('days') ?? 7)
+        if (![1, 7, 30, 90].includes(days)) throw new HttpError(400, 'invalid usage period')
+        return send(res, 200, options.aiSettings.report(days, (scope ?? undefined) as UsageScope | undefined, q.get('reference') ?? undefined))
+      }
+      const ai = url.pathname === '/api/settings/ai'
+      const telemetry = url.pathname === '/api/settings/telemetry' ? options.telemetry : undefined
+      if (!ai && !telemetry) throw new HttpError(404, 'settings are unavailable')
+      if (req.method === 'GET') return send(res, 200, telemetry?.view() ?? options.aiSettings.view())
+      if (req.method === 'POST' && (telemetry || options.activateAi)) {
+        if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
+        let body: unknown
+        try { body = JSON.parse((await readBody(req, 16 * 1024)).toString('utf8')) }
+        catch (error) {
+          if (error instanceof HttpError) throw error
+          throw new HttpError(400, 'body is not valid JSON')
+        }
+        try { return send(res, 200, telemetry ? await telemetry.change(body) : await options.aiSettings.save(body, options.activateAi!)) }
+        catch (error) {
+          if (error instanceof SettingsError) throw new HttpError(error.status, error.message)
+          throw error
+        }
+      }
+      throw new HttpError(405, 'method not allowed')
     }
     if (url.pathname.startsWith('/api/semantic/')) {
       // Locally: only through the loopback host. On a server (key and password set): the UI with its password, the
@@ -963,7 +1017,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const server: Server = createServer((req, res) => {
     route(req, res).catch((error: unknown) => {
       if (res.headersSent) return
-      const known = error instanceof HttpError || error instanceof CaptureError || error instanceof BoardError
+      const known = error instanceof HttpError || error instanceof CaptureError || error instanceof BoardError || error instanceof SettingsError
       const status = known ? error.status : error instanceof OtlpValidationError ? 400 : 500
       const message = known || error instanceof OtlpValidationError ? error.message : 'internal error'
       if (!known && !(error instanceof OtlpValidationError)) console.error('[next-observer collector]', error)
