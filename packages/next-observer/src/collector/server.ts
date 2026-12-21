@@ -1108,6 +1108,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     server.once('error', reject)
     server.listen(options.port ?? 4318, options.host ?? '127.0.0.1', resolve)
   })
+  const stopN8n = n8n?.startSync()
   const detectorTimer = options.detector || options.checks?.anomalies ? setInterval(onAnomalies, options.detectorIntervalMs ?? 5000) : undefined
   const goalStore = options.semantic?.goals
   const goalTimer = alerts && goalStore ? setInterval(() => {
@@ -1156,6 +1157,6 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         server.close((error) => (error ? reject(error) : resolve()))
         // Defensive: don't let any lingering client socket delay shutdown (a hang was seen once in e2e, cause not reproduced).
         server.closeAllConnections()
-      }).then(() => alerts?.close()),
+      }).finally(async () => { await Promise.all([stopN8n?.(), alerts?.close()]) }),
   }
 }

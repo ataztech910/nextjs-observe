@@ -569,11 +569,14 @@ Open **Settings → Integrations → Connect n8n** as the Observer owner. Set th
 used for this application in Observer, then enter your n8n instance URL and an API key
 with `workflow:list`, `workflow:read`, `execution:list` and `execution:read`.
 
-Select **Test connection** to check access and load workflows. Choose the workflows to track
-and select **Save connection**. Observer stores the key in the owner database and keeps it
+Select **Test connection** to check access and load workflows. Choose the workflows to track,
+select an import period of one, seven or thirty days, and save the connection. Observer stores the key in the owner database and keeps it
 out of browser responses. To change to another instance URL, supply a key for that instance.
-This screen saves the connection and workflow selection. Execution history and charts are a
-subsequent step.
+The saved connection shows the imported run count, last completed sync and any current
+connection error. Observer checks for updates about every 30 seconds for each selected
+workflow, subject to the sync queue. The import stores execution metadata and can resume
+pagination after a restart. Missing or unsaved executions in n8n can’t be recovered by polling.
+The current synchronization does not copy step inputs or outputs.
 
 ## Telegram alerts
 
