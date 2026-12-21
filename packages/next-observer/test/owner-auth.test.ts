@@ -8,7 +8,7 @@ import { ownerCookie, safeReturnTo } from '../src/auth/protocol.js'
 import { startCollector, type Collector } from '../src/collector/server.js'
 import { SemanticStore } from '../src/collector/semantic.js'
 
-const credentials = { email: 'owner@example.test', password: 'a local test password' }
+const credentials = { email: 'owner@example.test', password: 'A local test password 7' }
 const stores: OwnerAuthStore[] = []
 const semanticStores: SemanticStore[] = []
 const collectors: Collector[] = []
@@ -37,6 +37,8 @@ describe('Observer instance owner', () => {
     expect(first.status()).toEqual({ setupRequired: true })
     await expect(first.setup('wrong', credentials.email, credentials.password)).rejects.toMatchObject({ status: 401 })
     const code = first.setupCode
+    await expect(first.setup(code, credentials.email, 'all lower case password')).rejects.toMatchObject({ status: 400 })
+    expect(first.status()).toEqual({ setupRequired: true })
     const parallel = await Promise.allSettled([
       first.setup(code, credentials.email, credentials.password),
       first.setup(code, 'another@example.test', credentials.password),
@@ -58,7 +60,7 @@ describe('Observer instance owner', () => {
     now += 7 * 24 * 60 * 60 * 1000
     expect(reopened.status(session)).toEqual({ setupRequired: false })
     const another = await reopened.signIn(credentials.email, credentials.password)
-    const replacement = 'a different local test password'
+    const replacement = 'A different local test password 48'
     await first.resetPassword(replacement)
     expect(reopened.status(another)).toEqual({ setupRequired: false })
     await expect(reopened.signIn(credentials.email, credentials.password)).rejects.toMatchObject({ status: 401 })
