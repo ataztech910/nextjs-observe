@@ -49,7 +49,7 @@ export function ChatPage() {
 
   // A question handed over in the URL (?ask=…, from the regression banner) is sent once, then removed from the URL so
   // a reload or the back button does not ask it again.
-  const { ask: handedOver } = chatRoute.useSearch()
+  const { ask: handedOver, draft } = chatRoute.useSearch()
   const navigate = useNavigate({ from: '/chat' })
   const sentRef = useRef<string>(undefined)
   useEffect(() => {
@@ -120,7 +120,10 @@ export function ChatPage() {
           {turn}
           {chatEnabled && !shown && <Suggestions items={SUGGESTIONS} onPick={(question) => void chatStore.ask(question)} disabled={running} />}
           {chatEnabled && (
-            <PromptBox onSend={(question) => void chatStore.ask(question)} busy={running} label="Question"
+            <PromptBox key={draft} initialText={draft} onSend={(question) => {
+              if (draft) void navigate({ search: {}, replace: true })
+              void chatStore.ask(question)
+            }} busy={running} label="Question"
               status={running ? 'Investigating…' : undefined}
               placeholder={shown ? 'Ask a follow-up…' : 'What should we investigate?'} />
           )}

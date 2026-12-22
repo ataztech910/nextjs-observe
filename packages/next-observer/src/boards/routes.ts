@@ -19,7 +19,7 @@ import { sessionGoalSource } from './session-goal.js'
 import { INCOMPLETE_REPLY, isBoardToolReply } from './reply.js'
 import { blockFromCard, pinnableCard } from './pin.js'
 import { fetchSource, type BlockData, type SourceContext } from './sources.js'
-import { BoardError, makeBlock, refreshMs, type Source } from './spec.js'
+import { BoardError, makeBlock, sourceRefreshMs, type Source } from './spec.js'
 import type { Boards } from './store.js'
 
 const MAX_BODY = 64 * 1024
@@ -67,7 +67,7 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
   function blockData(source: Source): { data: Promise<BlockData>; fetchedAtMs: number } {
     const key = JSON.stringify(source)
     const nowMs = options.now()
-    const ttl = refreshMs('window' in source ? source.window : undefined) / 2
+    const ttl = sourceRefreshMs(source) / 2
     const hit = cache.get(key)
     if (hit && nowMs - hit.atMs < ttl) return { data: hit.data, fetchedAtMs: hit.atMs }
     const data = fetchSource(source, options)
@@ -167,7 +167,7 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
       const block = boards.get(id).blocks.find((b) => b.id === blockId)
       if (!block) throw new BoardError(404, `no block ${blockId} on this board`)
       const { data, fetchedAtMs } = blockData(block.source)
-      return reply(res, 200, { data: await data, fetchedAtMs, refreshMs: refreshMs('window' in block.source ? block.source.window : undefined) })
+      return reply(res, 200, { data: await data, fetchedAtMs, refreshMs: sourceRefreshMs(block.source) })
     }
     if (req.method === 'GET') return reply(res, 200, boards.get(id))
     if (req.method === 'POST') {

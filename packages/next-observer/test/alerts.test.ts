@@ -142,3 +142,33 @@ it('keeps existing channel selections as editable rules on upgrade', async () =>
   await second.close()
   db.close()
 })
+
+it('matches only newly failed n8n runs and keeps cooldown and deduplication across concurrent deliveries', async () => {
+  const db = new DatabaseSync(':memory:')
+  const transport = vi.fn<typeof fetch>(async () => Response.json({ ok: true, result: { message_id: 23 } }))
+  const alerts = new TelegramAlerts(db, transport)
+  const sourceId = '00000000-0000-4000-8000-000000000001'
+  try {
+    alerts.save({ enabled: true, chatId: settings.chatId, botToken }, false)
+    alerts.changeRules({ action: 'create', rule: {
+      name: 'Checkout flow', enabled: true, cooldownMinutes: 10, condition: { kind: 'flow', sourceId, workflowId: 'checkout' },
+    } }, () => {})
+    const failure = { sourceId, url: 'https://n8n.example', project: 'shop', workflowId: 'checkout', name: 'Checkout', runId: '11', failedAt: Date.now() }
+    await alerts.flowFailure({ ...failure, failedAt: failure.failedAt - 60_000 }, 'https://observer.example')
+    await alerts.flowFailure({ ...failure, workflowId: 'other' }, 'https://observer.example')
+    expect(alerts.history()).toEqual([])
+    await Promise.all([
+      alerts.flowFailure(failure, 'https://observer.example'),
+      alerts.flowFailure({ ...failure, runId: '12' }, 'https://observer.example'),
+      alerts.flowFailure(failure, 'https://observer.example'),
+    ])
+    expect(transport).toHaveBeenCalledOnce()
+    const [, options] = transport.mock.calls[0]
+    expect(JSON.parse(String(options?.body)).text).toContain(`https://observer.example/flows/${sourceId}/runs/11`)
+    expect(alerts.history()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ source: 'flow', status: 'sent', rule: 'Checkout flow' }),
+      expect.objectContaining({ source: 'flow', status: 'skipped', detail: 'Alert rule is in cooldown.' }),
+    ]))
+    expect(alerts.history()).toHaveLength(2)
+  } finally { await alerts.close(); db.close() }
+})

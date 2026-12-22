@@ -1,4 +1,4 @@
-export type AlertSource = 'incident' | 'external' | 'goal' | 'test'
+export type AlertSource = 'incident' | 'external' | 'goal' | 'flow' | 'test'
 export type DeliveryStatus = 'sending' | 'sent' | 'failed' | 'unconfirmed' | 'skipped'
 
 export interface AlertDelivery {
@@ -27,6 +27,7 @@ export type AlertWindow = '1h' | '24h' | '7d'
 export type AlertCondition =
   | { kind: 'incident'; event?: typeof INCIDENT_TYPES[number]; severity?: 'warning' | 'critical'; service?: string }
   | { kind: 'external'; app?: string }
+  | { kind: 'flow'; sourceId: string; workflowId?: string }
   | { kind: 'goal'; goalId: string; window: AlertWindow; metric: 'converted' | 'conversion'; below: number; minVisits: number }
 export interface AlertRuleInput {
   name: string
