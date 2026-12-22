@@ -17,9 +17,11 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+      # The base branch as it is now: the event's base.sha can be older than the base branch (it was the commit
+      # before the checker was merged on a PR opened earlier).
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.pull_request.base.ref }}
           path: .scope-base
           sparse-checkout: scripts/scope
       - uses: actions/setup-node@v4
@@ -27,7 +29,7 @@ jobs:
           node-version: 24
       - name: Check the change against its task spec
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: origin/${{ github.event.pull_request.base.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BRANCH: ${{ github.head_ref }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
@@ -36,4 +38,8 @@ jobs:
           checker=.scope-base/scripts/scope/check-pr.mjs
           # The very first PR brings the checker; until it is merged there is none on the base branch.
           [ -f "$checker" ] || checker=scripts/scope/check-pr.mjs
+          if [ ! -f "$checker" ]; then
+            echo "::error::No scripts/scope/check-pr.mjs on the base branch or in the PR: rebase onto master."
+            exit 1
+          fi
           node "$checker"
