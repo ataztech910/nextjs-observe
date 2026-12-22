@@ -55,6 +55,9 @@ it('interoperates with an SDK client and scopes every workflow read to the assis
     db.prepare(`INSERT INTO n8n_executions
       (connectionId,url,id,workflowId,status,mode,occurredAt,startedAt,stoppedAt,checkedAt,pending)
       VALUES (?, ?, '9', 'workflow', 'error', 'webhook', ?, ?, ?, ?, 0)`).run(id, url, t, t, t + 10, t)
+    db.prepare(`INSERT INTO n8n_executions
+      (connectionId,url,id,workflowId,status,mode,occurredAt,startedAt,stoppedAt,checkedAt,pending)
+      VALUES (?, ?, '8', 'workflow', 'success', 'webhook', ?, ?, ?, ?, 0)`).run(id, url, t - 1_000, t - 1_000, t - 990, t)
   }
   const collector = await startCollector({ port: 0, ownerAuth, storage, uiDir: false })
   const client = new Client({ name: 'scope-test', version: '1' })
@@ -82,11 +85,13 @@ it('interoperates with an SDK client and scopes every workflow read to the assis
     expect((await fetch(base + '/api/flows/report', { headers: authorized })).status).toBe(401)
     await client.connect(new StreamableHTTPClientTransport(new URL(endpoint), { requestInit: { headers: authorized } }))
     const { tools } = await client.listTools()
-    expect(tools.map(tool => tool.name).sort()).toEqual(['check_connection', 'get_flow_run', 'list_failed_runs', 'list_flows'])
+    expect(tools.map(tool => tool.name).sort()).toEqual(['check_connection', 'get_flow_run', 'list_failed_runs', 'list_flows', 'list_runs'])
     expect(tools.every(tool => tool.annotations?.readOnlyHint === true)).toBe(true)
     const call = (name: string, args: Record<string, unknown> = {}) => client.callTool({ name, arguments: args })
     const summary = await call('check_connection')
-    expect(summary.structuredContent).toMatchObject({ project: 'alpha', sources: [{ sourceId: alpha }] })
+    expect(summary.structuredContent).toMatchObject({
+      project: 'alpha', settingsUrl: base + '/settings?section=integrations', sources: [{ sourceId: alpha }],
+    })
     expect((await call('check_connection', { sourceId: beta })).isError).toBe(true)
     const workflows = await call('list_flows')
     expect(workflows.structuredContent).toMatchObject({ workflows: [{ name: 'Alpha workflow', sourceId: alpha }] })
@@ -94,6 +99,13 @@ it('interoperates with an SDK client and scopes every workflow read to the assis
     const failures = await call('list_failed_runs')
     expect(failures.structuredContent).toMatchObject({ runs: [{ sourceId: alpha, id: '9', url: base + '/flows/' + alpha + '/runs/9' }] })
     expect((await call('list_failed_runs', { sourceId: beta })).structuredContent).toMatchObject({ runs: [] })
+    const successes = await call('list_runs', { status: 'success', workflowId: 'workflow' })
+    expect((successes.structuredContent as { runs: unknown[] }).runs).toEqual([expect.objectContaining({
+      sourceId: alpha, id: '8', status: 'success', url: base + '/flows/' + alpha + '/runs/8',
+    })])
+    expect((await call('list_runs', { status: 'failed' })).structuredContent).toMatchObject({ runs: [{ id: '9' }] })
+    expect((await call('list_runs', { status: 'success', sourceId: beta })).structuredContent).toMatchObject({ runs: [] })
+    expect((await call('list_runs', { status: 'unknown' })).isError).toBe(true)
     expect((await call('get_flow_run', { sourceId: beta, runId: '9' })).isError).toBe(true)
     const run = await call('get_flow_run', { sourceId: alpha, runId: '9' })
     expect(run.structuredContent).toMatchObject({
