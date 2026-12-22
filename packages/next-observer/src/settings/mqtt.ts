@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import mqtt from 'mqtt'
 import { z } from 'zod'
 import { SettingsError } from './ai.js'
+import { MqttSubscriber, type MqttState, type MqttTopic } from './mqtt-subscriber.js'
 
 /** MQTT topic filter: `+` fills a whole level, `#` only as the last level. */
 function validFilter(filter: string) {
@@ -22,10 +23,13 @@ const target = z.strictObject({
 })
 const configuration = target.extend({ project: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/) })
 
-export type MqttConnection = { id: string; project: string; url: string; username: string; topics: string[]; checkedAt: number }
-type Stored = Omit<MqttConnection, 'topics'> & { password: string; topics: string }
-
-const view = ({ password: _password, topics, ...stored }: Stored): MqttConnection => ({ ...stored, topics: JSON.parse(topics) })
+export type MqttConnection = {
+  id: string; project: string; url: string; username: string; topics: string[]; checkedAt: number
+  /** Only while Observer is subscribed in the background. */
+  state?: MqttState
+  messages: MqttTopic[]
+}
+type Stored = Omit<MqttConnection, 'topics' | 'state' | 'messages'> & { password: string; topics: string }
 
 function brokerUrl(input: string): string {
   let url: URL
@@ -72,18 +76,34 @@ async function probe(url: string, username: string, password: string, topics: st
 }
 
 export class MqttSettings {
-  constructor(private readonly db: DatabaseSync) {
+  private readonly subscriber: MqttSubscriber
+  private syncing = false
+
+  constructor(private readonly db: DatabaseSync, now: () => number = Date.now) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS mqtt_connections (
         id TEXT PRIMARY KEY, project TEXT NOT NULL, url TEXT NOT NULL, username TEXT NOT NULL, password TEXT NOT NULL,
         topics TEXT NOT NULL, checkedAt INTEGER NOT NULL, UNIQUE (project, url, username)
       )
     `)
+    this.subscriber = new MqttSubscriber(db, now)
+  }
+
+  /** Stays subscribed to every saved connection until the returned stop is called. */
+  startSync() {
+    this.syncing = true
+    for (const stored of this.db.prepare('SELECT * FROM mqtt_connections').all() as Stored[]) this.subscriber.connect({ ...stored, topics: JSON.parse(stored.topics) })
+    return async () => { this.syncing = false; await this.subscriber.stop() }
+  }
+
+  private view({ password: _password, topics, ...stored }: Stored): MqttConnection {
+    const state = this.subscriber.state(stored.id)
+    return { ...stored, topics: JSON.parse(topics), ...(state ? { state } : {}), messages: this.subscriber.topics(stored.id) }
   }
 
   list(project?: string): MqttConnection[] {
     return (this.db.prepare('SELECT * FROM mqtt_connections WHERE (? IS NULL OR project = ?) ORDER BY project, url')
-      .all(project ?? null, project ?? null) as Stored[]).map(view)
+      .all(project ?? null, project ?? null) as Stored[]).map(stored => this.view(stored))
   }
 
   /** The password left empty keeps the saved one, as long as broker and username stay the same. */
@@ -117,6 +137,7 @@ export class MqttSettings {
     const row = [project, url, username, password, JSON.stringify(topics), checkedAt]
     if (previous) this.db.prepare('UPDATE mqtt_connections SET project = ?, url = ?, username = ?, password = ?, topics = ?, checkedAt = ? WHERE id = ?').run(...row, id)
     else this.db.prepare('INSERT INTO mqtt_connections (project, url, username, password, topics, checkedAt, id) VALUES (?, ?, ?, ?, ?, ?, ?)').run(...row, id)
-    return { id, project, url, username, topics, checkedAt }
+    if (this.syncing) this.subscriber.connect({ id, url, username, password, topics })
+    return this.view(this.db.prepare('SELECT * FROM mqtt_connections WHERE id = ?').get(id) as Stored)
   }
 }
