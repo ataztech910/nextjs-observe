@@ -600,6 +600,25 @@ the n8n instance and optionally one monitored workflow, and enable the Telegram 
 After the initial history import, the rule matches newly observed failures that happened after
 activation. The message links to the run, and its status appears in **Delivery history**.
 
+### Connect an assistant to workflow monitoring
+
+In **Settings → Integrations → Connect an assistant**, choose a monitored project and
+create a read-only key. Copy the key from the creation screen. Keys expire after 30 days
+and can be revoked in the same section. Use a Streamable HTTP MCP client with the copied
+endpoint and an `Authorization: Bearer <key>` header.
+
+For Codex, expose the copied key as `OBSERVER_MCP_TOKEN` in the Codex environment and run:
+
+```bash
+codex mcp add observer --url http://127.0.0.1:4318/mcp --bearer-token-env-var OBSERVER_MCP_TOKEN
+```
+
+For a hosted Observer, use its configured HTTPS endpoint instead. The local HTTPS reverse
+proxy must preserve the public Host and send `X-Forwarded-Proto: https` to Observer.
+External clients use a manually configured bearer token. MCP limits reads to the chosen
+project and provides connection status, the workflow list, failed runs, and redacted run
+evidence with links back to Observer. Manage connections and keys in the owner UI.
+
 ## Telegram alerts
 
 Sign in as the Observer owner and open **Alerts**. Save the Telegram bot token and chat ID,

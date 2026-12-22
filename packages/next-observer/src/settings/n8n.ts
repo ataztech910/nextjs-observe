@@ -58,8 +58,8 @@ export class N8nSettings {
 
   startSync(onFailure?: (event: N8nFailure) => Promise<void>) { return this.sync.start(onFailure) }
 
-  list(): N8nConnection[] {
-    return (this.db.prepare('SELECT * FROM n8n_connections ORDER BY project, url').all() as StoredConnection[]).map(connection => connectionView(connection, this.sync))
+  list(project?: string): N8nConnection[] {
+    return (this.db.prepare('SELECT * FROM n8n_connections WHERE (? IS NULL OR project = ?) ORDER BY project, url').all(project ?? null, project ?? null) as StoredConnection[]).map(connection => connectionView(connection, this.sync))
   }
 
   private resolve(input: N8nTarget) {

@@ -251,6 +251,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const ownerHost = options.host ?? '127.0.0.1'
   const registration = options.registration
   const n8n = ownerAuth?.n8nSettings()
+  const mcpKeys = ownerAuth?.mcpKeys()
   const alerts = ownerAuth ? options.alerts ?? ownerAuth.telegramAlerts() : undefined
   if (registration && !ownerAuth) throw new Error('Free registration requires owner authentication.')
   const ownerOrigin = ownerAuth ? ownerTransport(ownerHost, options.publicUrl, options.apiKey) : undefined
@@ -610,6 +611,38 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   async function route(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://collector')
     const q = url.searchParams
+    if (url.pathname === '/mcp') {
+      res.setHeader('Cache-Control', 'no-store')
+      if (!mcpKeys || !n8n) throw new HttpError(404, 'Observer MCP requires owner authentication')
+      if (registration?.required) throw new HttpError(403, 'activate this Observer installation')
+      const origin = ownerRequestOrigin(req)
+      const peer = req.socket.remoteAddress
+      const localPeer = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1'
+      if (!origin || new URL(origin).host !== req.headers.host?.toLowerCase() || !localPeer ||
+        (origin.startsWith('https://') && req.headers['x-forwarded-proto'] !== 'https') ||
+        (req.headers.origin && req.headers.origin !== origin)) {
+        throw new HttpError(403, 'use the local or configured HTTPS Observer origin')
+      }
+      const project = mcpKeys.authenticate(req.headers.authorization)
+      if (!project) {
+        res.setHeader('WWW-Authenticate', 'Bearer realm="observer-mcp"')
+        throw new HttpError(401, 'provide a valid Observer assistant key')
+      }
+      if (req.method !== 'POST') {
+        res.setHeader('Allow', 'POST')
+        throw new HttpError(405, 'method not allowed')
+      }
+      if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
+      const raw = await readBody(req, 32 * 1024)
+      let body: unknown
+      try { body = JSON.parse(raw.toString('utf8')) }
+      catch { return send(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }) }
+      const { handleObserverMcp } = await import('../mcp/server.js')
+      return handleObserverMcp(req, res, body, {
+        origin, project, n8n,
+        hasTrace: id => storage.getTrace(id).then(spans => spans.length > 0, () => false),
+      })
+    }
     if (req.method === 'OPTIONS' && !url.pathname.startsWith('/api/semantic/')) return void res.writeHead(204, CORS).end()
     if (req.method === 'POST' && url.pathname === '/v1/traces') return ingest(req, res, 'traces')
     if (req.method === 'POST' && url.pathname === '/v1/metrics') return ingest(req, res, 'metrics')
@@ -753,6 +786,16 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (url.pathname.startsWith('/api/settings/')) {
       if (!ownerAuth) throw new HttpError(404, 'settings are unavailable')
       if (!ownerRequestOrigin(req) || (req.headers.origin && req.headers.origin !== ownerRequestOrigin(req))) throw new HttpError(403, 'expected same origin')
+      if (url.pathname === '/api/settings/mcp' && mcpKeys && n8n) {
+        const endpoint = new URL('/mcp', ownerRequestOrigin(req)).href
+        const view = () => ({ endpoint, keys: mcpKeys.list() })
+        if (req.method === 'GET') return send(res, 200, view())
+        if (req.method !== 'POST') throw new HttpError(405, 'method not allowed')
+        if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
+        const input = parseSemanticJson((await readBody(req, 4096)).toString('utf8'))
+        const token = mcpKeys.change(input, new Set(n8n.flows.sources().map(source => source.project)))
+        return send(res, 200, { ...view(), ...(token ? { token } : {}) })
+      }
       if (n8n && (url.pathname === '/api/settings/n8n' || url.pathname === '/api/settings/n8n/test')) {
         res.setHeader('Cache-Control', 'no-store')
         const test = url.pathname.endsWith('/test')

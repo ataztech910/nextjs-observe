@@ -1,3 +1,4 @@
+import type { McpKeyCommand, McpKeyResult, McpSettingsView } from '../../src/mcp/types'
 import type { FlowGraphNode, FlowReport, FlowRun, FlowRunDetail, FlowRunPage, FlowStep, FlowStepStatus, FlowSearch, FlowSource, FlowStats, FlowSummary } from '../../src/settings/n8n-flow-types'
 export { flowStatuses } from '../../src/settings/n8n-flow-types'
 export type { FlowGraphNode, FlowReport, FlowRun, FlowRunDetail, FlowStep, FlowStepStatus, FlowSearch, FlowSource, FlowStats, FlowSummary }
@@ -80,6 +81,8 @@ export const api = {
   saveAlertSettings: (body: Pick<AlertSettingsView, 'enabled' | 'chatId'> & { botToken?: string | null }) =>
     post<AlertSettingsView>('/api/alerts/settings', body),
   testAlert: () => post<AlertDelivery>('/api/alerts/test', {}),
+  mcpSettings: () => get<McpSettingsView>('/api/settings/mcp'),
+  changeMcpKey: (body: McpKeyCommand) => post<McpKeyResult>('/api/settings/mcp', body),
   flowSources: () => get<FlowSource[]>('/api/flows/sources'),
   flowReport: (search: FlowSearch) => get<FlowReport>('/api/flows/report' + query(search)),
   flowRun: (sourceId: string, runId: string) => get<FlowRunDetail>(`/api/flows/runs/${encodeURIComponent(sourceId)}/${encodeURIComponent(runId)}`),
