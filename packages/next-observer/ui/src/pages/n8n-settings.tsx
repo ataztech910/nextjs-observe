@@ -8,7 +8,7 @@ const input = 'h-9 w-full rounded-md border bg-background px-3 text-sm'
 
 export function N8nSettingsPanel() {
   const cache = useQueryClient()
-  const connections = useQuery({ queryKey: key, queryFn: api.n8nConnections, retry: false })
+  const connections = useQuery({ queryKey: key, queryFn: api.n8nConnections, retry: false, refetchInterval: 5_000 })
   const [editing, setEditing] = useState<N8nConnection | 'new' | null>(null)
   const [saved, setSaved] = useState(false)
 
@@ -25,13 +25,24 @@ export function N8nSettingsPanel() {
     {saved && <p role="status" className="text-sm text-signal">n8n connection saved.</p>}
     {editing !== null && <ConnectionForm key={editing === 'new' ? 'new' : editing.id}
       initial={editing === 'new' ? undefined : editing} cancel={() => setEditing(null)}
-      saved={() => { setEditing(null); setSaved(true); void cache.invalidateQueries({ queryKey: key }) }} />}
+      saved={() => {
+        setEditing(null)
+        setSaved(true)
+        void cache.invalidateQueries({ queryKey: key })
+        void cache.invalidateQueries({ predicate: query => String(query.queryKey[0]).startsWith('flow-') })
+      }} />}
     {connections.data?.length === 0 && editing === null && <p className="text-sm text-muted-foreground">No n8n instances connected.</p>}
     {connections.data?.map(connection => <article key={connection.id} className="grid gap-3 rounded-lg border p-4 sm:grid-cols-[1fr_auto]">
       <div className="min-w-0 space-y-1">
         <h3 className="truncate text-sm font-medium">{connection.project}</h3>
         <p className="break-all text-sm text-muted-foreground">{connection.url}</p>
         <p className="text-sm">{connection.workflows.map(workflow => workflow.name).join(', ')}</p>
+        <p className="text-sm text-muted-foreground">
+          {connection.sync.executions} runs imported · {connection.sync.ready}/{connection.sync.workflows} workflows synced
+        </p>
+        {connection.sync.error && <p className="text-sm text-destructive">{connection.sync.error}</p>}
+        {connection.sync.lastSyncedAt && <p className="text-xs text-muted-foreground">Last sync {new Date(connection.sync.lastSyncedAt).toLocaleString()}</p>}
+        {!connection.sync.lastSyncedAt && !connection.sync.error && <p className="text-xs text-muted-foreground">Initial import in progress</p>}
         <p className="text-xs text-muted-foreground">Last successful check {new Date(connection.checkedAt).toLocaleString()}</p>
       </div>
       <Button variant="outline" type="button" disabled={editing !== null} onClick={() => { setSaved(false); setEditing(connection) }}>Edit connection</Button>
@@ -40,6 +51,7 @@ export function N8nSettingsPanel() {
 }
 
 function ConnectionForm({ initial, cancel, saved }: { initial?: N8nConnection; cancel: () => void; saved: () => void }) {
+  const [historyDays, setHistoryDays] = useState(initial?.historyDays ?? 7)
   const [project, setProject] = useState(initial?.project ?? '')
   const [url, setUrl] = useState(initial?.url ?? '')
   const [apiKey, setApiKey] = useState('')
@@ -61,7 +73,7 @@ function ConnectionForm({ initial, cancel, saved }: { initial?: N8nConnection; c
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (probe && selected.size && project.trim() && !busy) {
-      save.mutate({ ...target, project, workflowIds: [...selected] })
+      save.mutate({ ...target, project, historyDays, workflowIds: [...selected] })
     }
   }
 
@@ -74,7 +86,17 @@ function ConnectionForm({ initial, cancel, saved }: { initial?: N8nConnection; c
       <label className="grid gap-1 text-sm">n8n instance URL
         <input className={input} type="url" required value={url} onChange={event => { setUrl(event.target.value); clearTest() }} placeholder="http://localhost:5678" />
       </label>
-      <label className="grid gap-1 text-sm sm:col-span-2">n8n API key
+      <label className="grid gap-1 text-sm">Import history
+        <select className={input} value={historyDays} onChange={event => {
+          const selected = Number(event.target.value)
+          if (selected === 1 || selected === 7 || selected === 30) setHistoryDays(selected)
+        }}>
+          <option value="1">Last day</option>
+          <option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option>
+        </select>
+      </label>
+      <label className="grid gap-1 text-sm">n8n API key
         <input className={input} type="password" autoComplete="new-password" value={apiKey} onChange={event => { setApiKey(event.target.value); clearTest() }}
           placeholder={initial?.url === target.url ? 'Key saved · enter a replacement' : 'Enter a key from n8n API settings'} />
         <span className="text-xs text-muted-foreground">Use workflow:list, workflow:read, execution:list and execution:read.</span>

@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import type { N8nConnection, N8nProbe, N8nTarget, N8nWorkflow } from './n8n-types.js'
+import { readN8n } from './n8n-http.js'
+import type { N8nFailure } from './n8n-flow-types.js'
+import { N8nFlowReport } from './n8n-flow-report.js'
+import { N8nSync } from './n8n-sync.js'
 import { SettingsError } from './ai.js'
 
 const workflow = z.object({ id: z.string().min(1).max(128), name: z.string(), active: z.boolean() })
@@ -14,10 +18,11 @@ const target = z.strictObject({
 })
 const configuration = target.extend({
   project: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/),
+  historyDays: z.union([z.literal(1), z.literal(7), z.literal(30)]).optional(),
   workflowIds: z.array(workflow.shape.id).min(1).max(1000),
 })
 
-type StoredConnection = Omit<N8nConnection, 'workflows'> & { apiKey: string; selection: string }
+type StoredConnection = Omit<N8nConnection, 'workflows' | 'sync'> & { apiKey: string; selection: string }
 
 function instanceUrl(input: string): string {
   let url: URL
@@ -29,22 +34,32 @@ function instanceUrl(input: string): string {
   return url.origin + url.pathname.replace(/\/+$/, '').replace(/\/api\/v1$/, '')
 }
 
-function connectionView({ id, project, url, checkedAt, selection }: StoredConnection): N8nConnection {
-  return { id, project, url, checkedAt, workflows: z.array(workflow).parse(JSON.parse(selection)) }
+function connectionView({ id, project, url, checkedAt, selection, historyDays }: StoredConnection, sync: N8nSync): N8nConnection {
+  return { id, project, url, checkedAt, historyDays, workflows: z.array(workflow).parse(JSON.parse(selection)), sync: sync.status(id) }
 }
 
 export class N8nSettings {
+  private readonly sync: N8nSync
+  readonly flows: N8nFlowReport
+
   constructor(private readonly db: DatabaseSync, private readonly request: typeof fetch = fetch) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS n8n_connections (
         id TEXT PRIMARY KEY, project TEXT NOT NULL, url TEXT NOT NULL, apiKey TEXT NOT NULL,
-        checkedAt INTEGER NOT NULL, selection TEXT NOT NULL, UNIQUE (project, url)
+        checkedAt INTEGER NOT NULL, selection TEXT NOT NULL, historyDays INTEGER NOT NULL DEFAULT 7, UNIQUE (project, url)
       )
     `)
+    if (!db.prepare('PRAGMA table_info(n8n_connections)').all().some(column => column.name === 'historyDays')) {
+      db.exec('ALTER TABLE n8n_connections ADD COLUMN historyDays INTEGER NOT NULL DEFAULT 7')
+    }
+    this.sync = new N8nSync(db, request)
+    this.flows = new N8nFlowReport(db, Date.now, request)
   }
 
-  list(): N8nConnection[] {
-    return (this.db.prepare('SELECT * FROM n8n_connections ORDER BY project, url').all() as StoredConnection[]).map(connectionView)
+  startSync(onFailure?: (event: N8nFailure) => Promise<void>) { return this.sync.start(onFailure) }
+
+  list(project?: string): N8nConnection[] {
+    return (this.db.prepare('SELECT * FROM n8n_connections WHERE (? IS NULL OR project = ?) ORDER BY project, url').all(project ?? null, project ?? null) as StoredConnection[]).map(connection => connectionView(connection, this.sync))
   }
 
   private resolve(input: N8nTarget) {
@@ -60,30 +75,7 @@ export class N8nSettings {
 
   private async discover(url: string, key: string): Promise<N8nProbe> {
     const signal = AbortSignal.timeout(10_000)
-    const read = async (path: string): Promise<unknown> => {
-      let response: Response
-      try {
-        response = await this.request(url + '/api/v1' + path, {
-          headers: { accept: 'application/json', 'X-N8N-API-KEY': key }, redirect: 'manual', signal,
-        })
-      } catch {
-        throw new SettingsError(502, signal.aborted ? 'The n8n connection check timed out.' : 'Observer could not reach n8n. Check the URL and network access.')
-      }
-      if (!response.ok) {
-        await response.body?.cancel().catch(() => undefined)
-        if (response.status === 401 || response.status === 403) {
-          throw new SettingsError(422, 'n8n rejected the API key or its scopes. Check workflow:list, workflow:read, execution:list and execution:read.')
-        }
-        if (response.status >= 300 && response.status < 400) {
-          throw new SettingsError(422, 'n8n redirected the request. Enter the final instance URL.')
-        }
-        if (response.status === 404) throw new SettingsError(422, 'The n8n API resource was not found. Check the instance URL and key permissions.')
-        if (response.status === 429) throw new SettingsError(422, 'n8n is rate limiting requests. Try again shortly.')
-        throw new SettingsError(502, `The n8n API returned HTTP ${response.status}.`)
-      }
-      try { return await response.json() }
-      catch { throw new SettingsError(502, signal.aborted ? 'The n8n connection check timed out.' : 'The n8n API returned an invalid response.') }
-    }
+    const read = (path: string) => readN8n(this.request, url, key, path, signal)
     const workflows = new Map<string, N8nWorkflow>()
     let cursor: string | null = null
     for (let page = 0; page < 10; page++) {
@@ -122,6 +114,7 @@ export class N8nSettings {
     if (!input.success) throw new SettingsError(400, 'Enter a project ID and select at least one n8n workflow.')
     const { url, key, previous } = this.resolve(input.data)
     const { project, workflowIds } = input.data
+    const historyDays = input.data.historyDays ?? previous?.historyDays ?? 7
     const { checkedAt, workflows } = await this.discover(url, key)
     const selected = new Set(workflowIds)
     const matching = workflows.filter(item => selected.has(item.id))
@@ -132,13 +125,13 @@ export class N8nSettings {
     const selection = JSON.stringify(matching)
     if (previous) {
       const change = this.db.prepare(`
-        UPDATE n8n_connections SET project = ?, url = ?, apiKey = ?, checkedAt = ?, selection = ?
-        WHERE id = ? AND project = ? AND url = ? AND apiKey = ? AND checkedAt = ? AND selection = ?
-      `).run(project, url, key, checkedAt, selection, id, previous.project, previous.url, previous.apiKey, previous.checkedAt, previous.selection)
+        UPDATE n8n_connections SET project = ?, url = ?, apiKey = ?, checkedAt = ?, selection = ?, historyDays = ?
+        WHERE id = ? AND project = ? AND url = ? AND apiKey = ? AND checkedAt = ? AND selection = ? AND historyDays = ?
+      `).run(project, url, key, checkedAt, selection, historyDays, id, previous.project, previous.url, previous.apiKey, previous.checkedAt, previous.selection, previous.historyDays)
       if (!change.changes) throw new SettingsError(409, 'This connection changed. Reload Settings and try again.')
     } else {
-      this.db.prepare('INSERT INTO n8n_connections VALUES (?, ?, ?, ?, ?, ?)').run(id, project, url, key, checkedAt, selection)
+      this.db.prepare('INSERT INTO n8n_connections (id, project, url, apiKey, checkedAt, selection, historyDays) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, project, url, key, checkedAt, selection, historyDays)
     }
-    return { id, project, url, checkedAt, workflows: matching }
+    return { id, project, url, checkedAt, historyDays, workflows: matching, sync: this.sync.status(id) }
   }
 }

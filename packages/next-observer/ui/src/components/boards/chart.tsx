@@ -2,7 +2,7 @@ import type { BlockData } from '@/api'
 import { chartScale, formatValue } from '@/lib/boards'
 import { cn } from '@/lib/utils'
 
-type Chart = Extract<BlockData, { kind: 'series' | 'trend' }>
+type Chart = Extract<BlockData, { kind: 'series' | 'trend' | 'flow-trend' }>
 
 // One colour per line, in order; written out so Tailwind keeps the classes.
 const LINE_COLOURS = ['text-signal', 'text-sky-500', 'text-violet-500', 'text-warning', 'text-emerald-500', 'text-destructive']

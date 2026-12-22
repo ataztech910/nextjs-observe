@@ -1,5 +1,6 @@
 // What each kind of block shows: one function per source, over the queries the observer already has. A block keeps the
 // source, so its data is fetched again on every refresh — a board stays live.
+import type { FlowBoardQueries } from '../settings/n8n-flow-types.js'
 import type { CheckStatus } from '../checks/types.js'
 import type { StorageAdapter, TraceSummary } from '../collector/types.js'
 import { nameMatches } from '../collector/span-aggregates.js'
@@ -19,12 +20,14 @@ export interface SourceContext {
   /** Product goals, when the observer records sessions (--semantic-db). */
   goals?: SemanticGoals
   recordedApplications?: () => string[]
+  flows?: FlowBoardQueries
 }
 
 /** A service that sent nothing for this long is shown as silent — the same threshold as the agents' card. */
 export const SILENT_AFTER_MS = 120_000
 
 export type BlockData =
+  | { kind: 'flow'; name: string; unit: 'ms' | 'ratio' | 'count'; value: number | null; days: number }
   | { kind: 'operation'; metric: Extract<Source, { kind: 'operation' }>['metric']; unit: 'ms' | 'ratio' | 'count'; value: number | null; previous: number | null; count: number }
   | { kind: 'operations'; rows: { service: string; operation: string; count: number; errorRate: number; p50Ms: number; p95Ms: number }[] }
   | { kind: 'errors'; rows: { service: string; operation: string; errors: number; errorRate: number | null; message: string; traceIds: string[] }[] }
@@ -35,7 +38,7 @@ export type BlockData =
   | { kind: 'note'; text: string }
   | { kind: 'goal'; goalId: string; name: string; metric: Extract<Source, { kind: 'goal' }>['metric']; unit: 'ratio' | 'count'; value: number | null; previous: number | null; visits: number; previousVisits: number }
   | { kind: 'funnel'; goalId: string; name: string; visits: number; steps: Omit<FunnelStep, 'droppedVisits'>[] }
-  | ({ kind: 'series' | 'trend' } & ChartData)
+  | ({ kind: 'series' | 'trend' | 'flow-trend' } & ChartData)
   | { kind: 'cohorts'; goalId: string; name: string; visits: number; cohorts: GoalTraces['cohorts']; byVersion: GoalTraces['byVersion'] }
   | { kind: 'goals'; rows: { goalId: string; name: string; conversion: number | null; previous: number | null; previousSessions: number; convertedSessions: number; sessions: number; reaches: number }[] }
 
@@ -55,6 +58,29 @@ const METRIC_FIELD = { p50: 'p50Ms', p95: 'p95Ms', p99: 'p99Ms', avg: 'avgMs', c
 export async function fetchSource(source: Source, ctx: SourceContext): Promise<BlockData> {
   const nowMs = ctx.now()
   switch (source.kind) {
+    case 'flow':
+    case 'flow-trend': {
+      const connected = ctx.flows?.sources().find(item => item.id === source.sourceId)
+      const workflow = connected?.workflows.find(item => item.id === source.workflowId)
+      if (!ctx.flows || !connected || !workflow) throw new BoardError(404, 'The monitored n8n workflow is unavailable.')
+      const days = source.days <= connected.historyDays ? source.days : connected.historyDays
+      const search = { source: source.sourceId, workflow: source.workflowId, days }
+      if (source.kind === 'flow-trend') {
+        const { series, fromMs, toMs } = ctx.flows.trend(search)
+        return {
+          kind: 'flow-trend', unit: 'count', fromMs, toMs, bucketMs: (toMs - fromMs) / series.length,
+          lines: [{ name: workflow.name, points: series.map(point => ({ t: point.startMs, v: point[source.metric] })) }],
+        }
+      }
+      const totals = ctx.flows.metrics(search)
+      const value = source.metric === 'p95' ? totals.p95Ms : source.metric === 'failureRate'
+        ? totals.completed ? totals.failures / totals.completed : null
+        : totals[source.metric]
+      return {
+        kind: 'flow', name: workflow.name, days, value,
+        unit: source.metric === 'p95' ? 'ms' : source.metric === 'failureRate' ? 'ratio' : 'count',
+      }
+    }
     case 'operation': {
       const windowMs = windowMinutes(source.window) * 60_000
       // The block names one operation: "GET /api/markets" must not bring "GET /api/markets/[slug]" into its number.
