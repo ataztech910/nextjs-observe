@@ -1,0 +1,126 @@
+import { request as httpRequest } from 'node:http'
+import { DatabaseSync } from 'node:sqlite'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { expect, it, vi } from 'vitest'
+import { OwnerAuthStore } from '../src/auth/owner-store.js'
+import { MemoryStorage } from '../src/collector/memory-storage.js'
+import { startCollector } from '../src/collector/server.js'
+import { demoSpans } from '../src/debug/demo.js'
+import { McpKeys } from '../src/mcp/keys.js'
+import { N8nSettings } from '../src/settings/n8n.js'
+
+const alpha = '00000000-0000-4000-8000-000000000001'
+const beta = '00000000-0000-4000-8000-000000000002'
+
+it('stores hashes, expires assistant keys and restricts key creation to monitored projects', () => {
+  const db = new DatabaseSync(':memory:')
+  let now = 1_000
+  const keys = new McpKeys(db, () => now)
+  try {
+    expect(() => keys.change({ action: 'create', label: 'Client', project: 'beta' }, new Set(['alpha']))).toThrow('Choose a monitored project.')
+    const token = keys.change({ action: 'create', label: 'Client', project: 'alpha' }, new Set(['alpha']))!
+    const entry = keys.list()[0]
+    expect(keys.authenticate('Bearer ' + token)).toBe('alpha')
+    expect(JSON.stringify(db.prepare('SELECT * FROM mcp_keys').get())).not.toContain(token)
+    expect(JSON.stringify(entry)).not.toContain(token)
+    now = entry.expiresAt
+    expect(keys.authenticate('Bearer ' + token)).toBeUndefined()
+    expect(keys.change({ action: 'revoke', id: entry.id }, new Set())).toBeUndefined()
+    expect(keys.list()).toEqual([])
+  } finally { db.close() }
+})
+
+it('interoperates with an SDK client and scopes every workflow read to the assistant project', async () => {
+  const ownerAuth = new OwnerAuthStore(':memory:')
+  const db = new DatabaseSync(':memory:')
+  const storage = new MemoryStorage()
+  const [span] = demoSpans(Date.now())
+  await storage.insertSpans([span])
+  const request = vi.fn<typeof fetch>(async input => {
+    const url = new URL(String(input))
+    if (url.pathname === '/api/v1/executions') return Response.json({ data: [], nextCursor: null })
+    return Response.json({
+      id: '9', workflowId: 'workflow', status: 'error', customData: { trace_id: span.traceId, secret: 'private metadata' },
+      data: { resultData: { runData: { 'Failed step': [{ executionStatus: 'error', redactedError: { type: 'NodeError' }, data: { payload: 'private message' } }] } } },
+    })
+  })
+  const n8n = new N8nSettings(db, request)
+  vi.spyOn(ownerAuth, 'n8nSettings').mockReturnValue(n8n)
+  const t = Date.now() - 3_000
+  for (const [id, project, name] of [[alpha, 'alpha', 'Alpha workflow'], [beta, 'beta', 'Private beta workflow']]) {
+    const url = 'https://' + project + '.example.test'
+    db.prepare(`INSERT INTO n8n_connections(id, project, url, apiKey, checkedAt, selection)
+      VALUES (?, ?, ?, 'n8n-private-key', ?, ?)`).run(id, project, url, t, JSON.stringify([{ id: 'workflow', name, active: true }]))
+    db.prepare(`INSERT INTO n8n_executions
+      (connectionId,url,id,workflowId,status,mode,occurredAt,startedAt,stoppedAt,checkedAt,pending)
+      VALUES (?, ?, '9', 'workflow', 'error', 'webhook', ?, ?, ?, ?, 0)`).run(id, url, t, t, t + 10, t)
+  }
+  const collector = await startCollector({ port: 0, ownerAuth, storage, uiDir: false })
+  const client = new Client({ name: 'scope-test', version: '1' })
+  try {
+    const base = collector.url
+    const anonymous = await fetch(base + '/mcp', { method: 'POST' })
+    expect(anonymous.status).toBe(401)
+    const signup = await fetch(base + '/api/auth/setup', {
+      method: 'POST', headers: { origin: base, 'content-type': 'application/json' },
+      body: JSON.stringify({ code: ownerAuth.setupCode, email: 'owner@example.test', password: 'Local password 42' }),
+    })
+    expect(signup.status).toBe(200)
+    const cookie = signup.headers.get('set-cookie')!.split(';')[0]
+    const headers = { origin: base, cookie, 'content-type': 'application/json' }
+    const change = (body: object) => fetch(base + '/api/settings/mcp', { method: 'POST', headers, body: JSON.stringify(body) })
+    expect((await change({ action: 'create', label: 'Private', project: 'missing' })).status).toBe(400)
+    const enrolled = await change({ action: 'create', label: 'Alpha client', project: 'alpha' })
+    expect(enrolled.status).toBe(200)
+    const { endpoint, token, keys } = await enrolled.json() as { endpoint: string; token: string; keys: { id: string }[] }
+    expect(endpoint).toBe(base + '/mcp')
+    expect(await (await fetch(base + '/api/settings/mcp', { headers })).text()).not.toContain(token)
+
+    const authorized = { Authorization: 'Bearer ' + token }
+    expect((await fetch(endpoint, { method: 'POST', headers: { ...authorized, Origin: 'https://other.example' } })).status).toBe(403)
+    expect((await fetch(base + '/api/flows/report', { headers: authorized })).status).toBe(401)
+    await client.connect(new StreamableHTTPClientTransport(new URL(endpoint), { requestInit: { headers: authorized } }))
+    const { tools } = await client.listTools()
+    expect(tools.map(tool => tool.name).sort()).toEqual(['check_connection', 'get_flow_run', 'list_failed_runs', 'list_flows'])
+    expect(tools.every(tool => tool.annotations?.readOnlyHint === true)).toBe(true)
+    const call = (name: string, args: Record<string, unknown> = {}) => client.callTool({ name, arguments: args })
+    const summary = await call('check_connection')
+    expect(summary.structuredContent).toMatchObject({ project: 'alpha', sources: [{ sourceId: alpha }] })
+    expect((await call('check_connection', { sourceId: beta })).isError).toBe(true)
+    const workflows = await call('list_flows')
+    expect(workflows.structuredContent).toMatchObject({ workflows: [{ name: 'Alpha workflow', sourceId: alpha }] })
+    expect(JSON.stringify(workflows)).not.toContain('Private beta')
+    const failures = await call('list_failed_runs')
+    expect(failures.structuredContent).toMatchObject({ runs: [{ sourceId: alpha, id: '9', url: base + '/flows/' + alpha + '/runs/9' }] })
+    expect((await call('list_failed_runs', { sourceId: beta })).structuredContent).toMatchObject({ runs: [] })
+    expect((await call('get_flow_run', { sourceId: beta, runId: '9' })).isError).toBe(true)
+    const run = await call('get_flow_run', { sourceId: alpha, runId: '9' })
+    expect(run.structuredContent).toMatchObject({
+      runId: '9', status: 'error', traceUrl: base + '/traces/' + span.traceId,
+      steps: [{ node: 'Failed step', errorType: 'NodeError' }],
+    })
+    expect(JSON.stringify(run)).not.toMatch(/n8n-private-key|private message|private metadata/)
+    expect((await change({ action: 'revoke', id: keys[0].id })).status).toBe(200)
+    expect((await fetch(endpoint, { method: 'POST', headers: authorized })).status).toBe(401)
+  } finally { await client.close(); await collector.close(); db.close(); ownerAuth.close() }
+})
+
+it('accepts a configured HTTPS endpoint only through the matching local reverse proxy request', async () => {
+  const ownerAuth = new OwnerAuthStore(':memory:')
+  const collector = await startCollector({
+    port: 0, ownerAuth, publicUrl: 'https://observer.example', apiKey: 'ingest-key', uiDir: false,
+  })
+  const post = (host: string, proto: string) => new Promise<number | undefined>((resolve, reject) => {
+    const req = httpRequest(collector.url + '/mcp', {
+      method: 'POST', headers: { Host: host, 'X-Forwarded-Proto': proto },
+    }, res => { res.resume(); resolve(res.statusCode) })
+    req.on('error', reject)
+    req.end()
+  })
+  try {
+    expect(await post('observer.example', 'http')).toBe(403)
+    expect(await post('other.example', 'https')).toBe(403)
+    expect(await post('observer.example', 'https')).toBe(401)
+  } finally { await collector.close(); ownerAuth.close() }
+})

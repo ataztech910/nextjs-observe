@@ -25,3 +25,26 @@ export type FlowReport = {
   series: { startMs: number; runs: number; failures: number }[]
 }
 export type FlowRunPage = { runs: FlowRun[]; nextCursor: string | null }
+
+export type FlowStepStatus = 'success' | 'error' | 'waiting' | 'running' | 'skipped' | 'no-data'
+export type FlowStep = {
+  node: string; attempt: number; status: FlowStepStatus; startMs: number | null; durationMs: number | null; errorType?: string
+}
+export type FlowGraphNode = { name: string; type?: string; position?: [number, number]; status: FlowStepStatus }
+export type FlowGraphEdge = { from: string; to: string; channel: string; output?: number; input?: number; observed: boolean }
+export type FlowRunDetail = {
+  run: FlowRun; n8nUrl: string;
+  graph: { kind: 'snapshot' | 'current' | 'recorded' | 'unavailable'; version?: string; nodes: FlowGraphNode[]; edges: FlowGraphEdge[] };
+  steps: FlowStep[]; note?: string; errorType?: string; traceId?: string;
+}
+
+export type N8nFailure = {
+  sourceId: string; url: string; project: string; workflowId: string; name: string;
+  runId: string; failedAt: number
+}
+
+export interface FlowBoardQueries {
+  sources(): FlowSource[]
+  metrics(search: FlowSearch): FlowStats
+  trend(search: FlowSearch): Pick<FlowReport, 'fromMs' | 'toMs' | 'series'>
+}

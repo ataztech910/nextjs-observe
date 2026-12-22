@@ -1,6 +1,7 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
+import type { N8nFailure } from '../settings/n8n-flow-types.js'
 import type { Anomaly } from '../debug/detector.js'
 import type { AlertCondition, AlertDelivery, AlertRuleInput, AlertSettingsView, AlertSource } from './types.js'
 import { AlertError, AlertRules, appName, cooled } from './rules.js'
@@ -158,6 +159,26 @@ export class TelegramAlerts {
     if (!rule) return this.send(event, origin, config, matched.length ? 'Alert rule is in cooldown.' : 'No active alert rule matched this event.')
     if (config.enabled) this.rules.fired(rule.id, now)
     return this.send(event, origin, config)
+  }
+
+  async flowFailure(failure: N8nFailure, origin: string): Promise<void> {
+    const config = this.read()
+    const matches = this.rules.entries().filter(rule => {
+      const match = rule.condition
+      return rule.enabled && match.kind === 'flow' && match.sourceId === failure.sourceId &&
+        (!match.workflowId || match.workflowId === failure.workflowId) && failure.failedAt >= rule.enabledAt
+    })
+    if (!matches.length) return
+    const id = createHash('sha256').update(JSON.stringify([failure.sourceId, failure.url, failure.runId])).digest('hex')
+    if (this.exists('flow', id)) return
+    const now = Date.now()
+    const rule = matches.find(candidate => cooled(candidate, now))
+    const link = `/flows/${encodeURIComponent(failure.sourceId)}/runs/${encodeURIComponent(failure.runId)}`
+    if (rule && config.enabled && config.botToken && config.chatId) this.rules.fired(rule.id, now)
+    await this.send({
+      id, source: 'flow', link, title: `Workflow failed · ${failure.name}`.slice(0, 160),
+      body: `${failure.project} · run #${failure.runId}`.slice(0, 2500), rule: (rule ?? matches[0]).name,
+    }, origin, config, rule ? undefined : 'Alert rule is in cooldown.')
   }
 
   evaluateGoals(origin: string, sample: (condition: GoalCondition, from: number, to: number) => GoalSample | undefined, now = Date.now()): void {

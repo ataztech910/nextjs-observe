@@ -251,6 +251,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const ownerHost = options.host ?? '127.0.0.1'
   const registration = options.registration
   const n8n = ownerAuth?.n8nSettings()
+  const mcpKeys = ownerAuth?.mcpKeys()
   const alerts = ownerAuth ? options.alerts ?? ownerAuth.telegramAlerts() : undefined
   if (registration && !ownerAuth) throw new Error('Free registration requires owner authentication.')
   const ownerOrigin = ownerAuth ? ownerTransport(ownerHost, options.publicUrl, options.apiKey) : undefined
@@ -268,7 +269,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const metricStorage = options.metricStorage === false ? undefined : options.metricStorage ?? new MemoryMetricStorage()
   const maxBodyBytes = options.maxBodyBytes ?? 10 * 1024 * 1024
   const boards = options.boards ?? new Boards(new MemoryBoardStore())
-  const sources = { storage, now: Date.now, checks: () => options.checks?.list() ?? [], checkOf: (traceId: string) => options.checks?.checkOf?.(traceId), goals: options.semantic?.goals, recordedApplications: () => options.semantic?.recordedApplications() ?? [] }
+  const sources = { storage, now: Date.now, checks: () => options.checks?.list() ?? [], checkOf: (traceId: string) => options.checks?.checkOf?.(traceId), goals: options.semantic?.goals, recordedApplications: () => options.semantic?.recordedApplications() ?? [], flows: n8n?.flows }
   // The builder pulls in the agent framework: loaded only when there is a model to run it.
   const createBuilder = options.boardModel || options.aiSettings ? (await import('../boards/builder.js')).createBoardBuilder : undefined
   const busyBoards = new Set<string>()
@@ -610,6 +611,38 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   async function route(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://collector')
     const q = url.searchParams
+    if (url.pathname === '/mcp') {
+      res.setHeader('Cache-Control', 'no-store')
+      if (!mcpKeys || !n8n) throw new HttpError(404, 'Observer MCP requires owner authentication')
+      if (registration?.required) throw new HttpError(403, 'activate this Observer installation')
+      const origin = ownerRequestOrigin(req)
+      const peer = req.socket.remoteAddress
+      const localPeer = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1'
+      if (!origin || new URL(origin).host !== req.headers.host?.toLowerCase() || !localPeer ||
+        (origin.startsWith('https://') && req.headers['x-forwarded-proto'] !== 'https') ||
+        (req.headers.origin && req.headers.origin !== origin)) {
+        throw new HttpError(403, 'use the local or configured HTTPS Observer origin')
+      }
+      const project = mcpKeys.authenticate(req.headers.authorization)
+      if (!project) {
+        res.setHeader('WWW-Authenticate', 'Bearer realm="observer-mcp"')
+        throw new HttpError(401, 'provide a valid Observer assistant key')
+      }
+      if (req.method !== 'POST') {
+        res.setHeader('Allow', 'POST')
+        throw new HttpError(405, 'method not allowed')
+      }
+      if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
+      const raw = await readBody(req, 32 * 1024)
+      let body: unknown
+      try { body = JSON.parse(raw.toString('utf8')) }
+      catch { return send(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }) }
+      const { handleObserverMcp } = await import('../mcp/server.js')
+      return handleObserverMcp(req, res, body, {
+        origin, project, n8n,
+        hasTrace: id => storage.getTrace(id).then(spans => spans.length > 0, () => false),
+      })
+    }
     if (req.method === 'OPTIONS' && !url.pathname.startsWith('/api/semantic/')) return void res.writeHead(204, CORS).end()
     if (req.method === 'POST' && url.pathname === '/v1/traces') return ingest(req, res, 'traces')
     if (req.method === 'POST' && url.pathname === '/v1/metrics') return ingest(req, res, 'metrics')
@@ -717,7 +750,14 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         return send(res, 200, alerts.changeRules(input, rule => {
           if (!rule.enabled) return
           if (rule.condition.kind === 'external' && !options.apiKey) throw new AlertError(400, 'Set an Observer ingest key to use external rules.')
-          if (rule.condition.kind === 'goal') {
+          if (rule.condition.kind === 'flow') {
+          const condition = rule.condition
+          const source = n8n?.flows.sources().find(item => item.id === condition.sourceId)
+          if (!source || (condition.workflowId && !source.workflows.some(workflow => workflow.id === condition.workflowId))) {
+            throw new AlertError(400, 'Choose a connected n8n source and monitored workflow.')
+          }
+        }
+        if (rule.condition.kind === 'goal') {
             if (!options.semantic) throw new AlertError(400, 'Enable semantic recording to use goal rules.')
             if (options.semantic.goals.get(rule.condition.goalId).archived) throw new AlertError(400, 'Choose an active goal.')
           }
@@ -728,11 +768,17 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       }
       throw new HttpError(405, 'method not allowed')
     }
-    if (url.pathname === '/api/flows/sources' || url.pathname === '/api/flows/report' || url.pathname === '/api/flows/runs') {
+    const flowRunRoute = /^\/api\/flows\/runs\/([^/]+)\/([^/]+)$/.exec(url.pathname)
+    if (url.pathname === '/api/flows/sources' || url.pathname === '/api/flows/report' || url.pathname === '/api/flows/runs' || flowRunRoute) {
       if (!ownerAuth || !n8n) throw new HttpError(404, 'Flows requires owner authentication')
       if (req.method !== 'GET') throw new HttpError(405, 'method not allowed')
       const origin = ownerRequestOrigin(req)
       if (!origin || (req.headers.origin && req.headers.origin !== origin)) throw new HttpError(403, 'expected same origin')
+      if (flowRunRoute) {
+        const { traceId, ...detail } = await n8n.flows.detail(flowRunRoute[1], flowRunRoute[2])
+        const found = traceId && await storage.getTrace(traceId).then(spans => spans.length > 0, () => false)
+        return send(res, 200, { ...detail, ...(found ? { traceId } : {}) })
+      }
       if (url.pathname.endsWith('/sources')) return send(res, 200, n8n.flows.sources())
       const filters = flowFilters(q)
       return send(res, 200, url.pathname.endsWith('/report') ? n8n.flows.report(filters) : n8n.flows.history(filters, q.get('cursor')))
@@ -740,6 +786,16 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (url.pathname.startsWith('/api/settings/')) {
       if (!ownerAuth) throw new HttpError(404, 'settings are unavailable')
       if (!ownerRequestOrigin(req) || (req.headers.origin && req.headers.origin !== ownerRequestOrigin(req))) throw new HttpError(403, 'expected same origin')
+      if (url.pathname === '/api/settings/mcp' && mcpKeys && n8n) {
+        const endpoint = new URL('/mcp', ownerRequestOrigin(req)).href
+        const view = () => ({ endpoint, keys: mcpKeys.list() })
+        if (req.method === 'GET') return send(res, 200, view())
+        if (req.method !== 'POST') throw new HttpError(405, 'method not allowed')
+        if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
+        const input = parseSemanticJson((await readBody(req, 4096)).toString('utf8'))
+        const token = mcpKeys.change(input, new Set(n8n.flows.sources().map(source => source.project)))
+        return send(res, 200, { ...view(), ...(token ? { token } : {}) })
+      }
       if (n8n && (url.pathname === '/api/settings/n8n' || url.pathname === '/api/settings/n8n/test')) {
         res.setHeader('Cache-Control', 'no-store')
         const test = url.pathname.endsWith('/test')
@@ -1118,7 +1174,8 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     server.once('error', reject)
     server.listen(options.port ?? 4318, options.host ?? '127.0.0.1', resolve)
   })
-  const stopN8n = n8n?.startSync()
+  const { port } = server.address() as AddressInfo
+  const stopN8n = n8n?.startSync(alerts ? failure => alerts.flowFailure(failure, alertOrigin()) : undefined)
   const detectorTimer = options.detector || options.checks?.anomalies ? setInterval(onAnomalies, options.detectorIntervalMs ?? 5000) : undefined
   const goalStore = options.semantic?.goals
   const goalTimer = alerts && goalStore ? setInterval(() => {
@@ -1149,7 +1206,6 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   detectorTimer?.unref()
   heartbeat.unref()
 
-  const { port } = server.address() as AddressInfo
   const host = options.host ?? '127.0.0.1'
 
   return {
@@ -1167,6 +1223,6 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         server.close((error) => (error ? reject(error) : resolve()))
         // Defensive: don't let any lingering client socket delay shutdown (a hang was seen once in e2e, cause not reproduced).
         server.closeAllConnections()
-      }).finally(async () => { await Promise.all([stopN8n?.(), alerts?.close()]) }),
+      }).finally(async () => { await stopN8n?.(); await alerts?.close() }),
   }
 }

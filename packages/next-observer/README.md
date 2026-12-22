@@ -583,6 +583,42 @@ period filter the run chart, workflow totals and **Run history**. Choose a workf
 open its history. The failure rate uses successful and failed runs, and p95 uses their
 recorded durations. Charts and history reflect the import period configured for each instance.
 
+Select a run ID in **Run history** to open its graph and step timeline. The graph highlights
+connections recorded by n8n. If the run's workflow snapshot is unavailable, the graph labels
+the current layout or shows recorded steps on their own. Select a step to see its attempts
+and timings. Observer requests redacted details and displays the error type when returned.
+Use **Open in n8n** to inspect error messages and execution data with your n8n account.
+
+**Investigate run** opens an editable draft with the execution and selected step. When n8n
+execution custom data includes a `traceId` or `trace_id` and that trace is retained in Observer,
+the run and draft also link to the trace. To build a board, ask the board chat for an n8n
+workflow by name and project, for example “Graph failures in Order intake over the last 7 days.”
+Board blocks use the portion of the requested period covered by that instance’s import window.
+
+To receive a Telegram notification, add an **n8n workflow failed** rule in **Alerts**, choose
+the n8n instance and optionally one monitored workflow, and enable the Telegram destination.
+After the initial history import, the rule matches newly observed failures that happened after
+activation. The message links to the run, and its status appears in **Delivery history**.
+
+### Connect an assistant to workflow monitoring
+
+In **Settings → Integrations → Connect an assistant**, choose a monitored project and
+create a read-only key. Copy the key from the creation screen. Keys expire after 30 days
+and can be revoked in the same section. Use a Streamable HTTP MCP client with the copied
+endpoint and an `Authorization: Bearer <key>` header.
+
+For Codex, expose the copied key as `OBSERVER_MCP_TOKEN` in the Codex environment and run:
+
+```bash
+codex mcp add observer --url http://127.0.0.1:4318/mcp --bearer-token-env-var OBSERVER_MCP_TOKEN
+```
+
+For a hosted Observer, use its configured HTTPS endpoint instead. The local HTTPS reverse
+proxy must preserve the public Host and send `X-Forwarded-Proto: https` to Observer.
+External clients use a manually configured bearer token. MCP limits reads to the chosen
+project and provides connection status, the workflow list, failed runs, and redacted run
+evidence with links back to Observer. Manage connections and keys in the owner UI.
+
 ## Telegram alerts
 
 Sign in as the Observer owner and open **Alerts**. Save the Telegram bot token and chat ID,

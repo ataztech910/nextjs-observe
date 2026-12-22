@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { McpSettingsPanel } from './mcp-settings'
 import { N8nSettingsPanel } from './n8n-settings'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/page-header'
@@ -34,7 +35,7 @@ export function SettingsPage() {
       </Button>)}
     </nav>
     {tab === 'ai' && (ai.data ? <AiForm initial={ai.data} /> : <p role="status">{ai.error ? 'AI settings require owner access.' : 'Loading AI settings…'}</p>)}
-    {tab === 'integrations' && <N8nSettingsPanel />}
+    {tab === 'integrations' && <><N8nSettingsPanel /><McpSettingsPanel /></>}
     {tab === 'database' && (database.data ? <DatabaseForm initial={database.data} /> : <p role="status">{database.error ? 'Telemetry database settings are unavailable for this installation.' : 'Loading database settings…'}</p>)}
   </div>
 }

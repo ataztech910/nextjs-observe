@@ -86,7 +86,10 @@ const chatRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/chat',
   // `ask`: a question to send right away — how the regression banner hands over to the agents.
-  validateSearch: (search: Record<string, unknown>): { ask?: string } => ({ ask: typeof search.ask === 'string' && search.ask.trim() ? search.ask.trim() : undefined }),
+  validateSearch: (search: Record<string, unknown>): { ask?: string; draft?: string } => ({
+    ask: typeof search.ask === 'string' && search.ask.trim() ? search.ask.trim() : undefined,
+    draft: typeof search.draft === 'string' && search.draft.trim() ? search.draft.trim().slice(0, 2000) : undefined,
+  }),
   component: ChatPage,
 })
 
@@ -171,16 +174,26 @@ const alertsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/alert
 const FlowsPage = lazyRouteComponent(() => import('@/pages/flows-page'), 'FlowsPage')
 const flowsRoute = createRoute({
   getParentRoute: () => rootRoute, path: '/flows', component: FlowsPage,
-  validateSearch: (search: Record<string, unknown>): FlowSearch => {
+  validateSearch: (search: Record<string, unknown>): FlowSearch & { view?: 'runs' } => {
     const days = Number(search.days)
     return {
       project: typeof search.project === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(search.project) ? search.project : undefined,
       source: typeof search.source === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(search.source) ? search.source : undefined,
       workflow: typeof search.workflow === 'string' && search.workflow.length <= 128 ? search.workflow || undefined : undefined,
       status: flowStatuses.find(status => status === search.status),
+      view: search.view === 'runs' ? 'runs' : undefined,
       days: days === 1 || days === 30 ? days : undefined,
     }
   },
+})
+
+const FlowRunPage = lazyRouteComponent(() => import('@/pages/flow-run-page'), 'FlowRunPage')
+const flowRunRoute = createRoute({
+  getParentRoute: () => rootRoute, path: '/flows/$sourceId/runs/$runId', component: FlowRunPage,
+  validateSearch: (search: Record<string, unknown>): { step?: string; attempt?: number } => ({
+    step: typeof search.step === 'string' && search.step.length <= 256 ? search.step || undefined : undefined,
+    attempt: typeof search.attempt === 'number' && Number.isSafeInteger(search.attempt) && search.attempt > 0 ? search.attempt : undefined,
+  }),
 })
 
 const SettingsPage = lazyRouteComponent(() => import('@/pages/settings-page'), 'SettingsPage')
@@ -191,7 +204,7 @@ const settingsRoute = createRoute({
   }),
 })
 
-export const router = createRouter({ routeTree: rootRoute.addChildren([indexRoute, performanceRoute, errorsRoute, checksRoute, tracesRoute, traceRoute, operationRoute, chatRoute, boardsRoute, boardRoute, goalsRoute, goalRoute, semanticRoute, tasksRoute, usageRoute, alertsRoute, flowsRoute, settingsRoute]) })
+export const router = createRouter({ routeTree: rootRoute.addChildren([indexRoute, performanceRoute, errorsRoute, checksRoute, tracesRoute, traceRoute, operationRoute, chatRoute, boardsRoute, boardRoute, goalsRoute, goalRoute, semanticRoute, tasksRoute, usageRoute, alertsRoute, flowsRoute, flowRunRoute, settingsRoute]) })
 
 declare module '@tanstack/react-router' {
   interface Register {

@@ -50,7 +50,7 @@ function FlowsDashboard({ sources }: { sources: FlowSource[] }) {
   const search = route.useSearch()
   const navigate = useNavigate({ from: '/flows' })
   const filtersKey = JSON.stringify(search)
-  const [section, setSection] = useState<'workflows' | 'runs'>('workflows')
+  const section = search.view ?? 'workflows'
   const [pages, setPages] = useState<{ filters: string; cursors: string[] }>()
   const cursors = pages?.filters === filtersKey ? pages.cursors : []
   const cursor = cursors.at(-1)
@@ -59,7 +59,7 @@ function FlowsDashboard({ sources }: { sources: FlowSource[] }) {
     queryKey: ['flow-runs', search, cursor], queryFn: () => api.flowRuns(search, cursor), enabled: section === 'runs',
     refetchInterval: cursor ? false : refresh, retry: false,
   })
-  const patch = (change: Partial<FlowSearch>) => {
+  const patch = (change: Partial<typeof search>) => {
     setPages(undefined)
     void navigate({ search: previous => ({ ...previous, ...change }), replace: true })
   }
@@ -133,12 +133,11 @@ function FlowsDashboard({ sources }: { sources: FlowSource[] }) {
 
     <section className="space-y-3">
       <div role="group" aria-label="Flow data view" className="flex flex-wrap gap-2">
-        <Button type="button" aria-pressed={section === 'workflows'} variant="outline" className={viewButton} onClick={() => setSection('workflows')}>Workflows</Button>
-        <Button type="button" aria-pressed={section === 'runs'} variant="outline" className={viewButton} onClick={() => setSection('runs')}>Run history</Button>
+        <Button type="button" aria-pressed={section === 'workflows'} variant="outline" className={viewButton} onClick={() => patch({ view: undefined })}>Workflows</Button>
+        <Button type="button" aria-pressed={section === 'runs'} variant="outline" className={viewButton} onClick={() => patch({ view: 'runs' })}>Run history</Button>
       </div>
       {section === 'workflows' && report.data && <WorkflowTable workflows={report.data.workflows} showRuns={workflow => {
-        patch({ project: workflow.project, source: workflow.sourceId, workflow: workflow.workflowId })
-        setSection('runs')
+        patch({ project: workflow.project, source: workflow.sourceId, workflow: workflow.workflowId, view: 'runs' })
       }} />}
       {section === 'runs' && <>
         {history.isPending && <p role="status" className="text-sm text-muted-foreground">Loading run history…</p>}
@@ -224,7 +223,9 @@ function HistoryTable({ runs }: { runs: FlowRun[] }) {
         <th key={text} scope="col" className="whitespace-nowrap px-4 py-2.5 font-medium">{text}</th>)}</tr></thead>
       <tbody>{runs.map(run => <tr key={JSON.stringify([run.sourceId, run.id])} className="border-t">
         <td className="px-4 py-3"><p className="font-medium">{run.name}</p><p className="text-xs text-muted-foreground">{run.project} · {run.sourceLabel}</p></td>
-        <td className="whitespace-nowrap px-4 py-3 font-mono">#{run.id}{run.retryOf && <p className="text-xs text-muted-foreground">Retry of #{run.retryOf}</p>}</td>
+        <td className="whitespace-nowrap px-4 py-3 font-mono"><Link
+          to="/flows/$sourceId/runs/$runId" params={{ sourceId: run.sourceId, runId: run.id }} search={{}}
+          aria-label={`Open run #${run.id} for ${run.name}`} className="font-medium text-signal hover:underline">#{run.id}</Link>{run.retryOf && <p className="text-xs text-muted-foreground">Retry of #{run.retryOf}</p>}</td>
         <td className={`whitespace-nowrap px-4 py-3 ${run.status === 'error' || run.status === 'crashed' ? 'text-destructive' : 'text-muted-foreground'}`}>{textStatus[run.status] ?? run.status}</td>
         <td className="px-4 py-3 capitalize text-muted-foreground">{run.mode}</td>
         <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">{dateTime(run.occurredAt)}</td>
