@@ -79,7 +79,7 @@ export function flowFilters(query: URLSearchParams): FlowSearch {
 export class N8nFlowReport {
   constructor(private readonly db: DatabaseSync, private readonly now = Date.now, private readonly request: typeof fetch = fetch) {}
 
-  detail(sourceId: string, encodedRunId: string) {
+  detail(sourceId: string, encodedRunId: string, project?: string) {
     let runId: string
     try { runId = decodeURIComponent(encodedRunId) }
     catch { throw new SettingsError(400, 'Invalid workflow run ID.') }
@@ -93,8 +93,8 @@ export class N8nFlowReport {
           THEN e.stoppedAt - e.startedAt END AS durationMs
       FROM n8n_executions e JOIN n8n_connections c ON c.id = e.connectionId AND c.url = e.url
       JOIN json_each(c.selection) w ON e.workflowId = json_extract(w.value, '$.id')
-      WHERE c.id = ? AND e.id = ?
-    `).get(sourceId, runId) as (Omit<FlowRun, 'sourceLabel'> & { url: string; apiKey: string }) | undefined
+      WHERE c.id = ? AND e.id = ? AND (? IS NULL OR c.project = ?)
+    `).get(sourceId, runId, project ?? null, project ?? null) as (Omit<FlowRun, 'sourceLabel'> & { url: string; apiKey: string }) | undefined
     if (!row) throw new SettingsError(404, 'This imported workflow run is unavailable.')
     const { url, apiKey, ...run } = row
     return n8nRunDetail(this.request, url, apiKey, { ...run, sourceLabel: label(url) })
