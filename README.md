@@ -26,6 +26,6 @@ Next.js app + next-observe ── 'use observe', @vercel/otel, browser OTel ─�
 | [`docs/PROD_DEMO.md`](docs/PROD_DEMO.md) | block 5: observer on a server + the shop on Vercel (instructor runbook, Russian) |
 | [`docs/SPRINTS.md`](docs/SPRINTS.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | the original long-term plan (partly superseded by the log) |
 | [`spikes/adk-kitana`](spikes/adk-kitana) | ADK + Kitana experiments behind the workshop's agent cases |
-| [`CLAUDE.md`](CLAUDE.md) | working rules for AI-assisted development in this repo |
+| [`AGENTS.md`](AGENTS.md) | rules for AI assistants: every change follows an approved task spec in [`docs/tasks/`](docs/tasks); vague requests get questions, not rewrites |
 
 The workshop app (*Porto Shop*, three planted bugs for the agents to find) lives in a separate repository.
