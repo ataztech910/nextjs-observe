@@ -79,7 +79,7 @@ export function flowFilters(query: URLSearchParams): FlowSearch {
 export class N8nFlowReport {
   constructor(private readonly db: DatabaseSync, private readonly now = Date.now, private readonly request: typeof fetch = fetch) {}
 
-  detail(sourceId: string, encodedRunId: string) {
+  detail(sourceId: string, encodedRunId: string, project?: string) {
     let runId: string
     try { runId = decodeURIComponent(encodedRunId) }
     catch { throw new SettingsError(400, 'Invalid workflow run ID.') }
@@ -93,8 +93,8 @@ export class N8nFlowReport {
           THEN e.stoppedAt - e.startedAt END AS durationMs
       FROM n8n_executions e JOIN n8n_connections c ON c.id = e.connectionId AND c.url = e.url
       JOIN json_each(c.selection) w ON e.workflowId = json_extract(w.value, '$.id')
-      WHERE c.id = ? AND e.id = ?
-    `).get(sourceId, runId) as (Omit<FlowRun, 'sourceLabel'> & { url: string; apiKey: string }) | undefined
+      WHERE c.id = ? AND e.id = ? AND (? IS NULL OR c.project = ?)
+    `).get(sourceId, runId, project ?? null, project ?? null) as (Omit<FlowRun, 'sourceLabel'> & { url: string; apiKey: string }) | undefined
     if (!row) throw new SettingsError(404, 'This imported workflow run is unavailable.')
     const { url, apiKey, ...run } = row
     return n8nRunDetail(this.request, url, apiKey, { ...run, sourceLabel: label(url) })
@@ -109,13 +109,7 @@ export class N8nFlowReport {
   report(search: FlowSearch): FlowReport {
     const now = this.now()
     const { days, from, data, params } = select(search, now)
-    const total = this.db.prepare(`${data}, latency AS (
-      SELECT durationMs, row_number() OVER (ORDER BY durationMs) AS rank, count(*) OVER () AS measured
-      FROM matched WHERE durationMs IS NOT NULL
-    )
-    SELECT ${totals},
-      (SELECT durationMs FROM latency WHERE rank = (95 * measured + 99) / 100) AS p95Ms
-    FROM matched`).get(...params) as FlowStats
+    const total = this.stats({ days, from, data, params })
 
     const rows = this.db.prepare(`${data}, grouped AS (
       SELECT connectionId, workflowId, ${totals} FROM matched GROUP BY connectionId, workflowId
@@ -134,6 +128,23 @@ export class N8nFlowReport {
     ORDER BY g.lastRunMs DESC, m.name COLLATE NOCASE, m.sourceId, m.workflowId`).all(...params) as
       (Omit<FlowSummary, 'sourceLabel' | 'active'> & { url: string; active: number })[]
 
+    return {
+      fromMs: from, toMs: now, total, series: this.series({ days, from, data, params }),
+      workflows: rows.map(({ url, active, ...row }) => ({ ...row, sourceLabel: label(url), active: Boolean(active) })),
+    }
+  }
+
+  private stats({ data, params }: ReturnType<typeof select>): FlowStats {
+    return this.db.prepare(`${data}, latency AS (
+      SELECT durationMs, row_number() OVER (ORDER BY durationMs) AS rank, count(*) OVER () AS measured
+      FROM matched WHERE durationMs IS NOT NULL
+    )
+    SELECT ${totals},
+      (SELECT durationMs FROM latency WHERE rank = (95 * measured + 99) / 100) AS p95Ms
+    FROM matched`).get(...params) as FlowStats
+  }
+
+  private series({ days, from, data, params }: ReturnType<typeof select>): FlowReport['series'] {
     const count = days === 1 ? 24 : days
     const width = days * day / count
     const buckets = this.db.prepare(`${data}
@@ -142,10 +153,17 @@ export class N8nFlowReport {
     `).all(...params, count - 1, from, width) as { bucket: number; runs: number; failures: number }[]
     const series = Array.from({ length: count }, (_, index) => ({ startMs: from + index * width, runs: 0, failures: 0 }))
     for (const { bucket, runs, failures } of buckets) Object.assign(series[bucket], { runs, failures })
-    return {
-      fromMs: from, toMs: now, total, series,
-      workflows: rows.map(({ url, active, ...row }) => ({ ...row, sourceLabel: label(url), active: Boolean(active) })),
-    }
+    return series
+  }
+
+  metrics(search: FlowSearch) {
+    return this.stats(select(search, this.now()))
+  }
+
+  trend(search: FlowSearch) {
+    const toMs = this.now()
+    const scope = select(search, toMs)
+    return { fromMs: scope.from, toMs, series: this.series(scope) }
   }
 
   history(search: FlowSearch, rawCursor: string | null): FlowRunPage {

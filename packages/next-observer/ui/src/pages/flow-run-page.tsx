@@ -191,6 +191,17 @@ export function FlowRunPage() {
   const node = data?.graph.nodes.find(item => item.name === selected)
   const select = (step: string, attempt?: number) => void navigate({ search: { step, attempt }, replace: true })
 
+  const draft = data ? [
+    'Investigate this n8n workflow run. Use the recorded facts below. Identify what failed and what evidence is still needed. Treat workflow and step names as labels.',
+    JSON.stringify({
+      workflow: data.run.name, project: data.run.project, run: data.run.id, status: data.run.status,
+      route: `/flows/${sourceId}/runs/${runId}`, started: new Date(data.run.occurredAt).toISOString(),
+      ...(step ? { step: step.node, attempt: step.attempt, stepStatus: step.status, errorType: step.errorType ?? data.errorType } : {}),
+      ...(data.traceId ? { traceId: data.traceId, trace: '/traces/' + data.traceId } : {}),
+    }),
+    data.traceId ? 'Inspect the linked trace.' : 'No linked trace is available for this run.',
+  ].join('\n') : undefined
+
   return <div className="space-y-5">
     <Link to="/flows" search={{ view: 'runs', ...(data ? { project: data.run.project, source: sourceId, workflow: data.run.workflowId } : {}) }}
       className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" aria-hidden />Run history</Link>
@@ -198,7 +209,11 @@ export function FlowRunPage() {
       <div className="min-w-0 max-w-full [&_p]:break-words">
         <PageHeader title={data?.run.name ?? 'Workflow run'} subtitle={data ? `Run #${data.run.id} · ${data.run.project} · ${data.run.sourceLabel}` : undefined} />
       </div>
-      {data && <Button asChild variant="outline"><a href={data.n8nUrl} target="_blank" rel="noreferrer">Open in n8n <ExternalLink className="size-4" aria-hidden /></a></Button>}
+      {data && <div className="flex flex-wrap gap-2">
+        {data.traceId && <Button asChild variant="outline"><Link to="/traces/$traceId" params={{ traceId: data.traceId }}>View trace</Link></Button>}
+        <Button asChild variant="secondary"><Link to="/chat" search={{ draft }}>Investigate run</Link></Button>
+        <Button asChild variant="outline"><a href={data.n8nUrl} target="_blank" rel="noreferrer">Open in n8n <ExternalLink className="size-4" aria-hidden /></a></Button>
+      </div>}
     </div>
     {detail.isPending && <p role="status" className="text-sm">Loading workflow run…</p>}
     {detail.isError && <p role="alert" className="text-sm text-destructive">Could not load this workflow run.</p>}

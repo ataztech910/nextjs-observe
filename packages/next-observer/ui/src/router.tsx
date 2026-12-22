@@ -86,7 +86,10 @@ const chatRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/chat',
   // `ask`: a question to send right away — how the regression banner hands over to the agents.
-  validateSearch: (search: Record<string, unknown>): { ask?: string } => ({ ask: typeof search.ask === 'string' && search.ask.trim() ? search.ask.trim() : undefined }),
+  validateSearch: (search: Record<string, unknown>): { ask?: string; draft?: string } => ({
+    ask: typeof search.ask === 'string' && search.ask.trim() ? search.ask.trim() : undefined,
+    draft: typeof search.draft === 'string' && search.draft.trim() ? search.draft.trim().slice(0, 2000) : undefined,
+  }),
   component: ChatPage,
 })
 

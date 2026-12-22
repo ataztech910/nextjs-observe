@@ -21,9 +21,12 @@ export function refreshMs(window: WindowKey | undefined): number {
 
 const name = z.string().trim().min(1).max(200)
 const service = name.optional()
+const flowTarget = { sourceId: z.uuid(), workflowId: z.string().min(1).max(128), days: z.union([z.literal(1), z.literal(7), z.literal(30)]).default(7) }
 const limit = z.number().int().min(1).max(50).default(10)
 
 export const sourceSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('flow'), ...flowTarget, metric: z.enum(['runs', 'failures', 'failureRate', 'p95']) }),
+  z.strictObject({ kind: z.literal('flow-trend'), ...flowTarget, metric: z.enum(['runs', 'failures']) }),
   z.strictObject({ kind: z.literal('operation'), service, operation: name, window: windowKey, metric: z.enum(['p50', 'p95', 'p99', 'avg', 'count', 'errorRate']) }),
   z.strictObject({ kind: z.literal('operations'), service, window: windowKey, sort: z.enum(['p95', 'errorRate', 'count']).default('p95'), limit }),
   z.strictObject({ kind: z.literal('errors'), service, operation: name.optional(), window: windowKey, limit }),
@@ -46,11 +49,18 @@ export const sourceSchema = z.discriminatedUnion('kind', [
 export type Source = z.infer<typeof sourceSchema>
 export type SourceKind = Source['kind']
 
+export function sourceRefreshMs(source: Source): number {
+  if (source.kind === 'flow' || source.kind === 'flow-trend') return refreshMs(source.days === 1 ? '24h' : '7d')
+  return refreshMs('window' in source ? source.window : undefined)
+}
+
 export const VIEWS = ['stat', 'table', 'list', 'status', 'text', 'funnel', 'line', 'bar'] as const
 export type View = (typeof VIEWS)[number]
 
 /** Which views can show which source; the first one is the default. */
 export const SOURCE_VIEWS: Record<SourceKind, readonly View[]> = {
+  flow: ['stat'],
+  'flow-trend': ['line', 'bar'],
   operation: ['stat'],
   operations: ['table', 'list'],
   errors: ['list', 'table'],
