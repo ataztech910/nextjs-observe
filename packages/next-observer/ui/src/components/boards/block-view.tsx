@@ -61,6 +61,11 @@ export function BlockView({ board, block, onRemove, editorHandle }: { board: Boa
 function BlockBody({ block, data, size, accentText }: { block: Block; data: BlockData; size: ReturnType<typeof effectiveSize>; accentText?: string }) {
   const small = textSize(size)
   switch (data.kind) {
+    case 'flow':
+      return <div className="flex h-full flex-col justify-center">
+        <p className={cn('font-semibold tabular-nums tracking-tight', statSize(size), accentText)} data-testid="block-stat">{formatValue(data.unit, data.value)}</p>
+        <p className="mt-1 truncate text-xs text-muted-foreground" title={data.name}>{data.name} · last {data.days === 1 ? '24h' : `${data.days}d`}</p>
+      </div>
     case 'operation': {
       const change = delta(data)
       const window = 'window' in block.source ? block.source.window : ''
@@ -94,6 +99,7 @@ function BlockBody({ block, data, size, accentText }: { block: Block; data: Bloc
       return <FunnelView steps={data.steps} visits={data.visits} compact />
     case 'series':
     case 'trend':
+    case 'flow-trend':
       return <ChartView data={data} bars={block.view === 'bar'} />
     case 'cohorts': {
       if (data.visits > 0 && data.cohorts.every((c) => c.cohort === 'unknown' || c.sessions === 0)) return <p className="text-sm text-muted-foreground">These visits have no trace data: their checkpoints carry no trace ids.</p>

@@ -25,7 +25,12 @@ export function N8nSettingsPanel() {
     {saved && <p role="status" className="text-sm text-signal">n8n connection saved.</p>}
     {editing !== null && <ConnectionForm key={editing === 'new' ? 'new' : editing.id}
       initial={editing === 'new' ? undefined : editing} cancel={() => setEditing(null)}
-      saved={() => { setEditing(null); setSaved(true); void cache.invalidateQueries({ queryKey: key }) }} />}
+      saved={() => {
+        setEditing(null)
+        setSaved(true)
+        void cache.invalidateQueries({ queryKey: key })
+        void cache.invalidateQueries({ predicate: query => String(query.queryKey[0]).startsWith('flow-') })
+      }} />}
     {connections.data?.length === 0 && editing === null && <p className="text-sm text-muted-foreground">No n8n instances connected.</p>}
     {connections.data?.map(connection => <article key={connection.id} className="grid gap-3 rounded-lg border p-4 sm:grid-cols-[1fr_auto]">
       <div className="min-w-0 space-y-1">

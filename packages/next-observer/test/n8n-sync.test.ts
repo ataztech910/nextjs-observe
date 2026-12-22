@@ -90,6 +90,31 @@ describe('n8n execution synchronization', () => {
       .toEqual([{ id: '5', status: 'error', pending: 0, retryOf: '4' }])
   })
 
+  it('queues a newly failed run after the baseline and retries a failed dispatch without duplicating sync events', async () => {
+    const f = await fixture()
+    const historical = run('1', 60_000, 'error')
+    const newFailure = run('2', 0, 'error')
+    const send = vi.fn(async () => {})
+    f.route(async input => Response.json({
+      data: new URL(String(input)).searchParams.has('status') ? [] : [historical], nextCursor: null,
+    }))
+    await f.sync().runOnce(undefined, send)
+    expect(send).not.toHaveBeenCalled()
+    f.advance(31_000)
+    f.route(async input => Response.json({
+      data: new URL(String(input)).searchParams.has('status') ? [] : [newFailure, historical], nextCursor: null,
+    }))
+    send.mockRejectedValueOnce(new Error('temporary delivery state failure'))
+    await f.sync().runOnce(undefined, send)
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ runId: '2', project: 'demo' }))
+    const restarted = f.sync()
+    await restarted.runOnce(undefined, send)
+    expect(send).toHaveBeenCalledTimes(2)
+    f.advance(31_000)
+    await restarted.runOnce(undefined, send)
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps the cursor after an upstream failure and resumes it on retry', async () => {
     const f = await fixture()
     f.route(async input => {

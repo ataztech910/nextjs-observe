@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { SettingsError } from './ai.js'
 import { readN8n } from './n8n-http.js'
+import type { N8nFailure } from './n8n-flow-types.js'
 import type { N8nHistoryDays, N8nSyncStatus } from './n8n-types.js'
 
 const day = 86_400_000
@@ -18,6 +19,7 @@ const execution = z.object({
 const executionPage = z.object({
   data: z.array(execution).max(100), nextCursor: z.string().max(4096).nullable(),
 })
+const failed = new Set(['error', 'crashed'])
 const pending = new Set(['new', 'running', 'waiting', 'unknown'])
 
 type ExecutionFields = z.output<typeof execution>
@@ -56,6 +58,10 @@ export class N8nSync {
       );
       CREATE INDEX IF NOT EXISTS n8n_execution_workflow ON n8n_executions (connectionId, url, workflowId, occurredAt);
       CREATE INDEX IF NOT EXISTS n8n_execution_retention ON n8n_executions (occurredAt);
+      CREATE TABLE IF NOT EXISTS n8n_failure_events (
+        sourceId TEXT NOT NULL, url TEXT NOT NULL, workflowId TEXT NOT NULL, runId TEXT NOT NULL, failedAt INTEGER NOT NULL,
+        PRIMARY KEY (sourceId, url, runId)
+      );
       CREATE TABLE IF NOT EXISTS n8n_sync_progress (
         connectionId TEXT NOT NULL, url TEXT NOT NULL, workflowId TEXT NOT NULL,
         historyDays INTEGER NOT NULL, cursor TEXT, cutoff INTEGER, lastSyncedAt INTEGER,
@@ -81,10 +87,10 @@ export class N8nSync {
     return { workflows, ready, executions, lastSyncedAt: ready === workflows ? lastSyncedAt : null, error }
   }
 
-  start() {
+  start(onFailure?: (event: N8nFailure) => Promise<void>) {
     const stop = new AbortController()
     const tick = () => {
-      void this.runOnce(stop.signal).catch(error => console.error('[next-observer n8n sync]', error))
+      void this.runOnce(stop.signal, onFailure).catch(error => console.error('[next-observer n8n sync]', error))
     }
     const timer = setInterval(tick, 5_000)
     timer.unref()
@@ -96,15 +102,16 @@ export class N8nSync {
     }
   }
 
-  runOnce(signal = new AbortController().signal): Promise<void> {
-    this.work ??= this.run(signal).finally(() => { this.work = undefined })
+  runOnce(signal = new AbortController().signal, onFailure?: (event: N8nFailure) => Promise<void>): Promise<void> {
+    this.work ??= this.run(signal, onFailure).finally(() => { this.work = undefined })
     return this.work
   }
 
-  private async run(signal: AbortSignal) {
+  private async run(signal: AbortSignal, onFailure?: (event: N8nFailure) => Promise<void>) {
     const now = this.now()
     if (this.lastPrune === undefined || now - this.lastPrune >= day) {
       this.db.prepare('DELETE FROM n8n_executions WHERE occurredAt < ?').run(now - 30 * day)
+      this.db.prepare('DELETE FROM n8n_failure_events WHERE failedAt < ?').run(now - day)
       this.lastPrune = now
     }
     const jobs = this.db.prepare(`
@@ -125,6 +132,21 @@ export class N8nSync {
         })
       }
     }
+    if (!signal.aborted && onFailure) await this.deliverFailures(onFailure)
+  }
+
+  private async deliverFailures(send: (event: N8nFailure) => Promise<void>) {
+    const events = this.db.prepare(`
+      SELECT e.*, c.project, json_extract(w.value, '$.name') AS name
+      FROM n8n_failure_events e JOIN n8n_connections c ON c.id = e.sourceId AND c.url = e.url
+      JOIN json_each(c.selection) w ON e.workflowId = json_extract(w.value, '$.id')
+      WHERE e.failedAt >= ? ORDER BY e.failedAt LIMIT 4
+    `).all(this.now() - day) as N8nFailure[]
+    await Promise.allSettled(events.map(async event => {
+      await send(event)
+      this.db.prepare('DELETE FROM n8n_failure_events WHERE sourceId = ? AND url = ? AND runId = ?')
+        .run(event.sourceId, event.url, event.runId)
+    }))
   }
 
   private commit(job: Job, write: () => void) {
@@ -216,6 +238,14 @@ export class N8nSync {
   }
 
   private upsert(job: Job, run: Execution, checkedAt: number) {
+    if (job.lastSyncedAt !== null && failed.has(run.status)) {
+      this.db.prepare(`
+        INSERT INTO n8n_failure_events (sourceId, url, workflowId, runId, failedAt)
+        SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (
+          SELECT 1 FROM n8n_executions WHERE connectionId = ? AND url = ? AND id = ? AND status IN ('error', 'crashed')
+        ) ON CONFLICT DO NOTHING
+      `).run(job.id, job.url, job.workflowId, run.id, run.stoppedAt ?? run.occurredAt, job.id, job.url, run.id)
+    }
     this.db.prepare(`
       INSERT INTO n8n_executions (connectionId, url, id, workflowId, status, mode, occurredAt, startedAt,
         stoppedAt, waitTill, retryOf, checkedAt, pending, unavailable)
