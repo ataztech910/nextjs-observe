@@ -251,6 +251,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const ownerHost = options.host ?? '127.0.0.1'
   const registration = options.registration
   const n8n = ownerAuth?.n8nSettings()
+  const mqtt = ownerAuth?.mqttSettings()
   const mcpKeys = ownerAuth?.mcpKeys()
   const alerts = ownerAuth ? options.alerts ?? ownerAuth.telegramAlerts() : undefined
   if (registration && !ownerAuth) throw new Error('Free registration requires owner authentication.')
@@ -804,6 +805,15 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
         const input = parseSemanticJson((await readBody(req, 256 * 1024)).toString('utf8'))
         return send(res, 200, test ? await n8n.test(input) : await n8n.save(input))
+      }
+      if (mqtt && (url.pathname === '/api/settings/mqtt' || url.pathname === '/api/settings/mqtt/test')) {
+        res.setHeader('Cache-Control', 'no-store')
+        const test = url.pathname.endsWith('/test')
+        if (!test && req.method === 'GET') return send(res, 200, mqtt.list())
+        if (req.method !== 'POST') throw new HttpError(405, 'method not allowed')
+        if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
+        const input = parseSemanticJson((await readBody(req, 64 * 1024)).toString('utf8'))
+        return send(res, 200, test ? await mqtt.test(input) : await mqtt.save(input))
       }
       if (!options.aiSettings) throw new HttpError(404, 'settings are unavailable')
       if (url.pathname === '/api/settings/usage' && req.method === 'GET') {

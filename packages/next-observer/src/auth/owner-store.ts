@@ -2,6 +2,7 @@ import { McpKeys } from '../mcp/keys.js'
 import { TelegramAlerts } from '../alerts/telegram.js'
 import { TelemetrySettings } from '../settings/telemetry.js'
 import { N8nSettings } from '../settings/n8n.js'
+import { MqttSettings } from '../settings/mqtt.js'
 import { AiSettings } from '../settings/ai.js'
 import type { Env } from '../agents/model.js'
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
@@ -57,6 +58,8 @@ export class OwnerAuthStore {
   mcpKeys() { return new McpKeys(this.db, this.now) }
 
   n8nSettings() { return new N8nSettings(this.db) }
+
+  mqttSettings() { return new MqttSettings(this.db) }
 
   aiSettings(env: Env): AiSettings { return new AiSettings(this.db, env) }
 
