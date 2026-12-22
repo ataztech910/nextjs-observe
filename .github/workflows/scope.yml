@@ -1,0 +1,39 @@
+name: scope
+
+# Every PR stays inside its approved task spec (docs/tasks/<branch>.md): listed files only, within its line budget.
+# The checker runs from the base branch, so a PR cannot loosen the check that judges it.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .scope-base
+          sparse-checkout: scripts/scope
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check the change against its task spec
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BRANCH: ${{ github.head_ref }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          checker=.scope-base/scripts/scope/check-pr.mjs
+          # The very first PR brings the checker; until it is merged there is none on the base branch.
+          [ -f "$checker" ] || checker=scripts/scope/check-pr.mjs
+          node "$checker"
