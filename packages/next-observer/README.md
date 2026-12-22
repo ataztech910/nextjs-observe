@@ -616,8 +616,32 @@ codex mcp add observer --url http://127.0.0.1:4318/mcp --bearer-token-env-var OB
 For a hosted Observer, use its configured HTTPS endpoint instead. The local HTTPS reverse
 proxy must preserve the public Host and send `X-Forwarded-Proto: https` to Observer.
 External clients use a manually configured bearer token. MCP limits reads to the chosen
-project and provides connection status, the workflow list, failed runs, and redacted run
-evidence with links back to Observer. Manage connections and keys in the owner UI.
+project and provides connection status, the workflow list, failed runs, runs by status, and
+redacted run evidence with links back to Observer. Manage connections and keys in the owner UI.
+
+For Claude Code:
+
+```bash
+claude mcp add --transport http observer http://127.0.0.1:4318/mcp --header "Authorization: Bearer $OBSERVER_MCP_TOKEN"
+```
+
+### Assistant skills
+
+The package ships two [Agent Skills](https://agentskills.io) in `skills/` that tell an
+assistant how to use these tools:
+
+- **connect-flow-monitoring** walks the owner through connecting n8n in Settings, checks the
+  first import and explains how to get a first control run.
+- **investigate-failed-flow** finds a failed run, opens the failed step, compares it with the
+  last successful run and answers with links to the runs, the step and the linked trace.
+
+Copy both folders into the assistant's skills folder, for example `~/.claude/skills/` for
+Claude Code or `~/.codex/skills/` for Codex:
+
+```bash
+npm pack next-observer && tar -xzf next-observer-*.tgz package/skills
+cp -R package/skills/* ~/.claude/skills/
+```
 
 ## Telegram alerts
 

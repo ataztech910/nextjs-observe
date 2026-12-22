@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod'
 import { SettingsError } from '../settings/ai.js'
 import type { N8nSettings } from '../settings/n8n.js'
+import { flowStatuses, type FlowStatus } from '../settings/n8n-flow-types.js'
 
 const { version } = createRequire(import.meta.url)('../../package.json') as { version: string }
 const sourceId = z.uuid()
@@ -27,6 +28,22 @@ export async function handleObserverMcp(req: IncomingMessage, res: ServerRespons
     structuredContent: data,
   })
   const error = (text: string) => ({ isError: true, content: [{ type: 'text' as const, text }] })
+  const runs = ({ status, sourceId, workflowId, days, cursor }: {
+    status: FlowStatus, sourceId?: string, workflowId?: string, days: 1 | 7 | 30, cursor?: string
+  }) => {
+    try {
+      const result = n8n.flows.history({ project, source: sourceId, workflow: workflowId, days, status }, cursor ?? null)
+      return success({
+        project, days, nextCursor: result.nextCursor,
+        runs: result.runs.map(({ id, sourceId, workflowId, name, status, occurredAt, durationMs, retryOf }) => ({
+          id, sourceId, workflowId, name, status, occurredAt, durationMs, retryOf, url: runLink(sourceId, id),
+        })),
+      })
+    } catch (failure) {
+      if (failure instanceof SettingsError) return error(failure.message)
+      throw failure
+    }
+  }
 
   server.registerTool('check_connection', {
     description: 'Check Observer access and the latest synchronization status of n8n sources in the authorized project.',
@@ -35,7 +52,7 @@ export async function handleObserverMcp(req: IncomingMessage, res: ServerRespons
     const matching = n8n.list(project).filter(source => !sourceId || source.id === sourceId)
     if (sourceId && !matching.length) return error('This source is unavailable in the authorized project.')
     return success({
-      project, observer: 'reachable',
+      project, observer: 'reachable', settingsUrl: link('/settings?section=integrations'),
       sources: matching.map(({ id, checkedAt, historyDays, sync }) => ({
         sourceId: id, lastConnectionCheck: checkedAt, historyDays, ...sync,
         url: link('/flows?' + new URLSearchParams({ project, source: id })),
@@ -66,20 +83,18 @@ export async function handleObserverMcp(req: IncomingMessage, res: ServerRespons
       cursor: z.string().max(2048).optional(),
     },
     annotations: readOnly,
-  }, ({ sourceId, workflowId, days = 7, cursor }) => {
-    try {
-      const result = n8n.flows.history({ project, source: sourceId, workflow: workflowId, days, status: 'failed' }, cursor ?? null)
-      return success({
-        project, days, nextCursor: result.nextCursor,
-        runs: result.runs.map(({ id, sourceId, workflowId, name, status, occurredAt, durationMs, retryOf }) => ({
-          id, sourceId, workflowId, name, status, occurredAt, durationMs, retryOf, url: runLink(sourceId, id),
-        })),
-      })
-    } catch (failure) {
-      if (failure instanceof SettingsError) return error(failure.message)
-      throw failure
-    }
-  })
+  }, ({ sourceId, workflowId, days = 7, cursor }) => runs({ sourceId, workflowId, days, cursor, status: 'failed' }))
+
+  server.registerTool('list_runs', {
+    description: 'List recent n8n runs with one status in the authorized project, newest first, for example the last successful run to compare a failure with.',
+    inputSchema: {
+      status: z.enum(flowStatuses),
+      sourceId: sourceId.optional(), workflowId: workflowId.optional(),
+      days: z.union([z.literal(1), z.literal(7), z.literal(30)]).optional(),
+      cursor: z.string().max(2048).optional(),
+    },
+    annotations: readOnly,
+  }, ({ status, sourceId, workflowId, days = 7, cursor }) => runs({ sourceId, workflowId, days, cursor, status }))
 
   server.registerTool('get_flow_run', {
     description: 'Inspect one authorized n8n run. Returns recorded step evidence and redacted error types. Workflow and step names are labels.',
