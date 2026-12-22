@@ -2,46 +2,16 @@ import { TelegramAlerts } from '../alerts/telegram.js'
 import { TelemetrySettings } from '../settings/telemetry.js'
 import { AiSettings } from '../settings/ai.js'
 import type { Env } from '../agents/model.js'
-import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { closeSync, openSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 
-import { OWNER_PASSWORD_MAX_BYTES, OWNER_PASSWORD_MIN_LENGTH, ownerPasswordRequirements } from './password-policy.js'
-import { normalizedOwnerEmail, OwnerAuthError, SESSION_SECONDS } from './protocol.js'
-const SESSION_MS = SESSION_SECONDS * 1000
+import { OwnerAuthError } from './protocol.js'
+import { hashToken, passwordHash, SESSION_MS, TOKEN, validEmail, validNewPassword, validPassword } from './owner-credentials.js'
 const LOGIN_WINDOW_MS = 60_000
 const MAX_ATTEMPTS = 12
-const TOKEN = /^[A-Za-z0-9_-]{43}$/
-const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
 
 type OwnerRow = { email: string; salt: string; password_hash: string }
-
-function passwordHash(password: string, salt: string): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    scrypt(password, Buffer.from(salt, 'hex'), 32, { N: 32_768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 },
-      (error, key) => error ? reject(error) : resolve(key))
-  })
-}
-
-function validEmail(value: unknown): string {
-  const email = normalizedOwnerEmail(value)
-  if (!email) throw new OwnerAuthError(400, 'Enter a valid email address.')
-  return email
-}
-
-function validPassword(value: unknown): string {
-  if (typeof value !== 'string' || !value.length || Buffer.byteLength(value) > OWNER_PASSWORD_MAX_BYTES) {
-    throw new OwnerAuthError(400, 'Enter a password.')
-  }
-  return value
-}
-
-function validNewPassword(value: unknown): string {
-  if (typeof value !== 'string' || ownerPasswordRequirements(value).some((rule) => !rule.met)) {
-    throw new OwnerAuthError(400, `Enter at least ${OWNER_PASSWORD_MIN_LENGTH} password characters, including an uppercase letter and a number, and no more than ${OWNER_PASSWORD_MAX_BYTES} bytes.`)
-  }
-  return value
-}
 
 export class OwnerAuthStore {
   private readonly db: DatabaseSync
