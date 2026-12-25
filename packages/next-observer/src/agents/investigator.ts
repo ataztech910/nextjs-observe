@@ -1,7 +1,9 @@
 // Orchestrator + specialist agents (Four Golden Signals split) over the telemetry tools from ../debug.
 import { AgentTool, FunctionTool, InMemorySessionService, LlmAgent, Runner, type BaseLlm } from '@google/adk'
 import { z } from 'zod'
+import type { SemanticGoals } from '../collector/semantic-goals.js'
 import type { StorageAdapter } from '../collector/types.js'
+import { goalReport } from '../debug/goal-report.js'
 import { createAgentQueries, type QueryOptions } from '../debug/queries.js'
 import { isLeakedToolCall } from './tool-reply.js'
 import { BUILT_IN_SPECIALISTS, orchestratorInstruction, specialistInstruction, type SpecialistSpec, type ToolName } from './specialists.js'
@@ -27,6 +29,8 @@ export interface InvestigatorOptions {
   onStep?: (step: InvestigationStep) => void
   /** Default: the built-in latency, error and traffic specialists. */
   specialists?: SpecialistSpec[]
+  /** The goals of recorded visits, read at each get_goal call; undefined when the observer records none. */
+  goals?: () => SemanticGoals | undefined
 }
 
 // No .positive() here: it becomes `exclusiveMinimum` in the tool's schema, a field the Gemini API rejects (400 on every
@@ -97,6 +101,11 @@ export function createInvestigator(options: InvestigatorOptions) {
       get_errors: tool(agent, 'get_errors', 'Failing operations: error rate, top exception messages (each with when it was first seen and in which versions), example trace ids.', z.object({ service, operation, sinceMinutes: since }), (a) => q.getErrors(a)),
       search_traces: tool(agent, 'search_traces', 'Recent traces matching filters, to get example trace ids.', z.object({ service, operation, minDurationMs: z.number().optional(), hasError: z.boolean().optional(), sinceMinutes: since }), (a) => q.searchTraces(a)),
       get_trace: tool(agent, 'get_trace', 'One trace as a tree with self time, errors and code file paths; `repeated` lists ≥3 identical sibling calls (N+1); `nextInternalMs` is time inside Next.js itself (routing, rendering, dev compilation), not the app code; `integrityCheck` on a span means it returned successfully, quickly, and still the wrong data — the span has no error and may not even be slow, so check this field specifically rather than assuming a clean-looking span is fine.', z.object({ traceId: z.string().describe('32-char hex trace id from search_traces, or from an anomaly question') }), (a) => q.getTrace(a)),
+      get_goal: tool(agent, 'get_goal', 'One goal of the recorded visits (a page reached, or a funnel of steps): visits, converted, conversion, byVersion, and for a funnel each step with its visits, dropped, medianMs and up to 3 failures (visits that dropped off after a server error, with trace ids). The name is matched case-insensitively, exact first, then as a part; with no match the note lists the goals there are.', z.object({ goal: z.string().describe('goal name, or a part of it'), app: z.string().optional().describe('app name, as the visits recorded it'), sinceMinutes: z.number().optional().describe('look back this many minutes (default 1440, 24 h)') }), (a) => {
+        const goals = options.goals?.()
+        return goals ? goalReport(goals, options.storage, a, options.queryOptions?.now?.())
+          : Promise.resolve({ note: 'No goals: this observer records no visits (it runs without --semantic-db).' })
+      }),
     })
 
     const agents = specialists.map((spec) => {
