@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
 import { api, type MqttConnection, type MqttTopic } from '@/api'
 import { Button } from '@/components/ui/button'
 
@@ -50,7 +51,7 @@ export function MqttSettingsPanel() {
         </div>
         <Button variant="outline" type="button" disabled={editing !== null} onClick={() => { setSaved(false); setEditing(connection) }}>Edit connection</Button>
       </div>
-      <Topics messages={connection.messages} waiting={connection.waiting} />
+      <Topics project={connection.project} messages={connection.messages} waiting={connection.waiting} />
     </article>)}
   </section>
 }
@@ -68,7 +69,23 @@ function Missed({ connection }: { connection: MqttConnection }) {
   return missed ? <p className="text-sm text-destructive">{missed} {missed === 1 ? 'topic' : 'topics'} missed the heartbeat</p> : null
 }
 
-function Topics({ messages, waiting }: { messages: MqttTopic[]; waiting: MqttConnection['waiting'] }) {
+/** Finds the n8n run whose custom data carries the message's event_id and opens it. */
+function OpenRun({ project, message }: { project: string; message: MqttTopic }) {
+  const navigate = useNavigate()
+  const find = useMutation({
+    mutationFn: () => api.flowRunByEvent(project, message.eventId!, message.at),
+    onSuccess: ({ sourceId, runId }) => void navigate({ to: '/flows/$sourceId/runs/$runId', params: { sourceId, runId } }),
+  })
+  if (!message.eventId) return null
+  return <span className="block">
+    <Button type="button" size="sm" variant="outline" className="mt-1 font-sans" disabled={find.isPending} onClick={() => find.mutate()}>
+      {find.isPending ? 'Looking for the run…' : 'Open run'}
+    </Button>
+    {find.error && <span role="alert" className="mt-1 block font-sans text-destructive">{find.error.message}</span>}
+  </span>
+}
+
+function Topics({ project, messages, waiting }: { project: string; messages: MqttTopic[]; waiting: MqttConnection['waiting'] }) {
   if (!messages.length && !waiting.length) return <p className="text-sm text-muted-foreground">No messages yet.</p>
   const retained = <span title={`Retained — ${retainedNote}`} className="ml-2 inline-block whitespace-nowrap rounded border px-1.5 text-xs text-muted-foreground">Retained</span>
   return <div className="space-y-2">
@@ -77,6 +94,7 @@ function Topics({ messages, waiting }: { messages: MqttTopic[]; waiting: MqttCon
         <p className="break-all font-medium">{message.topic}{message.retained && retained}<Beat heartbeat={message.heartbeat} /></p>
         <p className="text-muted-foreground">{new Date(message.at).toLocaleString()} · {message.size} B</p>
         <p className="break-all font-mono text-xs">event_id {message.eventId ?? '—'} · trace_id {message.traceId ?? '—'}</p>
+        <OpenRun key={message.eventId} project={project} message={message} />
       </li>)}
       {waiting.map(item => <li key={item.topic} className="space-y-0.5 py-2">
         <p className="break-all font-medium">{item.topic}<Beat heartbeat={item.heartbeat} /></p>
@@ -92,7 +110,7 @@ function Topics({ messages, waiting }: { messages: MqttTopic[]; waiting: MqttCon
           {messages.map(message => <tr key={message.topic} className="border-t align-top">
             <td className="break-all py-1.5 pr-3">{message.topic}{message.retained && retained}<Beat heartbeat={message.heartbeat} /></td>
             <td className="whitespace-nowrap py-1.5 pr-3">{new Date(message.at).toLocaleString()}</td>
-            <td className="break-all py-1.5 pr-3 font-mono text-xs">{message.eventId ?? '—'}</td>
+            <td className="break-all py-1.5 pr-3 font-mono text-xs">{message.eventId ?? '—'}<OpenRun key={message.eventId} project={project} message={message} /></td>
             <td className="break-all py-1.5 pr-3 font-mono text-xs">{message.traceId ?? '—'}</td>
             <td className="whitespace-nowrap py-1.5">{message.size} B</td>
           </tr>)}
