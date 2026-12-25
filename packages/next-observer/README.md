@@ -600,6 +600,23 @@ the n8n instance and optionally one monitored workflow, and enable the Telegram 
 After the initial history import, the rule matches newly observed failures that happened after
 activation. The message links to the run, and its status appears in **Delivery history**.
 
+### Connect an MQTT broker
+
+Open **Settings → Integrations → Connect MQTT** as the Observer owner. Enter the project ID,
+the broker URL (`mqtt://host:1883` or `mqtts://host:8883`), a broker user and password, and
+one topic filter per line, for example `devices/+/events`. The user needs read (subscribe)
+access to every filter. **Test connection** connects, subscribes to each filter and disconnects;
+save the connection after a successful test. The password stays in the owner database and out
+of browser responses; leave it empty when editing to keep the saved one.
+
+Observer then stays subscribed with its own client ID, next to your other subscribers, and
+reconnects by itself. The connection shows **Connected** once the broker accepted the
+subscription, or **Reconnecting** with the reason. For each topic Observer keeps only the time
+and size of the last message and the `event_id` and `trace_id` fields of a JSON payload; it
+never stores the payload. An empty message (clearing a retained message) is ignored, and at
+most 500 topics are kept per connection. **Retained** marks a message the broker kept and sent
+on subscribe: it does not prove that the device is alive.
+
 ### Connect an assistant to workflow monitoring
 
 In **Settings → Integrations → Connect an assistant**, choose a monitored project and

@@ -1,11 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite'
 import mqtt, { type MqttClient } from 'mqtt'
+import type { MqttState, MqttTopic } from './mqtt-types.js'
 
 /** Wildcard filters can name any number of topics: keep the ones that spoke last. */
 export const topicLimit = 500
 
-export type MqttState = { state: 'connected' | 'reconnecting'; error?: string }
-export type MqttTopic = { topic: string; at: number; size: number; retained: boolean; eventId?: string; traceId?: string }
 export type MqttTarget = { id: string; url: string; username: string; password: string; topics: string[] }
 type StoredTopic = { topic: string; at: number; size: number; retained: number; eventId: string | null; traceId: string | null }
 
