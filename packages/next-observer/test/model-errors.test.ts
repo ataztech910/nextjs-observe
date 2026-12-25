@@ -39,6 +39,10 @@ describe('explainModelError', () => {
     expect(explainModelError({ status: 429, message: '' })).toContain('ask again in a minute.')
     expect(explainModelError({ status: 403, message: 'API key not valid.' })).toContain('check the configured key')
     expect(explainModelError({ status: 401, message: '' })).toContain('check the configured key')
+    // Gemini sends a wrong or expired key as 400: a key problem, not a bug.
+    expect(explainModelError({ status: 400, message: 'API key not valid. Please pass a valid API key.' })).toContain('check the configured key')
+    expect(explainModelError({ status: 400, message: 'API key expired. Please renew the API key.' })).toContain('check the configured key')
+    expect(explainModelError({ status: 400, message: 'Invalid JSON payload received. Unknown name "exclusiveMinimum"' })).toContain('bug in next-observer')
     expect(explainModelError({ status: 404, message: 'models/x is not found' })).toContain('check the configured model ID')
     expect(explainModelError({ status: 503, message: 'overloaded' }, 2)).toBe('The model provider is overloaded or unavailable (tried 2 times) — ask again in a minute. Provider: overloaded')
     expect(explainModelError({ message: 'socket hang up' })).toBe('socket hang up')
