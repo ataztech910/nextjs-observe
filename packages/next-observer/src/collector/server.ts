@@ -676,6 +676,10 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     const token = ownerAuth ? ownerToken(req.headers.cookie, secureOwnerCookie) : undefined
     const worker = Boolean(ownerAuth && options.semantic && options.taskWorkflow && req.method === 'POST'
       && /^\/api\/semantic\/worker\/(claim|finish)$/.test(url.pathname))
+    // Locally, without an ingest key, the app's server writes its visitors' checkpoints through the loopback host the way
+    // it sends traces: no owner session. Reads stay the owner's; the semantic checks below still refuse other origins.
+    const localSemanticWrite = Boolean(ownerAuth && !options.apiKey && req.method === 'POST' && loopbackHost(req.headers.host)
+      && appSemanticRoute(req.method, url.pathname))
     if (url.pathname === '/api/auth/status' && req.method === 'GET') {
       if (ownerAuth && !ownerRequestOrigin(req)) throw new HttpError(403, 'expected loopback host')
       res.setHeader('Cache-Control', 'no-store')
@@ -690,7 +694,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       res.setHeader('Cache-Control', 'no-store')
       return ownerAction(req, res, url.pathname, token)
     }
-    if (ownerAuth && url.pathname !== '/health' && !fromApp && !worker) {
+    if (ownerAuth && url.pathname !== '/health' && !fromApp && !worker && !localSemanticWrite) {
       const origin = ownerRequestOrigin(req)
       if (!origin) throw new HttpError(403, 'expected loopback host')
       const auth = ownerAuth.status(token)

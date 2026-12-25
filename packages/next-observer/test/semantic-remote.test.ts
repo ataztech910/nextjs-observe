@@ -2,6 +2,7 @@ import { request } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import { startCollector, type Collector } from '../src/collector/server.js'
 import { SemanticStore } from '../src/collector/semantic.js'
+import { OwnerAuthStore } from '../src/auth/owner-store.js'
 
 const KEY = 'ingest-key'
 const PASSWORD = 'ui-password'
@@ -100,5 +101,25 @@ describe('semantic sessions on a server', () => {
     collector = await startCollector({ port: 0, semantic, uiDir: false })
     expect(await send(collector, 'GET', '/api/semantic/session-index')).toBe(403)
     expect(await send(collector, 'GET', '/api/semantic/session-index', { host: '127.0.0.1' })).toBe(200)
+  })
+
+  it('takes a local app\'s checkpoints once an owner exists, without a key — writes only, through the loopback host', async () => {
+    const owners = new OwnerAuthStore(':memory:')
+    try {
+      await owners.setup(owners.setupCode!, 'owner@example.test', 'A local test password 7')
+      const local = { host: '127.0.0.1' }
+      for (const apiKey of [undefined, KEY]) {
+        semantic = new SemanticStore(':memory:')
+        collector = await startCollector({ port: 0, semantic, ownerAuth: owners, apiKey, uiDir: false })
+        // With an ingest key the app's server must send it; without one, the loopback host is enough.
+        expect(await send(collector, 'POST', '/api/semantic/sessions', local, point('visit'))).toBe(apiKey ? 401 : 201)
+        expect(await send(collector, 'POST', '/api/semantic/sessions', {}, point('away'))).toBe(403)
+        expect(await send(collector, 'POST', '/api/semantic/sessions', { ...local, origin: 'http://elsewhere.example' }, point('cross'))).toBe(apiKey ? 401 : 403)
+        expect(await send(collector, 'GET', '/api/semantic/session-index', local)).toBe(401)
+        await collector.close()
+        semantic.close()
+        collector = semantic = undefined
+      }
+    } finally { owners.close() }
   })
 })
