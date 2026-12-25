@@ -119,8 +119,8 @@ import { createSemanticRecorder } from 'next-observe/semantic'
 const recorder = createSemanticRecorder({
   app: 'shop',
   sessionId,                                  // your own visit id
-  publish: (body) => fetch('/api/semantic/sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body })
-    .then((res) => res.json()),               // the observer's /api/semantic/sessions, through your app
+  publish: (body) => fetch('/__observe/api/semantic/sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body })
+    .then((res) => res.json()),               // through the proxy route, to the observer
 })
 
 await recorder.checkpoint({
@@ -129,6 +129,10 @@ await recorder.checkpoint({
   action: { type: 'apply-coupon', componentId: 'cart', payload: { label: 'Applied SPRING10' } },
 }, { onlyIfChanged: true })
 ```
+
+Checkpoints need the [proxy route](#sending-to-another-opentelemetry-backend) (`npx next-observer init --proxy`):
+it sends them to the observer (`OBSERVE_ENDPOINT`, never to an OTel backend) with the visitor's session and, when set,
+`OBSERVE_API_KEY`.
 
 Only what the app passes is recorded. Fields named like secrets (`password`, `token`, `cookie`, …) are left out by the
 recorder and refused by the observer, and a checkpoint is at most 64 KiB. Each checkpoint carries the active trace id,
@@ -149,7 +153,7 @@ not `XMLHttpRequest`.
 import { browserTraceContext, createSemanticRecorder } from 'next-observe/semantic'
 
 const traceContext = browserTraceContext({
-  include: (url) => url.origin === location.origin && !url.pathname.startsWith('/api/semantic/'),  // not the recorder's own writes
+  include: (url) => url.origin === location.origin,  // the recorder's own writes to /__observe/* never join a visit
 })
 const recorder = createSemanticRecorder({ app: 'shop', sessionId, publish, traceContext })
 ```

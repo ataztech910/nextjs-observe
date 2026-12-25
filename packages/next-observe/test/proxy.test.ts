@@ -94,3 +94,42 @@ describe('next-observe/proxy: several destinations', () => {
     expect((await call(['v1', 'traces'])).status).toBe(200)
   })
 })
+
+describe('next-observe/proxy: semantic checkpoints', () => {
+  const point = JSON.stringify({ schema: 'next-observer/semantic-checkpoint@1', app: 'shop', sessionId: 'visit-1', state: { route: '/', components: [] } })
+  const semantic = (body = point, headers?: Record<string, string>) => call(['api', 'semantic', 'sessions'], body, headers)
+
+  it("forwards a checkpoint to the observer only, with its key and the visitor's session", async () => {
+    vi.stubEnv('OBSERVE_ENDPOINT', 'http://observer:4318')
+    vi.stubEnv('OBSERVE_API_KEY', 'observer-key')
+    vi.stubEnv('OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', 'https://api.vendor.io/otlp/traces')
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      sent.push({ url, init })
+      return new Response('{"id":"c1"}', { status: 201, headers: { 'content-type': 'application/json' } })
+    }))
+    const res = await semantic()
+    expect(res.status).toBe(201)
+    expect(await res.json()).toEqual({ id: 'c1' })
+    expect(sent.map((s) => [s.url, s.init.headers, s.init.body])).toEqual([
+      ['http://observer:4318/api/semantic/sessions', { 'content-type': 'application/json', 'x-observe-session': 'visit-1', 'x-api-key': 'observer-key' }, point],
+    ])
+  })
+
+  it('sends no key to a local observer without one', async () => {
+    await semantic()
+    expect(sent.map((s) => [s.url, s.init.headers])).toEqual([
+      ['http://127.0.0.1:4318/api/semantic/sessions', { 'content-type': 'application/json', 'x-observe-session': 'visit-1' }],
+    ])
+  })
+
+  it('refuses a body without a valid session, an oversized one, and answers 502 without the observer', async () => {
+    expect((await semantic('not json')).status).toBe(400)
+    expect((await semantic(JSON.stringify({ sessionId: '../other' }))).status).toBe(400)
+    expect((await semantic('x'.repeat(64 * 1024 + 1))).status).toBe(413)
+    expect((await semantic(point, { 'content-type': 'application/json', 'content-length': String(64 * 1024 + 1) })).status).toBe(413)
+    expect(sent).toHaveLength(0)
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed') }))
+    expect((await semantic()).status).toBe(502)
+    expect((await call(['api', 'semantic', 'feedback'], point)).status).toBe(404)
+  })
+})
