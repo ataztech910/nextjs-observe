@@ -121,28 +121,46 @@ export function createSemanticRecorder(options: {
   /** In a browser without OpenTelemetry: gives each checkpoint a trace id that the page's requests then carry (browserTraceContext). */
   traceContext?: Pick<BrowserTraceContext, 'next'>
 }) {
+  type Head = { id: string; sequence: number; signature: string }
   let latest = options.latest
-  let signature = latest ? JSON.stringify(semanticJson(latest.state)) : undefined
-  let pending: { body: string; signature: string } | undefined
-  let sending = false
-  async function flush() {
-    if (sending) throw new Error('A semantic checkpoint is already in flight')
-    if (!pending) return latest
-    sending = true
-    try {
-      latest = await options.publish(pending.body)
-      signature = pending.signature
-      pending = undefined
-      return latest
-    } finally { sending = false }
+  // The last checkpoint recorded, sent or still waiting its turn: the next one follows it.
+  let head: Head | undefined = latest && { id: latest.id, sequence: latest.sequence, signature: JSON.stringify(semanticJson(latest.state)) }
+  // A write that failed: retry() sends the same bytes, and nothing else is sent until it succeeds.
+  let failed: { body: string; head: Head } | undefined
+  let line: Promise<unknown> = Promise.resolve()
+  let waiting = 0
+  const refused = () => new Error('Retry the pending semantic checkpoint before recording another')
+  // Writes go one after another, in call order. One that fails stops the line; the ones behind it are refused.
+  function send(body: string, mine: Head): Promise<SemanticCheckpoint | undefined> {
+    waiting++
+    const write = line.then(async () => {
+      if (failed && failed.body !== body) {
+        head = failed.head
+        throw refused()
+      }
+      try {
+        latest = await options.publish(body)
+        failed = undefined
+        return latest
+      } catch (error) {
+        failed = { body, head: mine }
+        throw error
+      }
+    }).finally(() => { waiting-- })
+    line = write.catch(() => {})
+    return write
   }
   return {
-    retry: flush,
+    retry: () => (failed ? send(failed.body, failed.head) : line.then(() => latest)),
+    // Everything about the checkpoint — its trace id above all — is taken now, at the call: a request the page makes
+    // right after it belongs to this step even while an earlier checkpoint is still being sent.
     async checkpoint(input: CheckpointInput, { onlyIfChanged = false } = {}) {
-      if (pending) throw new Error('Retry the pending semantic checkpoint before recording another')
+      if (failed && !waiting) throw refused()
       const state = semanticJson(options.serializeState?.(input.state) ?? input.state)
-      const nextSignature = JSON.stringify(state)
-      if (onlyIfChanged && signature === nextSignature) return latest
+      const signature = JSON.stringify(state)
+      if (onlyIfChanged && head?.signature === signature) return line.then(() => latest)
+      const id = checkpointId()
+      const sequence = (head?.sequence ?? 0) + 1
       const body = JSON.stringify(semanticJson({
         ...input,
         state,
@@ -151,14 +169,14 @@ export function createSemanticRecorder(options: {
         appVersion: options.appVersion,
         sessionId: options.sessionId,
         timestamp: Date.now(),
-        id: checkpointId(),
-        previousId: latest?.id ?? null,
-        sequence: (latest?.sequence ?? 0) + 1,
+        id,
+        previousId: head?.id ?? null,
+        sequence,
         traceId: input.traceId ?? trace.getActiveSpan()?.spanContext().traceId ?? options.traceContext?.next(),
       }))
       if (new TextEncoder().encode(body).length > MAX_CHECKPOINT_BYTES) throw new Error('Semantic checkpoint exceeds 64 KiB')
-      pending = { body, signature: nextSignature }
-      return flush()
+      head = { id, sequence, signature }
+      return send(body, head)
     },
   }
 }

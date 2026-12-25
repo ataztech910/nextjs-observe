@@ -136,7 +136,9 @@ it sends them to the observer (`OBSERVE_ENDPOINT`, never to an OTel backend) wit
 
 Only what the app passes is recorded. Fields named like secrets (`password`, `token`, `cookie`, …) are left out by the
 recorder and refused by the observer, and a checkpoint is at most 64 KiB. Each checkpoint carries the active trace id,
-so the observer links a moment of the visit to the requests it made.
+so the observer links a moment of the visit to the requests it made. Checkpoints are sent one after another in call
+order, and each takes its trace id when `checkpoint()` is called: a request made right after the call belongs to that
+step without awaiting it. A write that fails holds the ones after it until `retry()` succeeds.
 
 A browser usually has no active trace. `browserTraceContext()` gives each checkpoint a trace id of its own and, until the
 next checkpoint, adds a W3C `traceparent` with it to the page's requests to its own server — the server's spans join
