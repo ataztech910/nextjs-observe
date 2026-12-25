@@ -6,6 +6,16 @@ import { Button } from '@/components/ui/button'
 const key = ['mqtt-settings'] as const
 const input = 'h-9 w-full rounded-md border bg-background px-3 text-sm'
 const retainedNote = 'kept by the broker and sent on subscribe, so it doesn’t prove the device is alive.'
+type Interval = MqttConnection['heartbeats'][string]
+type Heartbeat = NonNullable<MqttTopic['heartbeat']>
+const intervals: [Interval, string][] = [[60, '1 min'], [300, '5 min'], [900, '15 min'], [3600, '1 hour'], [86400, '24 hours']]
+const every = (seconds: number) => intervals.find(([value]) => value === seconds)?.[1] ?? `${seconds} s`
+
+function Beat({ heartbeat }: { heartbeat?: Heartbeat }) {
+  if (!heartbeat) return null
+  if (heartbeat.status === 'missed') return <span title={`No live message for longer than ${every(heartbeat.expectedSeconds)}`} className="ml-2 inline-block whitespace-nowrap rounded border border-destructive px-1.5 text-xs text-destructive">Missed heartbeat</span>
+  return <span className="ml-2 inline-block whitespace-nowrap text-xs text-muted-foreground">every {every(heartbeat.expectedSeconds)}</span>
+}
 
 export function MqttSettingsPanel() {
   const cache = useQueryClient()
@@ -35,11 +45,12 @@ export function MqttSettingsPanel() {
           <p className="break-all text-sm text-muted-foreground">{connection.url}{connection.username && ` · ${connection.username}`}</p>
           <p className="break-all text-sm">{connection.topics.join(', ')}</p>
           <ConnectionState connection={connection} />
+          <Missed connection={connection} />
           <p className="text-xs text-muted-foreground">Last successful check {new Date(connection.checkedAt).toLocaleString()}</p>
         </div>
         <Button variant="outline" type="button" disabled={editing !== null} onClick={() => { setSaved(false); setEditing(connection) }}>Edit connection</Button>
       </div>
-      <Topics messages={connection.messages} />
+      <Topics messages={connection.messages} waiting={connection.waiting} />
     </article>)}
   </section>
 }
@@ -52,15 +63,24 @@ function ConnectionState({ connection: { state } }: { connection: MqttConnection
   </>
 }
 
-function Topics({ messages }: { messages: MqttTopic[] }) {
-  if (!messages.length) return <p className="text-sm text-muted-foreground">No messages yet.</p>
-  const retained = <span title={`Retained — ${retainedNote}`} className="ml-2 rounded border px-1.5 text-xs text-muted-foreground">Retained</span>
+function Missed({ connection }: { connection: MqttConnection }) {
+  const missed = [...connection.messages, ...connection.waiting].filter(topic => topic.heartbeat?.status === 'missed').length
+  return missed ? <p className="text-sm text-destructive">{missed} {missed === 1 ? 'topic' : 'topics'} missed the heartbeat</p> : null
+}
+
+function Topics({ messages, waiting }: { messages: MqttTopic[]; waiting: MqttConnection['waiting'] }) {
+  if (!messages.length && !waiting.length) return <p className="text-sm text-muted-foreground">No messages yet.</p>
+  const retained = <span title={`Retained — ${retainedNote}`} className="ml-2 inline-block whitespace-nowrap rounded border px-1.5 text-xs text-muted-foreground">Retained</span>
   return <div className="space-y-2">
     <ul className="divide-y text-sm sm:hidden">
       {messages.map(message => <li key={message.topic} className="space-y-0.5 py-2">
-        <p className="break-all font-medium">{message.topic}{message.retained && retained}</p>
+        <p className="break-all font-medium">{message.topic}{message.retained && retained}<Beat heartbeat={message.heartbeat} /></p>
         <p className="text-muted-foreground">{new Date(message.at).toLocaleString()} · {message.size} B</p>
         <p className="break-all font-mono text-xs">event_id {message.eventId ?? '—'} · trace_id {message.traceId ?? '—'}</p>
+      </li>)}
+      {waiting.map(item => <li key={item.topic} className="space-y-0.5 py-2">
+        <p className="break-all font-medium">{item.topic}<Beat heartbeat={item.heartbeat} /></p>
+        <p className="text-muted-foreground">No message since subscribed</p>
       </li>)}
     </ul>
     <div className="hidden sm:block">
@@ -70,11 +90,15 @@ function Topics({ messages }: { messages: MqttTopic[] }) {
         </thead>
         <tbody>
           {messages.map(message => <tr key={message.topic} className="border-t align-top">
-            <td className="break-all py-1.5 pr-3">{message.topic}{message.retained && retained}</td>
+            <td className="break-all py-1.5 pr-3">{message.topic}{message.retained && retained}<Beat heartbeat={message.heartbeat} /></td>
             <td className="whitespace-nowrap py-1.5 pr-3">{new Date(message.at).toLocaleString()}</td>
             <td className="break-all py-1.5 pr-3 font-mono text-xs">{message.eventId ?? '—'}</td>
             <td className="break-all py-1.5 pr-3 font-mono text-xs">{message.traceId ?? '—'}</td>
             <td className="whitespace-nowrap py-1.5">{message.size} B</td>
+          </tr>)}
+          {waiting.map(item => <tr key={item.topic} className="border-t align-top">
+            <td className="break-all py-1.5 pr-3">{item.topic}<Beat heartbeat={item.heartbeat} /></td>
+            <td className="py-1.5 pr-3 text-muted-foreground" colSpan={4}>No message since subscribed</td>
           </tr>)}
         </tbody>
       </table>
@@ -89,9 +113,11 @@ function ConnectionForm({ initial, cancel, saved }: { initial?: MqttConnection; 
   const [username, setUsername] = useState(initial?.username ?? '')
   const [password, setPassword] = useState('')
   const [topics, setTopics] = useState(initial?.topics.join('\n') ?? '')
+  const [heartbeats, setHeartbeats] = useState<MqttConnection['heartbeats']>(initial?.heartbeats ?? {})
   const [checkedAt, setCheckedAt] = useState<number>()
-  const filters = topics.split('\n').map(line => line.trim()).filter(Boolean)
-  const target = { id: initial?.id, url: url.trim(), username: username.trim(), ...(password ? { password } : {}), topics: filters }
+  const filters = [...new Set(topics.split('\n').map(line => line.trim()).filter(Boolean))]
+  const watched = Object.fromEntries(Object.entries(heartbeats).filter(([filter]) => filters.includes(filter)))
+  const target = { id: initial?.id, url: url.trim(), username: username.trim(), ...(password ? { password } : {}), topics: filters, heartbeats: watched }
   const passwordSaved = Boolean(initial && initial.url === target.url && initial.username === target.username)
   const test = useMutation({ mutationFn: api.testMqttConnection, onSuccess: data => setCheckedAt(data.checkedAt) })
   const save = useMutation({ mutationFn: api.saveMqttConnection, onSuccess: saved })
@@ -125,6 +151,22 @@ function ConnectionForm({ initial, cancel, saved }: { initial?: MqttConnection; 
         <textarea className="min-h-20 w-full rounded-md border bg-background px-3 py-2 font-mono text-sm" required value={topics} onChange={event => changed(setTopics)(event.target.value)} placeholder="devices/+/events" />
         <span className="text-xs text-muted-foreground">One per line. + matches one level, # the rest. The user needs read access to each filter.</span>
       </label>
+      {filters.length > 0 && <div className="space-y-2 sm:col-span-2">
+        <p className="text-sm">Heartbeat <span className="text-xs text-muted-foreground">· flag a topic that sends no live message for longer than this</span></p>
+        {filters.map(filter => <label key={filter} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <code className="break-all text-xs">{filter}</code>
+          <select className={input + ' w-auto'} aria-label={`Expected every, ${filter}`} value={watched[filter] ?? ''} onChange={event => {
+            const seconds = intervals.find(([value]) => String(value) === event.target.value)?.[0]
+            setHeartbeats(previous => {
+              const { [filter]: _removed, ...rest } = previous
+              return seconds ? { ...rest, [filter]: seconds } : rest
+            })
+          }}>
+            <option value="">Off</option>
+            {intervals.map(([value, label]) => <option key={value} value={value}>Expected every {label}</option>)}
+          </select>
+        </label>)}
+      </div>}
     </fieldset>
     <Button type="button" variant="outline" disabled={!canTest || busy} onClick={() => { setCheckedAt(undefined); save.reset(); test.mutate(target) }}>
       {test.isPending ? 'Checking the broker…' : 'Test connection'}

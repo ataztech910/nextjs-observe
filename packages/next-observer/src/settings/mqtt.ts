@@ -4,7 +4,7 @@ import mqtt from 'mqtt'
 import { z } from 'zod'
 import { SettingsError } from './ai.js'
 import { MqttSubscriber } from './mqtt-subscriber.js'
-import type { MqttConnection } from './mqtt-types.js'
+import { heartbeatIntervals, type MqttConnection, type MqttHeartbeats } from './mqtt-types.js'
 
 /** MQTT topic filter: `+` fills a whole level, `#` only as the last level. */
 function validFilter(filter: string) {
@@ -21,10 +21,11 @@ const target = z.strictObject({
   username: z.string().trim().max(256).optional(),
   password: z.string().max(4096).optional(),
   topics: z.array(topic).min(1).max(50),
+  heartbeats: z.record(z.string().max(512), z.literal(heartbeatIntervals)).optional(),
 })
 const configuration = target.extend({ project: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/) })
 
-type Stored = Omit<MqttConnection, 'topics' | 'state' | 'messages'> & { password: string; topics: string }
+type Stored = Omit<MqttConnection, 'topics' | 'heartbeats' | 'state' | 'messages' | 'waiting'> & { password: string; topics: string; heartbeats: string }
 
 function brokerUrl(input: string): string {
   let url: URL
@@ -78,9 +79,12 @@ export class MqttSettings {
     db.exec(`
       CREATE TABLE IF NOT EXISTS mqtt_connections (
         id TEXT PRIMARY KEY, project TEXT NOT NULL, url TEXT NOT NULL, username TEXT NOT NULL, password TEXT NOT NULL,
-        topics TEXT NOT NULL, checkedAt INTEGER NOT NULL, UNIQUE (project, url, username)
+        topics TEXT NOT NULL, checkedAt INTEGER NOT NULL, heartbeats TEXT NOT NULL DEFAULT '{}', UNIQUE (project, url, username)
       )
     `)
+    if (!(db.prepare('PRAGMA table_info(mqtt_connections)').all() as { name: string }[]).some(column => column.name === 'heartbeats')) {
+      db.exec(`ALTER TABLE mqtt_connections ADD COLUMN heartbeats TEXT NOT NULL DEFAULT '{}'`)
+    }
     this.subscriber = new MqttSubscriber(db, now)
   }
 
@@ -91,9 +95,13 @@ export class MqttSettings {
     return async () => { this.syncing = false; await this.subscriber.stop() }
   }
 
-  private view({ password: _password, topics, ...stored }: Stored): MqttConnection {
+  private view({ password: _password, topics, heartbeats: rawHeartbeats, ...stored }: Stored): MqttConnection {
     const state = this.subscriber.state(stored.id)
-    return { ...stored, topics: JSON.parse(topics), ...(state ? { state } : {}), messages: this.subscriber.topics(stored.id) }
+    const heartbeats = JSON.parse(rawHeartbeats) as MqttHeartbeats
+    return {
+      ...stored, topics: JSON.parse(topics), heartbeats, ...(state ? { state } : {}),
+      messages: this.subscriber.topics(stored.id, heartbeats), waiting: this.subscriber.waiting(stored.id, heartbeats),
+    }
   }
 
   list(project?: string): MqttConnection[] {
@@ -110,7 +118,10 @@ export class MqttSettings {
     const same = previous?.url === url && previous.username === username
     const password = input.password || (same ? previous.password : '')
     if (username && !password) throw new SettingsError(400, 'Enter the password for this broker user.')
-    return { url, username, password, previous, topics: [...new Set(input.topics)] }
+    const topics = [...new Set(input.topics)]
+    const heartbeats = input.heartbeats ?? {}
+    if (Object.keys(heartbeats).some(filter => !topics.includes(filter))) throw new SettingsError(400, 'Set a heartbeat only for a listed topic filter.')
+    return { url, username, password, previous, topics, heartbeats }
   }
 
   async test(raw: unknown) {
@@ -123,15 +134,15 @@ export class MqttSettings {
   async save(raw: unknown): Promise<MqttConnection> {
     const input = configuration.safeParse(raw)
     if (!input.success) throw new SettingsError(400, 'Enter a project ID, a valid broker URL and at least one valid topic filter.')
-    const { url, username, password, previous, topics } = this.resolve(input.data)
+    const { url, username, password, previous, topics, heartbeats } = this.resolve(input.data)
     const { project } = input.data
     const checkedAt = await probe(url, username, password, topics)
     const collision = this.db.prepare('SELECT id FROM mqtt_connections WHERE project = ? AND url = ? AND username = ?').get(project, url, username)
     if (collision && collision.id !== previous?.id) throw new SettingsError(409, 'This broker and user are already connected to that project.')
     const id = previous?.id ?? randomUUID()
-    const row = [project, url, username, password, JSON.stringify(topics), checkedAt]
-    if (previous) this.db.prepare('UPDATE mqtt_connections SET project = ?, url = ?, username = ?, password = ?, topics = ?, checkedAt = ? WHERE id = ?').run(...row, id)
-    else this.db.prepare('INSERT INTO mqtt_connections (project, url, username, password, topics, checkedAt, id) VALUES (?, ?, ?, ?, ?, ?, ?)').run(...row, id)
+    const row = [project, url, username, password, JSON.stringify(topics), checkedAt, JSON.stringify(heartbeats)]
+    if (previous) this.db.prepare('UPDATE mqtt_connections SET project = ?, url = ?, username = ?, password = ?, topics = ?, checkedAt = ?, heartbeats = ? WHERE id = ?').run(...row, id)
+    else this.db.prepare('INSERT INTO mqtt_connections (project, url, username, password, topics, checkedAt, heartbeats, id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(...row, id)
     if (this.syncing) this.subscriber.connect({ id, url, username, password, topics })
     return this.view(this.db.prepare('SELECT * FROM mqtt_connections WHERE id = ?').get(id) as Stored)
   }
