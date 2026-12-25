@@ -4,6 +4,8 @@ export { flowStatuses } from '../../src/settings/n8n-flow-types'
 export type { FlowGraphNode, FlowReport, FlowRun, FlowRunDetail, FlowStep, FlowStepStatus, FlowSearch, FlowSource, FlowStats, FlowSummary }
 import type { N8nConfiguration, N8nConnection, N8nProbe, N8nTarget } from '../../src/settings/n8n-types'
 export type { N8nConnection, N8nProbe }
+import type { MqttConfiguration, MqttConnection, MqttProbe, MqttTarget, MqttTopic } from '../../src/settings/mqtt-types'
+export type { MqttConnection, MqttTopic }
 import type { AlertDelivery, AlertRule, AlertRuleInput, AlertSettingsView } from '../../src/alerts/types'
 export type { AlertDelivery, AlertRule, AlertRuleInput, AlertSettingsView }
 import type { AiSettingsView, CatalogProvider, ModelCatalogView, TelemetrySettingsView, UsageReport, UsageRow, UsageScope } from '../../src/settings/types'
@@ -90,6 +92,9 @@ export const api = {
   n8nConnections: () => get<N8nConnection[]>('/api/settings/n8n'),
   testN8nConnection: (body: N8nTarget) => post<N8nProbe>('/api/settings/n8n/test', body),
   saveN8nConnection: (body: N8nConfiguration) => post<N8nConnection>('/api/settings/n8n', body),
+  mqttConnections: () => get<MqttConnection[]>('/api/settings/mqtt'),
+  testMqttConnection: (body: MqttTarget) => post<MqttProbe>('/api/settings/mqtt/test', body),
+  saveMqttConnection: (body: MqttConfiguration) => post<MqttConnection>('/api/settings/mqtt', body),
   aiSettings: () => get<AiSettingsView>('/api/settings/ai'),
   aiModels: (provider: CatalogProvider, key?: string) => post<ModelCatalogView>('/api/settings/models', { provider, key }),
   saveAiSettings: (body: Omit<AiSettingsView, 'hasKey'> & { key?: string }) => post<AiSettingsView>('/api/settings/ai', body),

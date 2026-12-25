@@ -3,7 +3,8 @@ import type { DatabaseSync } from 'node:sqlite'
 import mqtt from 'mqtt'
 import { z } from 'zod'
 import { SettingsError } from './ai.js'
-import { MqttSubscriber, type MqttState, type MqttTopic } from './mqtt-subscriber.js'
+import { MqttSubscriber } from './mqtt-subscriber.js'
+import type { MqttConnection } from './mqtt-types.js'
 
 /** MQTT topic filter: `+` fills a whole level, `#` only as the last level. */
 function validFilter(filter: string) {
@@ -23,12 +24,6 @@ const target = z.strictObject({
 })
 const configuration = target.extend({ project: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/) })
 
-export type MqttConnection = {
-  id: string; project: string; url: string; username: string; topics: string[]; checkedAt: number
-  /** Only while Observer is subscribed in the background. */
-  state?: MqttState
-  messages: MqttTopic[]
-}
 type Stored = Omit<MqttConnection, 'topics' | 'state' | 'messages'> & { password: string; topics: string }
 
 function brokerUrl(input: string): string {
