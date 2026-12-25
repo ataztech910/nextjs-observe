@@ -617,6 +617,14 @@ never stores the payload. An empty message (clearing a retained message) is igno
 most 500 topics are kept per connection. **Retained** marks a message the broker kept and sent
 on subscribe: it does not prove that the device is alive.
 
+To watch for silent devices, choose **Expected every** for a filter (1 minute up to 24 hours).
+A topic under that filter shows **Missed heartbeat** when no live message arrived for longer
+than the interval; a retained message re-sent by the broker does not count. The time is
+counted from the later of the last live message and the moment Observer subscribed, so a
+restart of Observer does not flag every device at once, and a topic shows no status while
+Observer is not subscribed. A filter without `+` or `#` that never sent a message is listed
+as well and flagged after the interval.
+
 ### Connect an assistant to workflow monitoring
 
 In **Settings → Integrations → Connect an assistant**, choose a monitored project and
