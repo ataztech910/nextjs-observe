@@ -758,6 +758,13 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
             throw new AlertError(400, 'Choose a connected n8n source and monitored workflow.')
           }
         }
+        if (rule.condition.kind === 'heartbeat') {
+          const { connectionId, filter } = rule.condition
+          const connection = mqtt?.list().find(item => item.id === connectionId)
+          if (!connection || (filter !== undefined && !Object.hasOwn(connection.heartbeats, filter))) {
+            throw new AlertError(400, 'Choose a connected MQTT broker and a topic filter with a heartbeat.')
+          }
+        }
         if (rule.condition.kind === 'goal') {
             if (!options.semantic) throw new AlertError(400, 'Enable semantic recording to use goal rules.')
             if (options.semantic.goals.get(rule.condition.goalId).archived) throw new AlertError(400, 'Choose an active goal.')
@@ -1187,6 +1194,11 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const { port } = server.address() as AddressInfo
   const stopN8n = n8n?.startSync(alerts ? failure => alerts.flowFailure(failure, alertOrigin()) : undefined)
   const stopMqtt = mqtt?.startSync()
+  const heartbeatTimer = alerts && mqtt ? setInterval(() => {
+    try { alerts.heartbeatMisses(mqtt.missed(), alertOrigin()) }
+    catch { console.warn('[next-observer] could not check MQTT heartbeats') }
+  }, 15_000) : undefined
+  heartbeatTimer?.unref()
   const detectorTimer = options.detector || options.checks?.anomalies ? setInterval(onAnomalies, options.detectorIntervalMs ?? 5000) : undefined
   const goalStore = options.semantic?.goals
   const goalTimer = alerts && goalStore ? setInterval(() => {
@@ -1228,6 +1240,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       new Promise<void>((resolve, reject) => {
         clearInterval(detectorTimer)
         clearInterval(goalTimer)
+        clearInterval(heartbeatTimer)
         clearInterval(heartbeat)
         for (const res of subscribers) res.end()
         subscribers.clear()

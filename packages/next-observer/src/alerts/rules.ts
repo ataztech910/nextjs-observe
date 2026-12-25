@@ -20,6 +20,7 @@ const ruleSchema = z.strictObject({
     }),
     z.strictObject({ kind: z.literal('external'), app: appName.optional() }),
     z.strictObject({ kind: z.literal('flow'), sourceId: z.uuid(), workflowId: z.string().min(1).max(128).optional() }),
+    z.strictObject({ kind: z.literal('heartbeat'), connectionId: z.uuid(), filter: z.string().min(1).max(512).optional() }),
     z.strictObject({
       kind: z.literal('goal'), goalId: z.string().regex(/^[a-f0-9]{16}$/),
       window: z.enum(['1h', '24h', '7d']), metric: z.enum(['converted', 'conversion']),

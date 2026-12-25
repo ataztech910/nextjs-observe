@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import type { N8nFailure } from '../settings/n8n-flow-types.js'
+import { matches, type MqttMiss } from '../settings/mqtt-subscriber.js'
+import type { HeartbeatSeconds } from '../settings/mqtt-types.js'
 import type { Anomaly } from '../debug/detector.js'
 import type { AlertCondition, AlertDelivery, AlertRuleInput, AlertSettingsView, AlertSource } from './types.js'
 import { AlertError, AlertRules, appName, cooled } from './rules.js'
@@ -29,6 +31,8 @@ type Alert = z.infer<typeof externalSchema> & { source: AlertSource; rule?: stri
 type GoalCondition = Extract<AlertCondition, { kind: 'goal' }>
 type GoalSample = { name: string; sessions: number; converted: number }
 const WINDOW_MS = { '1h': 3600_000, '24h': 86_400_000, '7d': 604_800_000 }
+type HeartbeatMiss = MqttMiss & { connectionId: string; project: string }
+const INTERVALS: Record<HeartbeatSeconds, string> = { 60: '1 min', 300: '5 min', 900: '15 min', 3600: '1 hour', 86400: '24 hours' }
 type Outcome = Pick<AlertDelivery, 'status' | 'detail' | 'messageId'>
 
 const MAX_IN_FLIGHT = 4
@@ -111,8 +115,8 @@ export class TelegramAlerts {
     return this.present(row)
   }
 
-  private sendInBackground(alert: Alert, origin: string, config: Settings) {
-    void this.send(alert, origin, config).catch(() => {
+  private sendInBackground(alert: Alert, origin: string, config: Settings, skip?: string) {
+    void this.send(alert, origin, config, skip).catch(() => {
       console.warn('[next-observer] could not record an alert')
     })
   }
@@ -179,6 +183,31 @@ export class TelegramAlerts {
       id, source: 'flow', link, title: `Workflow failed · ${failure.name}`.slice(0, 160),
       body: `${failure.project} · run #${failure.runId}`.slice(0, 2500), rule: (rule ?? matches[0]).name,
     }, origin, config, rule ? undefined : 'Alert rule is in cooldown.')
+  }
+
+  /** One message per silence: a topic and its last live message. Waits for the next check when deliveries pile up. */
+  heartbeatMisses(misses: HeartbeatMiss[], origin: string): void {
+    const config = this.read()
+    if (!config.enabled) return
+    for (const miss of misses) {
+      if (this.closing || this.inFlight.size >= MAX_IN_FLIGHT) return
+      const matched = this.rules.entries().filter(rule => {
+        const match = rule.condition
+        return rule.enabled && match.kind === 'heartbeat' && match.connectionId === miss.connectionId && (!match.filter || matches(match.filter, miss.topic))
+      })
+      if (!matched.length) continue
+      const id = createHash('sha256').update(JSON.stringify([miss.connectionId, miss.topic, miss.liveAt ?? 'never'])).digest('hex')
+      if (this.exists('heartbeat', id)) continue
+      const now = Date.now()
+      const rule = matched.find(candidate => cooled(candidate, now))
+      if (rule) this.rules.fired(rule.id, now)
+      const last = miss.liveAt === null ? 'no live message since Observer subscribed'
+        : `last live message ${new Date(miss.liveAt).toISOString().slice(0, 16).replace('T', ' ')} UTC`
+      this.sendInBackground({
+        id, source: 'heartbeat', link: '/settings?section=integrations', title: `Heartbeat missed · ${miss.topic}`.slice(0, 160),
+        body: `${miss.project} · expected every ${INTERVALS[miss.expectedSeconds]} · ${last}`.slice(0, 2500), rule: (rule ?? matched[0]).name,
+      }, origin, config, rule ? undefined : 'Alert rule is in cooldown.')
+    }
   }
 
   evaluateGoals(origin: string, sample: (condition: GoalCondition, from: number, to: number) => GoalSample | undefined, now = Date.now()): void {
