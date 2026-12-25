@@ -26,6 +26,37 @@ describe('semantic recorder', () => {
     expect(publish.mock.calls[0]).toEqual(publish.mock.calls[1])
   })
 
+  it('sends checkpoints recorded without awaiting one after another, in call order', async () => {
+    const running: number[] = []
+    let overlap = false
+    const publish = vi.fn(async (body: string) => {
+      const point = await parse(body)
+      if (running.length) overlap = true
+      running.push(point.sequence)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      running.pop()
+      return point
+    })
+    const recorder = createSemanticRecorder({ app: 'demo', sessionId: 'session', publish })
+    const points = await Promise.all([1, 2, 3].map((n) => recorder.checkpoint({ ...snapshot, state: { route: `/${n}`, components: [] } })))
+    expect(overlap).toBe(false)
+    expect(points.map((p) => [p?.sequence, p?.previousId])).toEqual([[1, null], [2, points[0]?.id], [3, points[1]?.id]])
+  })
+
+  it('stops the line at a failed write until it is retried, then records again', async () => {
+    const publish = vi.fn(parse).mockRejectedValueOnce(new Error('offline'))
+    const recorder = createSemanticRecorder({ app: 'demo', sessionId: 'session', publish })
+    const first = recorder.checkpoint(snapshot)
+    const queued = recorder.checkpoint({ ...snapshot, state: { route: '/next', components: [] } })
+    await expect(first).rejects.toThrow('offline')
+    await expect(queued).rejects.toThrow('pending semantic checkpoint')
+    await expect(recorder.checkpoint(snapshot)).rejects.toThrow('pending semantic checkpoint')
+    expect(publish).toHaveBeenCalledTimes(1)
+    const sent = await recorder.retry()
+    const after = await recorder.checkpoint({ ...snapshot, state: { route: '/after', components: [] } })
+    expect(after).toMatchObject({ sequence: 2, previousId: sent?.id })
+  })
+
   it('encodes dates, redacts nested sensitive keys and rejects unsupported values', () => {
     expect(semanticJson({ date: new Date(0), nested: { ok: false, API_key: 'secret' } })).toEqual({
       date: '1970-01-01T00:00:00.000Z', nested: { ok: false },
@@ -113,6 +144,29 @@ describe('browser trace context', () => {
     // By default only the page's own origin: a third party never sees the trace.
     await target.fetch('https://fonts.test/inter.woff2')
     expect(sent.at(-1)).toMatchObject({ url: 'https://fonts.test/inter.woff2', traceparent: null })
+    context.stop()
+  })
+
+  it('gives a checkpoint its trace at the call, so the request right after it joins that step while an earlier one is still sent', async () => {
+    const { target, sent } = page()
+    const context = browserTraceContext({ target })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const publish = vi.fn(async (body: string) => {
+      const point = JSON.parse(body) as SemanticCheckpoint
+      if (point.sequence === 1) await gate // the page's first checkpoint is slow to arrive
+      return point
+    })
+    const recorder = createSemanticRecorder({ app: 'shop', sessionId: 's', publish, traceContext: context })
+    const first = recorder.checkpoint({ reason: 'initial', state: { route: '/product/1', components: [] } })
+    const second = recorder.checkpoint({ reason: 'action', action: { type: 'add-to-cart' }, state: { route: '/product/1', components: [] } })
+    await target.fetch('/api/pay', { method: 'POST' })
+    release()
+    const [one, two] = await Promise.all([first, second])
+    expect(publish.mock.calls.map(([body]) => (JSON.parse(body) as SemanticCheckpoint).sequence)).toEqual([1, 2])
+    expect(two).toMatchObject({ sequence: 2, previousId: one?.id })
+    expect(two?.traceId).not.toBe(one?.traceId)
+    expect(traceOf(sent[0].traceparent)).toBe(two?.traceId)
     context.stop()
   })
 
