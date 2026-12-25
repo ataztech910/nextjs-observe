@@ -128,8 +128,9 @@ automatic investigations, and pin evidence to boards. Its red accent distinguish
 
 **Goals** — product conversions the way Yandex Metrica counts them, over the visits Semantic records (`--semantic-db`).
 A goal is a page view (route is / contains / starts with / matches a regular expression), an event — an action the app
-records with `recordAction`, the counterpart of `reachGoal`, optionally narrowed by a payload field — a page depth, or
-any of these. The Conversions report shows per goal the conversion rate (converted visits ÷ visits), reaches, converted
+records with `recorder.checkpoint({ reason: 'action', state, action: { type, payload } })` from `next-observe/semantic`,
+the counterpart of `reachGoal`, optionally narrowed by a payload field — a page depth, or any of these. The Conversions
+report shows per goal the conversion rate (converted visits ÷ visits), reaches, converted
 visitors and the change against the period before; automated browsers and the observer's own checks are never visits.
 A goal counts the visits recorded before it existed, too. A goal's page shows its trend, conversion by app version and
 by entry page, where it is reached, and the visits behind it, each one link away from its replay in Semantic. Goals go
