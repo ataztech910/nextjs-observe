@@ -43,6 +43,7 @@ export const isTransient = (e: ModelError) => e.status === 429 || e.status === 5
 export function explainModelError(e: ModelError, tried = 1): string {
   const again = tried > 1 ? ` (tried ${tried} times)` : ''
   const provider = e.message ? ` Provider: ${e.message}` : ''
+  const badKey = `The model provider rejected the API key — check the configured key and its model permissions.${provider}`
   switch (e.status) {
     case 429: {
       const wait = e.retryAfterMs ? `in about ${Math.ceil(e.retryAfterMs / 1000)}s` : 'in a minute'
@@ -52,8 +53,10 @@ export function explainModelError(e: ModelError, tried = 1): string {
       return `The model provider refused the request: the account has no credits left. Top up the account or use another API key, then ask again.${provider}`
     case 401:
     case 403:
-      return `The model provider rejected the API key — check the configured key and its model permissions.${provider}`
+      return badKey
     case 400:
+      // Gemini reports a wrong or expired key as 400 ("API key not valid. …", "API key expired. …", API_KEY_INVALID).
+      if (/\bAPI[ _]key[ _](not valid|invalid|expired)/i.test(e.message)) return badKey
       return `The model provider rejected the request as invalid — this is a bug in next-observer or in a custom specialist, not something to retry.${provider}`
     case 404:
       return `The model was not found — check the configured model ID.${provider}`
