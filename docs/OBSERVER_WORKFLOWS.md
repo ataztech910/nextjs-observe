@@ -180,6 +180,38 @@ The registration demo can send external events with the application ID `predictb
 Use an external rule for that ID when you want demo notifications in the same Observer as live traffic.
 See the [Telegram and external event setup](../packages/next-observer/README.md#telegram-alerts).
 
+## Monitor n8n workflows and MQTT devices
+
+1. Open **Settings → Integrations → Connect n8n** as the owner. Enter the project ID, the instance URL and an
+   API key with read access to workflows and executions, select **Test connection**, then choose the workflows.
+2. Open **Flows**. Filter by project, instance, workflow, status and period to see runs, failures and p95.
+   **Run history** lists each run; a run ID opens its graph and step timeline.
+
+![Flows with run totals, the runs chart and a monitored n8n workflow](screenshots/observer-flows.png)
+
+3. On a failed run, the graph shows the branch that ran and the failed step. Select a step for its attempts and
+   timing. **View trace** appears when the run's custom data carries a `trace_id` Observer has recorded;
+   **Investigate run** opens a draft in Investigations, **Open in n8n** opens the execution there.
+
+![A failed run with the Device error step selected and the View trace action](screenshots/observer-flow-run.png)
+
+4. To watch devices, select **Connect MQTT** in the same section. After **Test connection**, Observer stays
+   subscribed and lists the last message per topic. Set **Expected every** for a filter to flag silent devices
+   with **Missed heartbeat**. **Open run** opens the n8n run whose custom data has the message's `event_id`.
+
+![The MQTT panel with a topic that missed its heartbeat and Open run next to each event_id](screenshots/observer-mqtt.png)
+
+5. In **Alerts**, add an **n8n workflow failed** or an **MQTT heartbeat missed** rule. Each failure or silence
+   sends one Telegram message with a link back to the run or to the MQTT panel.
+
+![Alert rules for a failed workflow and silent devices, with both deliveries in Delivery history](screenshots/observer-flow-alerts.png)
+
+To let an assistant such as Claude Code read the same data, create a project key in **Settings → Integrations →
+Connect an assistant** and add the two skills shipped with the package. See
+[n8n](../packages/next-observer/README.md#connect-n8n-to-observer),
+[MQTT](../packages/next-observer/README.md#connect-an-mqtt-broker) and
+[assistant](../packages/next-observer/README.md#connect-an-assistant-to-workflow-monitoring) setup in the README.
+
 ## Turn product feedback into a development task
 
 Start with feedback recorded from the product alongside its checkpoint. In **Semantic → Product feedback**,
