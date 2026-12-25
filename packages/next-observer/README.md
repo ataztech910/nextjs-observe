@@ -633,6 +633,13 @@ reported again, also after a restart of Observer; the topic alerts again once a 
 arrived and the device fell silent again. The rule's cooldown applies as for other rules: a
 miss during the cooldown is recorded as skipped.
 
+A topic whose last message carries an `event_id` has **Open run**. If your n8n workflow writes
+the same `event_id` into the run's custom data (an **Execution Data** node), Observer opens
+that run, and from there its trace when the custom data also has a `trace_id`. n8n cannot
+search runs by custom data, so Observer reads up to 10 imported runs of the n8n connections of
+the same project that started within 10 minutes of the message, closest first. A run that has
+not been imported yet (Observer imports every 30 seconds) is found on the next try.
+
 ### Connect an assistant to workflow monitoring
 
 In **Settings → Integrations → Connect an assistant**, choose a monitored project and

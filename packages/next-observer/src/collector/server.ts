@@ -777,7 +777,8 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       throw new HttpError(405, 'method not allowed')
     }
     const flowRunRoute = /^\/api\/flows\/runs\/([^/]+)\/([^/]+)$/.exec(url.pathname)
-    if (url.pathname === '/api/flows/sources' || url.pathname === '/api/flows/report' || url.pathname === '/api/flows/runs' || flowRunRoute) {
+    if (url.pathname === '/api/flows/sources' || url.pathname === '/api/flows/report' || url.pathname === '/api/flows/runs'
+      || url.pathname === '/api/flows/runs/by-event' || flowRunRoute) {
       if (!ownerAuth || !n8n) throw new HttpError(404, 'Flows requires owner authentication')
       if (req.method !== 'GET') throw new HttpError(405, 'method not allowed')
       const origin = ownerRequestOrigin(req)
@@ -787,6 +788,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         const found = traceId && await storage.getTrace(traceId).then(spans => spans.length > 0, () => false)
         return send(res, 200, { ...detail, ...(found ? { traceId } : {}) })
       }
+      if (url.pathname.endsWith('/by-event')) return send(res, 200, await n8n.flows.findByEvent({ project: q.get('project'), eventId: q.get('eventId'), at: q.get('at') }))
       if (url.pathname.endsWith('/sources')) return send(res, 200, n8n.flows.sources())
       const filters = flowFilters(q)
       return send(res, 200, url.pathname.endsWith('/report') ? n8n.flows.report(filters) : n8n.flows.history(filters, q.get('cursor')))

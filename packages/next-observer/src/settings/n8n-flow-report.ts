@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { n8nRunDetail } from './n8n-run-detail.js'
 import { SettingsError } from './ai.js'
+import { readN8n } from './n8n-http.js'
 import { flowStatuses, type FlowReport, type FlowRun, type FlowRunPage, type FlowSearch, type FlowSource, type FlowStats, type FlowSummary } from './n8n-flow-types.js'
 
 const day = 86_400_000
@@ -16,6 +17,17 @@ const filterSchema = z.object({
   workflow: z.string().min(1).max(128).optional(),
   status: z.enum(flowStatuses).optional(),
   days: z.enum(['1', '7', '30']).optional(),
+})
+const eventWindow = 10 * 60_000
+const eventCandidates = 10
+const eventSchema = z.object({
+  project: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/),
+  eventId: z.string().min(1).max(200),
+  at: z.coerce.number().int().positive(),
+})
+const customData = z.object({
+  id: z.union([z.string(), z.number()]).transform(String),
+  customData: z.object({ event_id: z.unknown().optional() }).nullish(),
 })
 const cursorSchema = z.tuple([z.number().int().nonnegative(), z.uuid(), z.string().min(1).max(128)])
 const collections = `
@@ -98,6 +110,34 @@ export class N8nFlowReport {
     if (!row) throw new SettingsError(404, 'This imported workflow run is unavailable.')
     const { url, apiKey, ...run } = row
     return n8nRunDetail(this.request, url, apiKey, { ...run, sourceLabel: label(url) })
+  }
+
+  /** The imported run whose n8n custom data carries this event_id, started near the time the message arrived. */
+  async findByEvent(raw: unknown): Promise<{ sourceId: string; runId: string }> {
+    const input = eventSchema.safeParse(raw)
+    if (!input.success) throw new SettingsError(400, 'Invalid run lookup.')
+    const { project, eventId, at } = input.data
+    // n8n returns custom data only with the whole run and cannot filter by it: read the closest candidates one by one.
+    const candidates = this.db.prepare(`
+      SELECT e.connectionId AS sourceId, e.id, c.url, c.apiKey
+      FROM n8n_executions e JOIN n8n_connections c ON c.id = e.connectionId AND c.url = e.url
+      WHERE c.project = ? AND e.occurredAt BETWEEN ? AND ?
+        AND EXISTS (SELECT 1 FROM json_each(c.selection) w WHERE json_extract(w.value, '$.id') = e.workflowId)
+      ORDER BY abs(e.occurredAt - ?), e.id LIMIT ?
+    `).all(project, at - eventWindow, at + eventWindow, at, eventCandidates) as { sourceId: string; id: string; url: string; apiKey: string }[]
+    const signal = AbortSignal.timeout(20_000)
+    let failure: SettingsError | undefined
+    for (const run of candidates) {
+      try {
+        const data = customData.safeParse(await readN8n(this.request, run.url, run.apiKey,
+          '/executions/' + encodeURIComponent(run.id) + '?includeData=true&redactExecutionData=true', signal, true, 4 * 1024 * 1024))
+        if (data.success && data.data.id === run.id && data.data.customData?.event_id === eventId) return { sourceId: run.sourceId, runId: run.id }
+      } catch (error) {
+        if (!(error instanceof SettingsError)) throw error
+        failure ??= error
+      }
+    }
+    throw failure ?? new SettingsError(404, 'No n8n run with this event_id was found within 10 minutes of the message.')
   }
 
   sources(): FlowSource[] {

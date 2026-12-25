@@ -88,6 +88,13 @@ export const api = {
   flowSources: () => get<FlowSource[]>('/api/flows/sources'),
   flowReport: (search: FlowSearch) => get<FlowReport>('/api/flows/report' + query(search)),
   flowRun: (sourceId: string, runId: string) => get<FlowRunDetail>(`/api/flows/runs/${encodeURIComponent(sourceId)}/${encodeURIComponent(runId)}`),
+  /** Unlike get(), keeps the observer's reason ("No n8n run … was found …") for the owner. */
+  flowRunByEvent: async (project: string, eventId: string, at: number) => {
+    const res = await fetch('/api/flows/runs/by-event' + query({ project, eventId, at }))
+    const answer = (await res.json().catch(() => null)) as { sourceId: string; runId: string; error?: string } | null
+    if (!res.ok || !answer) throw new Error(answer?.error ?? 'Observer could not look up the run.')
+    return answer
+  },
   flowRuns: (search: FlowSearch, cursor?: string) => get<FlowRunPage>('/api/flows/runs' + query({ ...search, cursor })),
   n8nConnections: () => get<N8nConnection[]>('/api/settings/n8n'),
   testN8nConnection: (body: N8nTarget) => post<N8nProbe>('/api/settings/n8n/test', body),
