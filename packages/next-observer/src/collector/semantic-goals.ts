@@ -1,7 +1,7 @@
 // Goals over recorded sessions, counted as Yandex Metrica counts them (docs/specs/product-analytics.md). A goal is a rule
-// over what Semantic already records — page views (navigation checkpoints) and explicit actions (`recordAction`, the
-// counterpart of `reachGoal`) — so it applies to the sessions recorded before it existed too. All counting is code over
-// the stored checkpoints; nothing here asks a model.
+// over what Semantic already records — page views (navigation checkpoints) and explicit actions (checkpoints with
+// `reason: 'action'`, the counterpart of `reachGoal`) — so it applies to the sessions recorded before it existed too.
+// All counting is code over the stored checkpoints; nothing here asks a model.
 import { randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync } from 'node:sqlite'
