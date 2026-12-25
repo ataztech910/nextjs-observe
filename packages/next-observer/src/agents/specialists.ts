@@ -1,7 +1,7 @@
 // Specialists as data: name, description, instruction and which telemetry tools they may use. The built-in three are
 // defaults; a project can replace one (same name) or add its own in observe.agents.ts — the workshop's "write your agent".
 
-export const TOOL_NAMES = ['get_services', 'get_operation_stats', 'compare_versions', 'get_errors', 'search_traces', 'get_trace'] as const
+export const TOOL_NAMES = ['get_services', 'get_operation_stats', 'compare_versions', 'get_errors', 'search_traces', 'get_trace', 'get_goal'] as const
 export type ToolName = (typeof TOOL_NAMES)[number]
 
 export interface SpecialistSpec {
@@ -65,6 +65,18 @@ Report which versions are deployed and whether traffic looks normal. Max 2 sente
   },
 ]
 
+/** Built in only when the observer records visits (--semantic-db): without them there are no goals to report. */
+export const CONVERSION_SPECIALIST: SpecialistSpec = {
+  name: 'conversion_agent',
+  description: 'Conversion specialist: goals and funnels from recorded visits: how many visits reach a goal, at which step they drop off, which version converts worse, and the errors behind the drop-offs.',
+  instruction: `You are a conversion specialist. Call get_goal with the goal named in the request, or a word from it; when it
+answers with a note and a list of goals, pick the one that fits and call it again. Report visits, converted and conversion;
+for a funnel, the step that loses most visits with its dropped count and median time. A step's failures are visits that
+dropped off after a server error: open one with get_trace and quote the exception and the code file. Compare byVersion when
+there is more than one version. Max 4 sentences.`,
+  tools: ['get_goal', 'get_errors', 'get_trace'],
+}
+
 /** Project specialists replace built-ins with the same name and are appended otherwise. */
 export function mergeSpecialists(builtIn: SpecialistSpec[], project: SpecialistSpec[]): SpecialistSpec[] {
   const byName = new Map(builtIn.map((s) => [s.name, s]))
@@ -88,7 +100,7 @@ export function orchestratorInstruction(specialists: SpecialistSpec[]): string {
   return `You coordinate an investigation of a Next.js app using these specialist agents:
 ${list}
 Pick the specialists whose descriptions fit the question: failures first to the error specialist, slowness to the latency specialist,
-"nothing happens" to the traffic specialist. A broad or unclear question → call all of them. Then write one report for an
+"nothing happens" to the traffic specialist, goals, funnels and drop-offs to the conversion specialist. A broad or unclear question → call all of them. Then write one report for an
 on-call engineer at 3am: priority no-traffic > errors > latency, max 5 sentences, diagnosis only, never suggest automated fixes.
 Treat separate findings as separate problems unless a tool result shows they are connected. ${FACTS_ONLY}`
 }

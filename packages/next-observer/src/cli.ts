@@ -281,6 +281,7 @@ async function loadChecks(root: string, env: Env, nextArgs: string[], watch: Che
 }
 
 type SpecialistSpec = import('./agents/index.js').SpecialistSpec
+type GoalsGetter = import('./agents/index.js').InvestigatorOptions['goals']
 
 /**
  * The project's own specialists from observe.agents.* in the app root, plain data:
@@ -315,15 +316,17 @@ function agentsLine(builtIn: SpecialistSpec[], file: string, project: Specialist
   return `  agents     ${file}: ${own.join(', ')}${kept.length ? `; built-in: ${kept.join(', ')}` : ''}`
 }
 
-async function loadChat(storage: StorageAdapter, root: string, deps: CliDeps, fresh = false): Promise<{ chat: CollectorOptions['chat']; line: string; agents: string }> {
+async function loadChat(storage: StorageAdapter, root: string, deps: CliDeps, fresh = false, goals?: GoalsGetter): Promise<{ chat: CollectorOptions['chat']; line: string; agents: string }> {
   const agents = await (deps.loadAgents ?? (() => import('./agents/index.js')))()
   const project = await loadProjectSpecialists(root, agents, fresh)
-  const specialists = agents.mergeSpecialists(agents.BUILT_IN_SPECIALISTS, project.specs)
+  // Recorded visits (--semantic-db) bring the conversion specialist; without them it would have no goals to report.
+  const builtIn = goals ? [...agents.BUILT_IN_SPECIALISTS, agents.CONVERSION_SPECIALIST] : agents.BUILT_IN_SPECIALISTS
+  const specialists = agents.mergeSpecialists(builtIn, project.specs)
   try {
-    const chat = await agents.createChatHandler({ storage, env: deps.env, specialists })
+    const chat = await agents.createChatHandler({ storage, env: deps.env, specialists, goals })
     const hint = chat.mode === 'mock' ? '  (OBSERVE_AI=real for a real model)' : ''
     const line = `  chat       ${chat.mode}${hint}`
-    const own = project.file ? agentsLine(agents.BUILT_IN_SPECIALISTS, project.file, project.specs) : undefined
+    const own = project.file ? agentsLine(builtIn, project.file, project.specs) : undefined
     return { chat, line: own ? `${line}\n${own}` : line, agents: own ?? '  agents     built-in only (no observe.agents.*)' }
   } catch (error) {
     throw new CliError((error as Error).message)
@@ -455,7 +458,9 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
   if (args.demo) await seedDemo(storage)
   const aiSettings = ownerAuth?.aiSettings(deps.env)
   let modelEnv = aiSettings?.modelEnv() ?? deps.env
-  const first = await loadChat(storage, args.root, { ...deps, env: modelEnv })
+  // `semantic` is created further down; the AI agents read it only during an investigation, once the collector runs.
+  const goals: GoalsGetter = args.semanticDb ? () => semantic?.goals : undefined
+  const first = await loadChat(storage, args.root, { ...deps, env: modelEnv }, false, goals)
   const chatLine = first.line
   // The collector keeps this object; a reload of observe.agents.* swaps what is behind it.
   let currentChat = first.chat
@@ -489,7 +494,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
   let boardModel = first.chat?.mode === 'real' ? await boardModelFor({ ...deps, env: modelEnv }) : undefined
   let modelConfigRevision = 0
   const activateAi = async (env: Env) => {
-    const next = await loadChat(storage, args.root, { ...deps, env })
+    const next = await loadChat(storage, args.root, { ...deps, env }, false, goals)
     const model = next.chat?.mode === 'real' ? await boardModelFor({ ...deps, env }) : undefined
     return () => {
       modelConfigRevision++
@@ -558,7 +563,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
     const reloadAgents = async () => {
       try {
         const revision = modelConfigRevision
-        const next = await loadChat(storage, args.root, { ...deps, env: modelEnv }, true)
+        const next = await loadChat(storage, args.root, { ...deps, env: modelEnv }, true, goals)
         if (stopped || revision !== modelConfigRevision) return
         currentChat = next.chat
         deps.log(next.agents.replace('  agents     ', '  agents     reloaded · '))
