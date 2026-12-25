@@ -583,11 +583,15 @@ period filter the run chart, workflow totals and **Run history**. Choose a workf
 open its history. The failure rate uses successful and failed runs, and p95 uses their
 recorded durations. Charts and history reflect the import period configured for each instance.
 
+![Flows: run totals, the runs chart and a monitored n8n workflow](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/observer-flows.png)
+
 Select a run ID in **Run history** to open its graph and step timeline. The graph highlights
 connections recorded by n8n. If the run's workflow snapshot is unavailable, the graph labels
 the current layout or shows recorded steps on their own. Select a step to see its attempts
 and timings. Observer requests redacted details and displays the error type when returned.
 Use **Open in n8n** to inspect error messages and execution data with your n8n account.
+
+![A failed n8n run: the graph with the failed step, the step timeline and View trace](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/observer-flow-run.png)
 
 **Investigate run** opens an editable draft with the execution and selected step. When n8n
 execution custom data includes a `traceId` or `trace_id` and that trace is retained in Observer,
