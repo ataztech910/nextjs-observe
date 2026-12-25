@@ -134,6 +134,14 @@ Checkpoints need the [proxy route](#sending-to-another-opentelemetry-backend) (`
 it sends them to the observer (`OBSERVE_ENDPOINT`, never to an OTel backend) with the visitor's session and, when set,
 `OBSERVE_API_KEY`.
 
+To count visitors (a returning browser with several visits), send your own visitor id with each checkpoint; the proxy
+passes on only its SHA-256. next-observe sets no cookie: where the id comes from, and the visitor's consent, are yours.
+
+```ts
+publish: (body) => fetch('/__observe/api/semantic/sessions', { method: 'POST', body,
+  headers: { 'content-type': 'application/json', 'x-observe-visitor': visitorId } }).then((res) => res.json()),
+```
+
 Only what the app passes is recorded. Fields named like secrets (`password`, `token`, `cookie`, …) are left out by the
 recorder and refused by the observer, and a checkpoint is at most 64 KiB. Each checkpoint carries the active trace id,
 so the observer links a moment of the visit to the requests it made. Checkpoints are sent one after another in call

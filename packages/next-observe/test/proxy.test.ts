@@ -122,6 +122,17 @@ describe('next-observe/proxy: semantic checkpoints', () => {
     ])
   })
 
+  it("turns the app's visitor id into the observer's browser id: only its SHA-256 leaves the app's server", async () => {
+    await semantic(point, { 'content-type': 'application/json', 'x-observe-visitor': 'visitor-42' })
+    await semantic()
+    const headers = sent.map((s) => s.init.headers as Record<string, string>)
+    expect(headers[0]['x-observe-browser-id']).toBe('a14a714c81943f9cce7fc2bb4ba7aa9032513aa9add3b851da601986e9e75bd0')
+    expect(JSON.stringify(sent[0].init.headers)).not.toContain('visitor-42')
+    expect(headers[1]).not.toHaveProperty('x-observe-browser-id')
+    expect((await semantic(point, { 'content-type': 'application/json', 'x-observe-visitor': 'v'.repeat(201) })).status).toBe(400)
+    expect(sent).toHaveLength(2)
+  })
+
   it('refuses a body without a valid session, an oversized one, and answers 502 without the observer', async () => {
     expect((await semantic('not json')).status).toBe(400)
     expect((await semantic(JSON.stringify({ sessionId: '../other' }))).status).toBe(400)
