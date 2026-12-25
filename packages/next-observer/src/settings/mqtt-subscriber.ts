@@ -6,6 +6,7 @@ import type { HeartbeatSeconds, MqttConnection, MqttHeartbeat, MqttHeartbeats, M
 export const topicLimit = 500
 
 export type MqttTarget = { id: string; url: string; username: string; password: string; topics: string[] }
+export type MqttMiss = { topic: string; liveAt: number | null; expectedSeconds: HeartbeatSeconds }
 type StoredTopic = { topic: string; at: number; size: number; retained: number; eventId: string | null; traceId: string | null; liveAt: number | null }
 type Entry = { client: MqttClient; state: MqttState; subscribedAt?: number }
 
@@ -121,6 +122,18 @@ export class MqttSubscriber {
     const seen = new Set((this.db.prepare('SELECT topic FROM mqtt_topics WHERE connectionId = ?').all(connectionId) as { topic: string }[]).map(row => row.topic))
     return Object.entries(heartbeats).filter(([filter]) => !/[+#]/.test(filter) && !seen.has(filter)).sort(([a], [b]) => a.localeCompare(b))
       .map(([topic, seconds]) => ({ topic, heartbeat: this.heartbeat(connectionId, undefined, seconds) }))
+  }
+
+  /** Topics and waiting filters whose heartbeat is missed now, with their last live message (null: none so far). */
+  missed(connectionId: string, heartbeats: MqttHeartbeats): MqttMiss[] {
+    const rows = this.db.prepare('SELECT topic, liveAt FROM mqtt_topics WHERE connectionId = ?').all(connectionId) as { topic: string; liveAt: number | null }[]
+    const waiting = this.waiting(connectionId, heartbeats).map(({ topic }) => ({ topic, liveAt: null }))
+    return [...rows, ...waiting].flatMap(({ topic, liveAt }) => {
+      const expected = Object.entries(heartbeats).filter(([filter]) => matches(filter, topic)).map(([, seconds]) => seconds)
+      if (!expected.length) return []
+      const expectedSeconds = Math.min(...expected) as HeartbeatSeconds
+      return this.heartbeat(connectionId, liveAt ?? undefined, expectedSeconds).status === 'missed' ? [{ topic, liveAt, expectedSeconds }] : []
+    })
   }
 
   private heartbeat(connectionId: string, liveAt: number | undefined, expectedSeconds: HeartbeatSeconds): MqttHeartbeat {

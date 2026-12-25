@@ -625,6 +625,14 @@ restart of Observer does not flag every device at once, and a topic shows no sta
 Observer is not subscribed. A filter without `+` or `#` that never sent a message is listed
 as well and flagged after the interval.
 
+To hear about it in Telegram, add a rule in **Alerts** with the trigger **MQTT heartbeat
+missed**, for one broker connection and either one filter with a heartbeat or all of them.
+Observer checks every 15 seconds and sends one message per silence, with the topic, the
+interval, the last live message and a link to Settings → Integrations. The same silence is not
+reported again, also after a restart of Observer; the topic alerts again once a live message
+arrived and the device fell silent again. The rule's cooldown applies as for other rules: a
+miss during the cooldown is recorded as skipped.
+
 ### Connect an assistant to workflow monitoring
 
 In **Settings → Integrations → Connect an assistant**, choose a monitored project and

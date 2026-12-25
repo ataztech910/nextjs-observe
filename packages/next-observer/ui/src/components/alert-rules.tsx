@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, type AlertRule, type AlertRuleInput, type FlowSource } from '@/api'
+import { api, type AlertRule, type AlertRuleInput, type FlowSource, type MqttConnection } from '@/api'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/components/ui/confirm'
 
@@ -10,7 +10,7 @@ const incidentLabels = {
   high_error_rate: 'High error rate', high_latency: 'High latency', no_traffic: 'No traffic',
   data_integrity: 'Data integrity failure', check_failed: 'Synthetic check failed',
 } as const
-const sourceLabels = { incident: 'Observer incident', external: 'External event', goal: 'Goal below target', flow: 'n8n workflow failed' } as const
+const sourceLabels = { incident: 'Observer incident', external: 'External event', goal: 'Goal below target', flow: 'n8n workflow failed', heartbeat: 'MQTT heartbeat missed' } as const
 
 export function AlertRulesPanel({ rules, goalsAvailable, externalAvailable }: {
   rules: AlertRule[]; goalsAvailable: boolean; externalAvailable: boolean
@@ -20,6 +20,7 @@ export function AlertRulesPanel({ rules, goalsAvailable, externalAvailable }: {
   const [dialog, confirm] = useConfirm()
   const goals = useQuery({ queryKey: ['alert-goals'], queryFn: () => api.goals(), enabled: goalsAvailable })
   const flows = useQuery({ queryKey: ['flow-sources'], queryFn: api.flowSources, retry: false })
+  const brokers = useQuery({ queryKey: ['mqtt-connections'], queryFn: api.mqttConnections, retry: false })
   const mutate = useMutation({
     mutationFn: api.changeAlertRule,
     onSuccess: response => {
@@ -41,6 +42,10 @@ export function AlertRulesPanel({ rules, goalsAvailable, externalAvailable }: {
       const workflow = source?.workflows.find(item => item.id === condition.workflowId)
       return [source ? `${source.project} · ${source.label}` : 'Unavailable n8n instance', workflow?.name ?? condition.workflowId ?? 'All monitored workflows'].join(' · ')
     }
+    if (condition.kind === 'heartbeat') {
+      const broker = brokers.data?.find(item => item.id === condition.connectionId)
+      return [broker ? `${broker.project} · ${broker.url}` : 'Unavailable MQTT broker', condition.filter ?? 'All filters with a heartbeat'].join(' · ')
+    }
     const goal = goals.data?.find(entry => entry.id === condition.goalId)
     return `${goal?.name ?? condition.goalId} · below ${condition.below}${condition.metric === 'conversion' ? '%' : ' conversions'} in ${condition.window}`
   }
@@ -53,7 +58,7 @@ export function AlertRulesPanel({ rules, goalsAvailable, externalAvailable }: {
     {mutate.error && <p role="alert" className="text-sm text-destructive">{mutate.error.message}</p>}
     {editor && <RuleEditor key={editor === 'new' ? 'new' : editor.id} rule={editor === 'new' ? undefined : editor}
       goals={goals.data ?? []} goalsAvailable={goalsAvailable} externalAvailable={externalAvailable}
-      flows={flows.data ?? []} saving={mutate.isPending} close={() => { mutate.reset(); setEditor(undefined) }}
+      flows={flows.data ?? []} brokers={brokers.data ?? []} saving={mutate.isPending} close={() => { mutate.reset(); setEditor(undefined) }}
       save={rule => mutate.mutate(editor === 'new' ? { action: 'create', rule } : { action: 'update', id: editor.id, rule },
         { onSuccess: () => setEditor(undefined) })} />}
     {rules.length ? <ul className="divide-y border-y">{rules.map(rule => <li key={rule.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
@@ -80,15 +85,18 @@ export function AlertRulesPanel({ rules, goalsAvailable, externalAvailable }: {
   </section>
 }
 
-function RuleEditor({ rule, goals, goalsAvailable, externalAvailable, flows, saving, save, close }: {
+function RuleEditor({ rule, goals, goalsAvailable, externalAvailable, flows, brokers, saving, save, close }: {
   rule?: AlertRule; goals: { id: string; name: string; app: string }[]; goalsAvailable: boolean; externalAvailable: boolean
-  flows: FlowSource[]; saving: boolean; save: (rule: AlertRuleInput) => void; close: () => void
+  flows: FlowSource[]; brokers: MqttConnection[]; saving: boolean; save: (rule: AlertRuleInput) => void; close: () => void
 }) {
   const condition = rule?.condition
   const [kind, setKind] = useState<AlertRuleInput['condition']['kind']>(condition?.kind ?? 'incident')
   const savedFlow = condition?.kind === 'flow' ? condition : undefined
   const [flowSource, setFlowSource] = useState(savedFlow?.sourceId ?? '')
   const workflows = flows.find(source => source.id === flowSource)?.workflows ?? []
+  const savedBeat = condition?.kind === 'heartbeat' ? condition : undefined
+  const [brokerId, setBrokerId] = useState(savedBeat?.connectionId ?? '')
+  const watched = Object.keys(brokers.find(broker => broker.id === brokerId)?.heartbeats ?? {}).sort((a, b) => a.localeCompare(b))
   const [metric, setMetric] = useState<'converted' | 'conversion'>(condition?.kind === 'goal' ? condition.metric : 'converted')
   const savedService = condition?.kind === 'incident' ? condition.service : undefined
   const [serviceChoice, setServiceChoice] = useState(savedService ? `service:${savedService}` : 'all')
@@ -109,6 +117,7 @@ function RuleEditor({ rule, goals, goalsAvailable, externalAvailable, flows, sav
     } })
     if (kind === 'external') save({ ...base, condition: { kind, app: value('app') || undefined } })
     if (kind === 'flow') save({ ...base, condition: { kind, sourceId: flowSource, workflowId: value('workflow') || undefined } })
+    if (kind === 'heartbeat') save({ ...base, condition: { kind, connectionId: brokerId, filter: value('filter') || undefined } })
     if (kind === 'goal') save({ ...base, condition: {
       kind, goalId: value('goal'), metric, below: Number(value('below')), minVisits: Number(value('minVisits')),
       window: value('window') as '1h' | '24h' | '7d',
@@ -122,7 +131,8 @@ function RuleEditor({ rule, goals, goalsAvailable, externalAvailable, flows, sav
       <label className={fields}>Trigger
         <select className={control} value={kind} onChange={event => setKind(event.target.value as typeof kind)}>
           {Object.entries(sourceLabels).map(([key, label]) => <option key={key} value={key}
-            disabled={key === 'external' && !externalAvailable || key === 'goal' && !goalsAvailable || key === 'flow' && !flows.length && !savedFlow}>{label}</option>)}
+            disabled={key === 'external' && !externalAvailable || key === 'goal' && !goalsAvailable || key === 'flow' && !flows.length && !savedFlow
+              || key === 'heartbeat' && !brokers.length && !savedBeat}>{label}</option>)}
         </select>
       </label>
       {kind === 'incident' && <>
@@ -163,6 +173,20 @@ function RuleEditor({ rule, goals, goalsAvailable, externalAvailable, flows, sav
           {workflows.map(workflow => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}
         </select></label>
       </>}
+      {kind === 'heartbeat' && <>
+        <label className={fields}>MQTT broker<select aria-label="MQTT broker" className={control} value={brokerId} onChange={event => setBrokerId(event.target.value)} required>
+          <option value="">Choose a broker</option>
+          {savedBeat && !brokers.some(broker => broker.id === savedBeat.connectionId) && <option value={savedBeat.connectionId}>Unavailable MQTT broker</option>}
+          {brokers.map(broker => <option key={broker.id} value={broker.id}>{broker.project} · {broker.url}</option>)}
+        </select></label>
+        <label className={fields}>Topic filter<select aria-label="Topic filter" key={brokerId} className={control} name="filter" disabled={!brokerId}
+          defaultValue={brokerId === savedBeat?.connectionId ? savedBeat?.filter ?? '' : ''}>
+          <option value="">All filters with a heartbeat</option>
+          {savedBeat?.filter && brokerId === savedBeat.connectionId && !watched.includes(savedBeat.filter) &&
+            <option value={savedBeat.filter}>{savedBeat.filter} (no heartbeat)</option>}
+          {watched.map(filter => <option key={filter} value={filter}>{filter}</option>)}
+        </select></label>
+      </>}
       {kind === 'goal' && <>
         <label className={fields}>Goal<select className={control} name="goal" required defaultValue={condition?.kind === 'goal' ? condition.goalId : ''}>
           <option value="">Choose a goal</option>
@@ -186,6 +210,7 @@ function RuleEditor({ rule, goals, goalsAvailable, externalAvailable, flows, sav
       <label className="flex items-center gap-2 text-sm"><input name="enabled" type="checkbox" defaultChecked={rule?.enabled ?? true} /> Active</label>
     </fieldset>
     {kind === 'goal' && <p className="text-xs text-muted-foreground">Observer checks once a minute and alerts again after the goal recovers and falls below the threshold.</p>}
+    {kind === 'heartbeat' && <p className="text-xs text-muted-foreground">Observer checks every 15 seconds and sends one message for each silence: a topic alerts again only after a new live message and a new miss. Set the intervals in Settings → Integrations.</p>}
     <div className="flex gap-2">
       <Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save rule'}</Button>
       <Button type="button" variant="outline" onClick={close}>Cancel</Button>

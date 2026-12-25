@@ -1,4 +1,4 @@
-export type AlertSource = 'incident' | 'external' | 'goal' | 'flow' | 'test'
+export type AlertSource = 'incident' | 'external' | 'goal' | 'flow' | 'heartbeat' | 'test'
 export type DeliveryStatus = 'sending' | 'sent' | 'failed' | 'unconfirmed' | 'skipped'
 
 export interface AlertDelivery {
@@ -28,6 +28,8 @@ export type AlertCondition =
   | { kind: 'incident'; event?: typeof INCIDENT_TYPES[number]; severity?: 'warning' | 'critical'; service?: string }
   | { kind: 'external'; app?: string }
   | { kind: 'flow'; sourceId: string; workflowId?: string }
+  /** A topic under one watched filter of an MQTT connection (any watched filter when omitted) missed its heartbeat. */
+  | { kind: 'heartbeat'; connectionId: string; filter?: string }
   | { kind: 'goal'; goalId: string; window: AlertWindow; metric: 'converted' | 'conversion'; below: number; minVisits: number }
 export interface AlertRuleInput {
   name: string

@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import mqtt from 'mqtt'
 import { z } from 'zod'
 import { SettingsError } from './ai.js'
-import { MqttSubscriber } from './mqtt-subscriber.js'
+import { MqttSubscriber, type MqttMiss } from './mqtt-subscriber.js'
 import { heartbeatIntervals, type MqttConnection, type MqttHeartbeats } from './mqtt-types.js'
 
 /** MQTT topic filter: `+` fills a whole level, `#` only as the last level. */
@@ -102,6 +102,13 @@ export class MqttSettings {
       ...stored, topics: JSON.parse(topics), heartbeats, ...(state ? { state } : {}),
       messages: this.subscriber.topics(stored.id, heartbeats), waiting: this.subscriber.waiting(stored.id, heartbeats),
     }
+  }
+
+  /** Every topic of every connection whose heartbeat is missed now. */
+  missed(): (MqttMiss & { connectionId: string; project: string })[] {
+    return (this.db.prepare('SELECT id, project, heartbeats FROM mqtt_connections').all() as Pick<Stored, 'id' | 'project' | 'heartbeats'>[])
+      .flatMap(({ id, project, heartbeats }) => this.subscriber.missed(id, JSON.parse(heartbeats) as MqttHeartbeats)
+        .map(miss => ({ ...miss, connectionId: id, project })))
   }
 
   list(project?: string): MqttConnection[] {
