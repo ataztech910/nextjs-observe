@@ -83,6 +83,8 @@ the actions, prompts and answers of an AI feature — one checkpoint per change,
 kept in SQLite (`--semantic-db`). A session opens as a timeline; **Replay** shows a checkpoint in the app itself, and
 product feedback left on a page — the problem the person saw and what they expected instead — becomes a task. Sessions are people by default: a browser driven by automation is marked
 and filtered apart (**Traffic**), and what the observer's own check runs record is not kept at all.
+Locally, without an ingest key, the app's server writes checkpoints through the loopback host with no login, as it
+sends traces; with a key it sends `x-api-key` and `x-observe-session`.
 
 ![A semantic session: the pages a visitor opened, in order, with replay](https://raw.githubusercontent.com/ataztech910/nextjs-observe/master/docs/screenshots/semantic.png)
 
