@@ -4,7 +4,7 @@ import type { ChatEvent, ChatHandler } from '../collector/chat.js'
 import type { StorageAdapter } from '../collector/types.js'
 import type { QueryOptions } from '../debug/queries.js'
 import { cardKey, cardsFromResult } from './cards.js'
-import { createInvestigator } from './investigator.js'
+import { createInvestigator, type InvestigatorOptions } from './investigator.js'
 import type { SpecialistSpec } from './specialists.js'
 import { usageRates } from '../settings/ai.js'
 import { getModel, resolveAiMode, type Env } from './model.js'
@@ -22,6 +22,8 @@ export interface ChatHandlerOptions {
   model?: BaseLlm | string
   /** Default: the built-in specialists; the CLI merges in the project's observe.agents file. */
   specialists?: SpecialistSpec[]
+  /** The goals of recorded visits, for get_goal. */
+  goals?: InvestigatorOptions['goals']
   /**
    * How long one model call may take before it is started again (once). Default: OBSERVE_MODEL_TIMEOUT_MS, else 90 s.
    * Separate from `timeoutMs`, which limits the whole investigation.
@@ -59,6 +61,7 @@ export async function createChatHandler(options: ChatHandlerOptions): Promise<{ 
     model,
     queryOptions: options.queryOptions,
     specialists: options.specialists,
+    goals: options.goals,
   })
   const timeoutMs = options.timeoutMs ?? 240_000
 
