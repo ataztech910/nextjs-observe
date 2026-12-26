@@ -48,11 +48,18 @@ async function checkpoint(request: Request): Promise<Response> {
   let session: unknown
   try { session = (JSON.parse(body) as { sessionId?: unknown } | null)?.sessionId } catch { /* not JSON: no session */ }
   if (typeof session !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/.test(session)) return json(400, { error: 'expected a semantic checkpoint with its sessionId' })
+  // The app's own visitor id, if it sends one: the observer counts visitors by its SHA-256 and never sees the id itself.
+  const visitor = request.headers.get('x-observe-visitor')
+  if (visitor !== null && (visitor.length < 1 || visitor.length > 200)) return json(400, { error: 'x-observe-visitor must be 1–200 characters' })
+  const browser = visitor === null ? undefined : await sha256(visitor)
   const key = process.env.OBSERVE_API_KEY
   try {
     const upstream = await fetch(`${resolveServerOptions().endpoint}/api/semantic/sessions`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-observe-session': session, ...(key ? { 'x-api-key': key } : {}) },
+      headers: {
+        'content-type': 'application/json', 'x-observe-session': session,
+        ...(key ? { 'x-api-key': key } : {}), ...(browser ? { 'x-observe-browser-id': browser } : {}),
+      },
       body,
     })
     return new Response(await upstream.arrayBuffer(), {
@@ -62,4 +69,10 @@ async function checkpoint(request: Request): Promise<Response> {
   } catch {
     return json(502, { error: 'observer unreachable' })
   }
+}
+
+/** Hex SHA-256 with Web Crypto: the same in Node and on the Edge runtime. */
+async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
