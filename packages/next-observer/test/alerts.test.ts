@@ -1,8 +1,10 @@
 import { DatabaseSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
+import { AlertRules } from '../src/alerts/rules.js'
 import { TelegramAlerts } from '../src/alerts/telegram.js'
 import { OwnerAuthStore } from '../src/auth/owner-store.js'
 import { startCollector } from '../src/collector/server.js'
+import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 const botToken = ['123456', 'test-token-for-alerts-only'].join(':')
 const settings = { enabled: true, incidents: false, external: true, chatId: '-100123', botToken }
@@ -12,10 +14,11 @@ it('keeps Telegram secrets private and deduplicates concurrent and replayed exte
   const db = new DatabaseSync(':memory:')
   let finish: (response: Response) => void = () => {}
   const transport = vi.fn<typeof fetch>(() => new Promise(resolve => { finish = resolve }))
-  const alerts = new TelegramAlerts(db, transport)
+  const alerts = new TelegramAlerts(db, MemoryRecordStore.open(), transport)
   try {
-    expect(alerts.save(settings, true)).toEqual({ enabled: true, incidents: false, external: true, chatId: '-100123', externalAvailable: true, hasBotToken: true })
+    expect(await alerts.save(settings, true)).toEqual({ enabled: true, incidents: false, external: true, chatId: '-100123', externalAvailable: true, hasBotToken: true })
     const pending = alerts.external(message, 'https://observer.example')
+    await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(1))
     expect(alerts.history()[0].status).toBe('sending')
     expect((await alerts.external(message, 'https://observer.example')).status).toBe('sending')
     expect(transport).toHaveBeenCalledTimes(1)
@@ -26,7 +29,7 @@ it('keeps Telegram secrets private and deduplicates concurrent and replayed exte
     })
     finish(Response.json({ ok: true, result: { message_id: 17 } }))
     expect(await pending).toMatchObject({ status: 'sent', messageId: 17 })
-    const restarted = new TelegramAlerts(db, transport)
+    const restarted = new TelegramAlerts(db, MemoryRecordStore.open(), transport)
     expect(await restarted.external(message, 'https://observer.example')).toMatchObject({ status: 'sent', messageId: 17 })
     expect(transport).toHaveBeenCalledTimes(1)
     await restarted.close()
@@ -38,13 +41,13 @@ it('records provider errors without retaining secrets or ambiguous deliveries as
   const transport = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json({ ok: false, error_code: 403, description: botToken }, { status: 403 }))
     .mockRejectedValueOnce(new Error(botToken))
-  const alerts = new TelegramAlerts(db, transport)
+  const alerts = new TelegramAlerts(db, MemoryRecordStore.open(), transport)
   try {
-    alerts.save(settings, true)
+    await alerts.save(settings, true)
     expect(await alerts.test('https://observer.example')).toMatchObject({ status: 'failed' })
     expect(await alerts.test('https://observer.example')).toMatchObject({ status: 'unconfirmed' })
     expect(JSON.stringify(alerts.history())).not.toContain(botToken)
-    alerts.save({ ...settings, botToken: undefined, enabled: false }, true)
+    await alerts.save({ ...settings, botToken: undefined, enabled: false }, true)
     expect(await alerts.external(message, 'https://observer.example')).toMatchObject({ status: 'skipped' })
     expect(transport).toHaveBeenCalledTimes(2)
   } finally { await alerts.close(); db.close() }
@@ -54,7 +57,7 @@ it('allows an ingest key to submit enabled external alerts while management requ
   const ownerAuth = new OwnerAuthStore(':memory:')
   const db = new DatabaseSync(':memory:')
   const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ ok: true, result: { message_id: 17 } }))
-  const alerts = new TelegramAlerts(db, transport)
+  const alerts = new TelegramAlerts(db, MemoryRecordStore.open(), transport)
   const collector = await startCollector({ port: 0, ownerAuth, alerts, apiKey: 'test-ingest', uiDir: false })
   async function request(path: string, body?: unknown, headers: Record<string, string> = {}) {
     return fetch(collector.url + path, {
@@ -85,16 +88,16 @@ it('allows an ingest key to submit enabled external alerts while management requ
 it('routes external events by application and records paused rules as skipped', async () => {
   const db = new DatabaseSync(':memory:')
   const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ ok: true, result: { message_id: 17 } }))
-  const alerts = new TelegramAlerts(db, transport)
+  const alerts = new TelegramAlerts(db, MemoryRecordStore.open(), transport)
   try {
-    alerts.save({ enabled: true, chatId: settings.chatId, botToken }, true)
-    const [rule] = alerts.changeRules({ action: 'create', rule: {
+    await alerts.save({ enabled: true, chatId: settings.chatId, botToken }, true)
+    const [rule] = await alerts.changeRules({ action: 'create', rule: {
       name: 'Registration demo', enabled: true, cooldownMinutes: 10, condition: { kind: 'external', app: 'registration-demo' },
     } }, () => {})
     expect(await alerts.external({ ...message, app: 'another-app' }, 'https://observer.example')).toMatchObject({ status: 'skipped' })
     expect(await alerts.external({ ...message, app: 'registration-demo' }, 'https://observer.example')).toMatchObject({ status: 'sent', rule: rule.name })
     expect(await alerts.external({ ...message, id: 'later', app: 'registration-demo' }, 'https://observer.example')).toMatchObject({ status: 'skipped', detail: 'Alert rule is in cooldown.' })
-    alerts.changeRules({ action: 'setEnabled', id: rule.id, enabled: false }, () => {})
+    await alerts.changeRules({ action: 'setEnabled', id: rule.id, enabled: false }, () => {})
     expect(await alerts.external({ ...message, id: 'paused', app: 'registration-demo' }, 'https://observer.example'))
       .toMatchObject({ status: 'skipped', detail: 'No active alert rule matched this event.' })
     expect(transport).toHaveBeenCalledTimes(1)
@@ -104,22 +107,22 @@ it('routes external events by application and records paused rules as skipped', 
 it('sends one goal alert per breach and rearms after recovery', async () => {
   const db = new DatabaseSync(':memory:')
   const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ ok: true, result: { message_id: 17 } }))
-  const alerts = new TelegramAlerts(db, transport)
+  const alerts = new TelegramAlerts(db, MemoryRecordStore.open(), transport)
   try {
-    alerts.save({ enabled: true, chatId: settings.chatId, botToken }, true)
+    await alerts.save({ enabled: true, chatId: settings.chatId, botToken }, true)
     const goalId = 'c'.repeat(16)
-    alerts.changeRules({ action: 'create', rule: {
+    await alerts.changeRules({ action: 'create', rule: {
       name: 'Daily registrations', enabled: true, cooldownMinutes: 0,
       condition: { kind: 'goal', goalId, metric: 'converted', window: '24h', below: 10, minVisits: 5 },
     } }, () => {})
     const apply = (converted: number, sessions: number) => alerts.evaluateGoals('https://observer.example', () => ({ name: 'Registrations', converted, sessions }))
-    apply(0, 3)
+    await apply(0, 3)
     expect(transport).toHaveBeenCalledTimes(0)
-    apply(3, 15)
-    apply(4, 16)
+    await apply(3, 15)
+    await apply(4, 16)
     expect(transport).toHaveBeenCalledTimes(1)
-    apply(12, 16)
-    apply(3, 15)
+    await apply(12, 16)
+    await apply(3, 15)
     expect(transport).toHaveBeenCalledTimes(2)
     const body = JSON.parse(String(transport.mock.calls[0][1]?.body))
     expect(body.text).toContain('3 conversions over the last 24h')
@@ -129,28 +132,59 @@ it('sends one goal alert per breach and rearms after recovery', async () => {
   } finally { await alerts.close(); db.close() }
 })
 
-it('keeps existing channel selections as editable rules on upgrade', async () => {
-  const db = new DatabaseSync(':memory:')
-  db.exec('CREATE TABLE alert_settings (id INTEGER PRIMARY KEY, value TEXT NOT NULL)')
-  db.prepare('INSERT INTO alert_settings VALUES (1, ?)').run(JSON.stringify({ ...settings, incidents: true }))
-  const first = new TelegramAlerts(db)
-  expect(first.rules.list().map(rule => rule.condition.kind)).toEqual(['incident', 'external'])
-  first.changeRules({ action: 'delete', id: 'legacy-external' }, () => {})
-  const second = new TelegramAlerts(db)
-  expect(second.rules.list().map(rule => rule.condition.kind)).toEqual(['incident'])
-  await first.close()
-  await second.close()
-  db.close()
+it('shares the rules, their cooldown and a goal breach between two observers on one store', async () => {
+  const records = MemoryRecordStore.open()
+  const transport = vi.fn<typeof fetch>(async () => Response.json({ ok: true, result: { message_id: 31 } }))
+  const [dbA, dbB] = [new DatabaseSync(':memory:'), new DatabaseSync(':memory:')]
+  const a = new TelegramAlerts(dbA, records, transport)
+  const b = new TelegramAlerts(dbB, records, transport)
+  const origin = 'https://observer.example'
+  const connectionId = '00000000-0000-4000-8000-000000000002'
+  try {
+    for (const alerts of [a, b]) await alerts.save({ enabled: true, chatId: settings.chatId, botToken }, false)
+    const [created] = await a.changeRules({ action: 'create', rule: {
+      name: 'Gateway', enabled: true, cooldownMinutes: 10, condition: { kind: 'heartbeat', connectionId },
+    } }, () => {})
+    expect((await b.rules.list()).map(rule => rule.id)).toEqual([created.id])
+    // Both read the rule before either fired it: the store decides who sends.
+    const miss = (topic: string) => [{ connectionId, project: 'shop', topic, liveAt: null, expectedSeconds: 60 as const }]
+    await Promise.all([a.heartbeatMisses(miss('gate/a'), origin), b.heartbeatMisses(miss('gate/b'), origin)])
+    expect([...a.history(), ...b.history()].map(delivery => delivery.status).sort()).toEqual(['sending', 'skipped'])
+
+    await a.changeRules({ action: 'create', rule: {
+      name: 'Sales', enabled: true, cooldownMinutes: 0,
+      condition: { kind: 'goal', goalId: 'd'.repeat(16), metric: 'converted', window: '24h', below: 10, minVisits: 0 },
+    } }, () => {})
+    const low = () => ({ name: 'Sales', converted: 1, sessions: 5 })
+    await Promise.all([a.evaluateGoals(origin, low), b.evaluateGoals(origin, low)])
+    await a.close()
+    await b.close()
+    expect(transport).toHaveBeenCalledTimes(2)
+
+    await a.changeRules({ action: 'delete', id: created.id }, () => {})
+    expect((await b.rules.list()).map(rule => rule.name)).toEqual(['Sales'])
+  } finally { await a.close(); await b.close(); dbA.close(); dbB.close() }
+})
+
+it('moves the rules to another store with setStrategy', async () => {
+  const rule = (name: string) => ({ action: 'create', rule: { name, enabled: true, cooldownMinutes: 0, condition: { kind: 'external' } } })
+  const rules = new AlertRules(MemoryRecordStore.open())
+  await rules.change(rule('First'))
+  const other = MemoryRecordStore.open()
+  rules.setStrategy(other)
+  expect(await rules.list()).toEqual([])
+  await rules.change(rule('Second'))
+  expect((await new AlertRules(other).list()).map(item => item.name)).toEqual(['Second'])
 })
 
 it('matches only newly failed n8n runs and keeps cooldown and deduplication across concurrent deliveries', async () => {
   const db = new DatabaseSync(':memory:')
   const transport = vi.fn<typeof fetch>(async () => Response.json({ ok: true, result: { message_id: 23 } }))
-  const alerts = new TelegramAlerts(db, transport)
+  const alerts = new TelegramAlerts(db, MemoryRecordStore.open(), transport)
   const sourceId = '00000000-0000-4000-8000-000000000001'
   try {
-    alerts.save({ enabled: true, chatId: settings.chatId, botToken }, false)
-    alerts.changeRules({ action: 'create', rule: {
+    await alerts.save({ enabled: true, chatId: settings.chatId, botToken }, false)
+    await alerts.changeRules({ action: 'create', rule: {
       name: 'Checkout flow', enabled: true, cooldownMinutes: 10, condition: { kind: 'flow', sourceId, workflowId: 'checkout' },
     } }, () => {})
     const failure = { sourceId, url: 'https://n8n.example', project: 'shop', workflowId: 'checkout', name: 'Checkout', runId: '11', failedAt: Date.now() }
