@@ -1,5 +1,4 @@
-import { DatabaseSync } from 'node:sqlite'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { N8nSettings } from '../src/settings/n8n.js'
 import { executionCollection, N8nSync, syncProgressSchema } from '../src/settings/n8n-sync.js'
 import { MemoryRecordStore } from './contract/memory-record-store.js'
@@ -7,7 +6,6 @@ import { MemoryRecordStore } from './contract/memory-record-store.js'
 const day = 86_400_000
 const workflow = { id: 'one', name: 'Webhook', active: true }
 const start = Date.UTC(2026, 11, 22)
-const dbs: DatabaseSync[] = []
 
 function run(id: string, age: number, status = 'success') {
   return {
@@ -25,17 +23,15 @@ async function fixture() {
     if (url.pathname.endsWith('/workflows/one')) return Response.json(workflow)
     return executions(input, init)
   })
-  const db = new DatabaseSync(':memory:')
-  dbs.push(db)
   const store = MemoryRecordStore.open()
-  const settings = new N8nSettings(store, db, request)
-  const sync = () => new N8nSync(db, store, (project, through) => settings.connections(project, through), request, () => now)
+  const settings = new N8nSettings(store, request)
+  const sync = () => new N8nSync(store, (project, through) => settings.connections(project, through), request, () => now)
   const progress = () => store.collection<Record<string, unknown>>('n8n_sync_progress', syncProgressSchema)
   const connect = (url = 'https://workflows.example.test', historyDays: 1 | 7 | 30 = 1) =>
     settings.save({ url, project: 'demo', key: 'secret-key', workflowIds: ['one'], historyDays })
   const connection = await connect()
   return {
-    db, store, settings, request, connection, connect,
+    store, settings, request, connection, connect,
     sync, progress,
     runs: async () => (await executionCollection(store)).find({ orderBy: [['id', 'asc']] }),
     status: async (id = connection.id, worker = sync()) => worker.status((await settings.connections()).find(item => item.id === id)!),
@@ -43,10 +39,6 @@ async function fixture() {
     advance: (ms: number) => { now += ms },
   }
 }
-
-afterEach(() => {
-  for (const db of dbs.splice(0)) db.close()
-})
 
 describe('n8n execution synchronization', () => {
   it('resumes a cursor after recreating the worker, applies the history limit and upserts overlaps', async () => {
@@ -111,9 +103,7 @@ describe('n8n execution synchronization', () => {
     f.route(async () => Response.json({ data: [failed], nextCursor: null }))
     await f.sync().runOnce()
     expect(await f.runs()).toMatchObject([{ id: '7', failed: 1, completed: 1, durationMs: 250 }])
-    const otherDb = new DatabaseSync(':memory:')
-    dbs.push(otherDb)
-    const other = new N8nSettings(f.store, otherDb, f.request)
+    const other = new N8nSettings(f.store, f.request)
     expect((await other.flows.detail(f.connection.id, '7')).run).toMatchObject({ id: '7', status: 'error', name: 'Webhook', durationMs: 250 })
   })
 

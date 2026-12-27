@@ -1,5 +1,4 @@
-import { DatabaseSync } from 'node:sqlite'
-import { afterEach, expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { OwnerAuthStore } from '../src/auth/owner-store.js'
 import { MemoryStorage } from '../src/collector/memory-storage.js'
 import { startCollector } from '../src/collector/server.js'
@@ -13,13 +12,9 @@ const minute = 60_000
 const alpha = '00000000-0000-4000-8000-000000000001'
 const beta = '00000000-0000-4000-8000-000000000002'
 const url = 'https://workflows.example.test'
-const dbs: DatabaseSync[] = []
-afterEach(() => { for (const db of dbs.splice(0)) db.close() })
 
 /** Imported runs and the custom data n8n returns for each of them. */
 async function fixture(runs: { id: string; source?: string; offset: number; eventId?: string; workflow?: string; status?: number }[]) {
-  const db = new DatabaseSync(':memory:')
-  dbs.push(db)
   const store = MemoryRecordStore.open()
   const executions = await executionCollection(store)
   const workflows = [{ id: 'devices', name: 'Device events', active: true }]
@@ -42,7 +37,7 @@ async function fixture(runs: { id: string; source?: string; offset: number; even
     return Response.json({ id, workflowId: run.workflow ?? 'devices', customData: run.eventId ? { event_id: run.eventId } : {} })
   })
   const looked = () => transport.mock.calls.map(([input]) => /\/executions\/([^?]+)/.exec(String(input))![1])
-  return { report: new N8nFlowReport(db, store, loaded, () => at, transport), transport, looked }
+  return { report: new N8nFlowReport(store, loaded, () => at, transport), transport, looked }
 }
 
 it('opens the run whose custom data carries the event_id, not the closest run', async () => {
@@ -80,9 +75,7 @@ it('keeps looking past an n8n error and reports it when nothing matched', async 
 
 it('serves the lookup only to the signed-in owner', async () => {
   const ownerAuth = new OwnerAuthStore(':memory:')
-  const db = new DatabaseSync(':memory:')
-  dbs.push(db)
-  const n8n = new N8nSettings(MemoryRecordStore.open(), db)
+  const n8n = new N8nSettings(MemoryRecordStore.open())
   const collector = await startCollector({ port: 0, ownerAuth, n8n, storage: new MemoryStorage(), uiDir: false })
   try {
     const base = collector.url

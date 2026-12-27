@@ -1,4 +1,3 @@
-import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { n8nRunDetail } from './n8n-run-detail.js'
 import { SettingsError } from './ai.js'
@@ -104,8 +103,6 @@ export class N8nFlowReport {
   private opened?: Promise<Collection<StoredExecution>>
 
   constructor(
-    _db: DatabaseSync, // unused; the parameter goes when the sync stops writing the SQLite copy
-
     private store: RecordStore,
     private readonly connections: N8nConnections,
     private readonly now = Date.now,
