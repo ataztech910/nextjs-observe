@@ -30,6 +30,15 @@ describe('server', () => {
     expect(spans()[0].attributes).toEqual({ 'code.function': 'add', 'code.filepath': 'lib.ts', 'observe.kind': 'function' })
   })
 
+  it('names a route handler span after its route, never "render"', async () => {
+    const observe = await load()
+    observe.run('POST', 'handler', 'app/api/pay/route.ts', () => 1)
+    observe.run('GET', 'handler', 'src/app/(shop)/@modal/api/items/[id]/route.ts', () => 1)
+    observe.run('GET', 'handler', 'app/route.ts', () => 1)
+    expect(spans().map((s) => s.name)).toEqual(['POST /api/pay handler', 'GET /api/items/[id] handler', 'GET / handler'])
+    expect(spans()[0].attributes).toEqual({ 'code.function': 'POST', 'code.filepath': 'app/api/pay/route.ts', 'observe.kind': 'handler' })
+  })
+
   it('ends an async span only after the promise settles', async () => {
     const observe = await load()
     const result = observe.run('load', 'function', 'lib.ts', async () => {
