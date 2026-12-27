@@ -5,6 +5,7 @@ import { Aedes } from 'aedes'
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
 import { MqttSettings } from '../src/settings/mqtt.js'
 import { MqttSubscriber, topicLimit, type MqttTarget } from '../src/settings/mqtt-subscriber.js'
+import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 let broker: Aedes
 let server: Server
@@ -33,9 +34,9 @@ afterAll(async () => {
 const target = (topics = ['devices/+/events']): MqttTarget => ({ id: randomUUID(), url: `mqtt://127.0.0.1:${port}`, username: 'lab', password: 'right password', topics })
 const publish = (topic: string, payload: string, retain = false) =>
   new Promise<void>((resolve, reject) => broker.publish({ cmd: 'publish', topic, payload: Buffer.from(payload), qos: 0, retain, dup: false }, error => error ? reject(error) : resolve()))
-async function until<T>(read: () => T, ok: (value: T) => boolean, ms = 3_000): Promise<T> {
+async function until<T>(read: () => T | Promise<T>, ok: (value: T) => boolean, ms = 3_000): Promise<T> {
   const end = Date.now() + ms
-  for (let value = read(); ; value = read()) {
+  for (let value = await read(); ; value = await read()) {
     if (ok(value)) return value
     if (Date.now() > end) throw new Error('timed out: ' + JSON.stringify(value))
     await new Promise(resolve => setTimeout(resolve, 20))
@@ -119,24 +120,37 @@ it('reconnects and subscribes again after the broker went away', async () => {
   expect((await until(() => s.topics(t.id), list => list.length === 1))[0].eventId).toBe('evt-after-restart')
 })
 
+it('keeps two observers subscribed to one shared connection', async () => {
+  const t = target()
+  const [{ subscriber: a }, { subscriber: b }] = [subscriber(), subscriber()]
+  a.connect(t)
+  await until(() => a.state(t.id)?.state, state => state === 'connected')
+  b.connect(t)
+  await until(() => b.state(t.id)?.state, state => state === 'connected')
+  // A broker drops the older client when a client ID connects again.
+  await new Promise(resolve => setTimeout(resolve, 300))
+  expect([a.state(t.id)?.state, b.state(t.id)?.state, broker.connectedClients]).toEqual(['connected', 'connected', 2])
+})
+
 it('follows saved connections: starts on save, forgets topics that are no longer subscribed, leaves no client after stop', async () => {
   const db = new DatabaseSync(':memory:')
-  const settings = new MqttSettings(db)
+  const settings = new MqttSettings(MemoryRecordStore.open(), db)
   const stop = settings.startSync()
+  const first = async () => (await settings.list())[0]
   try {
     const saved = await settings.save({ ...target(), id: undefined, project: 'shop' })
-    await until(() => settings.list()[0].state?.state, state => state === 'connected')
+    await until(async () => (await first()).state?.state, state => state === 'connected')
     await until(() => broker.connectedClients, count => count === 1)
     await publish('devices/a/events', '{}')
-    await until(() => settings.list()[0].messages, list => list.length === 1)
+    await until(async () => (await first()).messages, list => list.length === 1)
 
     await settings.save({ id: saved.id, project: 'shop', url: saved.url, username: 'lab', topics: ['rooms/+/events'] })
-    expect(settings.list()[0].messages).toEqual([])
-    await until(() => settings.list()[0].state?.state, state => state === 'connected')
+    expect((await first()).messages).toEqual([])
+    await until(async () => (await first()).state?.state, state => state === 'connected')
     await until(() => broker.connectedClients, count => count === 1)
     await publish('devices/a/events', '{}')
     await publish('rooms/1/events', '{}')
-    expect((await until(() => settings.list()[0].messages, list => list.length === 1))[0].topic).toBe('rooms/1/events')
+    expect((await until(async () => (await first()).messages, list => list.length === 1))[0].topic).toBe('rooms/1/events')
   } finally {
     await stop()
     db.close()

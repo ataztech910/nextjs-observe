@@ -6,6 +6,8 @@ import { OwnerAuthStore } from '../src/auth/owner-store.js'
 import { MemoryStorage } from '../src/collector/memory-storage.js'
 import { startCollector } from '../src/collector/server.js'
 import { MqttSettings } from '../src/settings/mqtt.js'
+import type { RecordStore } from '../src/storage/record-store.js'
+import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 let broker: Aedes
 let server: Server
@@ -35,8 +37,8 @@ afterAll(async () => {
 
 const target = () => ({ url, username: 'lab', password: 'right password', topics: ['devices/+/events', 'devices/#'] })
 
-function settings() {
-  return new MqttSettings(new DatabaseSync(':memory:'))
+function settings(store: RecordStore = MemoryRecordStore.open()) {
+  return new MqttSettings(store, new DatabaseSync(':memory:'))
 }
 
 async function closedPort() {
@@ -83,21 +85,37 @@ describe('MQTT connection settings', () => {
     const store = settings()
     const saved = await store.save({ ...target(), project: 'shop' })
     expect(saved).toMatchObject({ project: 'shop', url, username: 'lab', topics: ['devices/+/events', 'devices/#'] })
-    expect(JSON.stringify(store.list())).not.toContain('right password')
-    expect(store.list()).toEqual([saved])
+    expect(JSON.stringify(await store.list())).not.toContain('right password')
+    expect(await store.list()).toEqual([saved])
 
     const updated = await store.save({ id: saved.id, project: 'shop', url, username: 'lab', topics: ['devices/1/events'] })
     expect(updated).toMatchObject({ id: saved.id, topics: ['devices/1/events'] })
     await expect(store.save({ id: saved.id, project: 'shop', url, username: 'other', topics: ['devices/#'] })).rejects.toMatchObject({ status: 400 })
     await expect(store.save({ ...target(), project: 'shop', password: 'wrong' })).rejects.toMatchObject({ status: 422 })
-    expect(store.list()).toEqual([updated])
+    expect(await store.list()).toEqual([updated])
     await expect(store.save({ ...target(), project: 'shop' })).rejects.toMatchObject({ status: 409 })
+  })
+
+  it('shares connections through the store it holds and switches with setStrategy', async () => {
+    const shared = MemoryRecordStore.open()
+    const first = settings(shared)
+    const saved = await first.save({ ...target(), project: 'shop' })
+    expect((await settings(shared).list()).map(item => item.id)).toEqual([saved.id])
+    first.setStrategy(MemoryRecordStore.open())
+    expect(await first.list()).toEqual([])
+  })
+
+  it('keeps one connection when two observers save the same broker and user at once', async () => {
+    const shared = MemoryRecordStore.open()
+    const results = await Promise.allSettled([settings(shared), settings(shared)].map(item => item.save({ ...target(), project: 'shop' })))
+    expect(results.filter(result => result.status === 'rejected')).toMatchObject([{ reason: { status: 409 } }])
+    expect(await settings(shared).list()).toHaveLength(1)
   })
 })
 
 it('serves the MQTT settings only to the signed-in owner', async () => {
   const ownerAuth = new OwnerAuthStore(':memory:')
-  const collector = await startCollector({ port: 0, ownerAuth, storage: new MemoryStorage(), uiDir: false })
+  const collector = await startCollector({ port: 0, ownerAuth, mqtt: settings(), storage: new MemoryStorage(), uiDir: false })
   try {
     const base = collector.url
     const json = { origin: base, 'content-type': 'application/json' }

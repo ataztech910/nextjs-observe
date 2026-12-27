@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import mqtt, { type MqttClient } from 'mqtt'
 import type { HeartbeatSeconds, MqttConnection, MqttHeartbeat, MqttHeartbeats, MqttState, MqttTopic } from './mqtt-types.js'
@@ -36,6 +37,8 @@ export function matches(filter: string, topic: string) {
 
 export class MqttSubscriber {
   private readonly clients = new Map<string, Entry>()
+  // Every observer on one database subscribes to a shared connection: a broker drops a client whose ID connects again.
+  private readonly instance = randomUUID().slice(0, 8)
 
   constructor(private readonly db: DatabaseSync, private readonly now: () => number = Date.now, private readonly reconnectMs = 5_000) {
     db.exec(`
@@ -58,7 +61,7 @@ export class MqttSubscriber {
       if (!target.topics.some(filter => matches(filter, topic))) this.db.prepare('DELETE FROM mqtt_topics WHERE connectionId = ? AND topic = ?').run(target.id, topic)
     }
     const client = mqtt.connect(target.url, {
-      clientId: 'observer-' + target.id, clean: true, resubscribe: false, reconnectPeriod: this.reconnectMs, connectTimeout: 10_000,
+      clientId: `observer-${target.id}-${this.instance}`, clean: true, resubscribe: false, reconnectPeriod: this.reconnectMs, connectTimeout: 10_000,
       ...(target.username ? { username: target.username, password: target.password } : {}),
     })
     const entry: Entry = { client, state: { state: 'reconnecting' } }

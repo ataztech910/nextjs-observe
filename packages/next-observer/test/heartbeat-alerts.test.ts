@@ -8,6 +8,7 @@ import { OwnerAuthStore } from '../src/auth/owner-store.js'
 import { MemoryStorage } from '../src/collector/memory-storage.js'
 import { startCollector } from '../src/collector/server.js'
 import { MqttSettings } from '../src/settings/mqtt.js'
+import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 const botToken = ['123456', 'test-token-for-alerts-only'].join(':')
 const origin = 'https://observer.example'
@@ -97,37 +98,40 @@ it('leaves misses beyond the in-flight limit for the next check instead of faili
 it('finds a silent device on the broker once, also after Observer restarts', async () => {
   const db = new DatabaseSync(':memory:')
   const clock = { now: 1_000_000 }
-  let settings = new MqttSettings(db, () => clock.now)
+  const records = MemoryRecordStore.open()
+  let settings = new MqttSettings(records, db, () => clock.now)
   let stop = settings.startSync()
   const saved = await settings.save({ project: 'shop', url, topics: ['devices/+/beat', 'gate/main'], heartbeats: { 'devices/+/beat': 60, 'gate/main': 300 } })
-  const connected = () => vi.waitFor(() => expect(settings.list()[0].state?.state).toBe('connected'))
+  const connected = () => vi.waitFor(async () => expect((await settings.list())[0].state?.state).toBe('connected'))
   await connected()
   await publish('devices/a/beat')
-  await vi.waitFor(() => expect(settings.list()[0].messages).toHaveLength(1))
+  await vi.waitFor(async () => expect((await settings.list())[0].messages).toHaveLength(1))
   clock.now += 61_000
-  expect(settings.missed()).toEqual([{ connectionId: saved.id, project: 'shop', topic: 'devices/a/beat', liveAt: 1_000_000, expectedSeconds: 60 }])
+  expect(await settings.missed()).toEqual([{ connectionId: saved.id, project: 'shop', topic: 'devices/a/beat', liveAt: 1_000_000, expectedSeconds: 60 }])
   clock.now += 240_000
-  expect(settings.missed().map(item => [item.topic, item.liveAt])).toEqual([['devices/a/beat', 1_000_000], ['gate/main', null]])
+  expect((await settings.missed()).map(item => [item.topic, item.liveAt])).toEqual([['devices/a/beat', 1_000_000], ['gate/main', null]])
 
   const { alerts, transport, rule, settled } = alerting(db)
   rule({ connectionId: saved.id })
-  alerts.heartbeatMisses(settings.missed(), origin)
+  alerts.heartbeatMisses(await settings.missed(), origin)
   await settled()
   expect(transport).toHaveBeenCalledTimes(2)
 
   await stop()
-  settings = new MqttSettings(db, () => clock.now)
+  settings = new MqttSettings(records, db, () => clock.now)
   stop = settings.startSync()
   await connected()
   clock.now += 301_000
-  alerts.heartbeatMisses(settings.missed(), origin)
+  alerts.heartbeatMisses(await settings.missed(), origin)
   expect(transport).toHaveBeenCalledTimes(2)
   await stop(); await alerts.close(); db.close()
 })
 
 it('accepts a heartbeat rule only for a saved connection and a filter with a heartbeat', async () => {
   const ownerAuth = new OwnerAuthStore(':memory:')
-  const collector = await startCollector({ port: 0, ownerAuth, storage: new MemoryStorage(), uiDir: false })
+  const db = new DatabaseSync(':memory:')
+  const mqtt = new MqttSettings(MemoryRecordStore.open(), db)
+  const collector = await startCollector({ port: 0, ownerAuth, mqtt, storage: new MemoryStorage(), uiDir: false })
   try {
     const base = collector.url
     const json = { origin: base, 'content-type': 'application/json' }
@@ -146,6 +150,6 @@ it('accepts a heartbeat rule only for a saved connection and a filter with a hea
     expect((await create({ connectionId: saved.id, filter: 'devices/+/beat' })).status).toBe(200)
     expect((await create({ connectionId: saved.id })).status).toBe(200)
   } finally {
-    await collector.close(); ownerAuth.close()
+    await collector.close(); ownerAuth.close(); db.close()
   }
 })

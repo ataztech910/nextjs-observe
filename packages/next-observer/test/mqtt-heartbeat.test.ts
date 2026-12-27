@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
 import { MqttSettings } from '../src/settings/mqtt.js'
 import { MqttSubscriber, type MqttTarget } from '../src/settings/mqtt-subscriber.js'
 import type { MqttHeartbeats } from '../src/settings/mqtt-types.js'
+import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 let broker: Aedes
 let server: Server
@@ -118,30 +119,27 @@ it('flags a watched filter without wildcards that never sent a message', async (
 
 it('accepts listed intervals for its own filters only and keeps them after a restart', async () => {
   const db = new DatabaseSync(':memory:')
-  const settings = new MqttSettings(db)
+  const records = MemoryRecordStore.open()
+  const settings = new MqttSettings(records, db)
   const target = { url: `mqtt://127.0.0.1:${port}`, topics: ['a/+/events', 'b/#'] }
   try {
     await expect(settings.test({ ...target, heartbeats: { 'a/+/events': 61 } })).rejects.toMatchObject({ status: 400 })
     await expect(settings.save({ ...target, project: 'shop', heartbeats: { 'c/#': 60 } })).rejects.toMatchObject({ status: 400 })
     const saved = await settings.save({ ...target, project: 'shop', heartbeats: { 'a/+/events': 300 } })
     expect(saved.heartbeats).toEqual({ 'a/+/events': 300 })
-    expect(new MqttSettings(db).list()[0].heartbeats).toEqual({ 'a/+/events': 300 })
+    expect((await new MqttSettings(records, db).list())[0].heartbeats).toEqual({ 'a/+/events': 300 })
   } finally { db.close() }
 })
 
-it('upgrades a 0.3.75 database: live time from earlier live messages, no heartbeats yet', () => {
+it('upgrades a 0.3.75 topic table: live time from earlier live messages', () => {
   const db = new DatabaseSync(':memory:')
   try {
     db.exec(`
-      CREATE TABLE mqtt_connections (id TEXT PRIMARY KEY, project TEXT NOT NULL, url TEXT NOT NULL, username TEXT NOT NULL, password TEXT NOT NULL,
-        topics TEXT NOT NULL, checkedAt INTEGER NOT NULL, UNIQUE (project, url, username));
       CREATE TABLE mqtt_topics (connectionId TEXT NOT NULL, topic TEXT NOT NULL, at INTEGER NOT NULL, size INTEGER NOT NULL,
         retained INTEGER NOT NULL, eventId TEXT, traceId TEXT, PRIMARY KEY (connectionId, topic));
-      INSERT INTO mqtt_connections VALUES ('c', 'shop', 'mqtt://127.0.0.1:1', '', '', '["d/+"]', 1);
       INSERT INTO mqtt_topics VALUES ('c', 'd/live', 5, 2, 0, NULL, NULL), ('c', 'd/kept', 6, 2, 1, NULL, NULL);
     `)
-    const settings = new MqttSettings(db)
-    expect(settings.list()[0]).toMatchObject({ heartbeats: {}, waiting: [], messages: [{ topic: 'd/kept' }, { topic: 'd/live' }] })
+    expect(new MqttSubscriber(db).topics('c').map(item => item.topic)).toEqual(['d/kept', 'd/live'])
     expect(db.prepare('SELECT topic, liveAt FROM mqtt_topics ORDER BY topic').all()).toEqual([{ topic: 'd/kept', liveAt: null }, { topic: 'd/live', liveAt: 5 }])
   } finally { db.close() }
 })
