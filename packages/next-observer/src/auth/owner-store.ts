@@ -34,11 +34,33 @@ export interface OwnerData {
   /** Sets a new password and ends every session. */
   resetPassword(salt: string, passwordHash: string): Promise<void>
   endSession(tokenHash: string): Promise<void>
+  /** Failed sign-ins and setup codes in the window that started at the first failure, while it is not over. */
+  failures(now: number, windowMs: number): Promise<number>
+  addFailure(now: number, windowMs: number): Promise<void>
+  clearFailures(): Promise<void>
   close(): Promise<void>
 }
 
 class SqliteOwnerData implements OwnerData {
+  // One process owns the SQLite file, so its memory is the whole picture.
+  private failureWindow = 0
+  private failureCount = 0
+
   constructor(private readonly db: DatabaseSync) {}
+
+  async failures(now: number, windowMs: number) {
+    return now - this.failureWindow < windowMs ? this.failureCount : 0
+  }
+
+  async addFailure(now: number, windowMs: number) {
+    if (now - this.failureWindow >= windowMs) {
+      this.failureWindow = now
+      this.failureCount = 0
+    }
+    this.failureCount++
+  }
+
+  async clearFailures() { this.failureCount = 0 }
 
   ownerRow(): OwnerRow | undefined {
     return this.db.prepare('SELECT email, salt, password_hash FROM instance_owner WHERE id = 1').get() as OwnerRow | undefined
@@ -142,8 +164,6 @@ export class OwnerAuthStore {
   private readonly data: OwnerData
   private bootstrap?: string
   private working = false
-  private failureWindow = 0
-  private failures = 0
 
   telegramAlerts() { return new TelegramAlerts(this.db) }
 
@@ -232,14 +252,18 @@ export class OwnerAuthStore {
     return session ? { setupRequired: false, email: owner.email } : { setupRequired: false }
   }
 
-  private beginAttempt(): void {
-    const now = this.now()
-    if (now - this.failureWindow >= LOGIN_WINDOW_MS) {
-      this.failureWindow = now
-      this.failures = 0
-    }
-    if (this.working || this.failures >= MAX_ATTEMPTS) throw new OwnerAuthError(429, 'Too many sign-in attempts. Try again shortly.')
+  /** One attempt at a time in this process; the failure count comes from OwnerData, shared when the database is. */
+  private async beginAttempt(): Promise<void> {
+    if (this.working) throw new OwnerAuthError(429, 'Too many sign-in attempts. Try again shortly.')
     this.working = true
+    try {
+      if (await this.data.failures(this.now(), LOGIN_WINDOW_MS) >= MAX_ATTEMPTS) {
+        throw new OwnerAuthError(429, 'Too many sign-in attempts. Try again shortly.')
+      }
+    } catch (error) {
+      this.working = false
+      throw error
+    }
   }
 
   /** A new session token; the session itself is written by OwnerData, together with the change it belongs to. */
@@ -258,11 +282,11 @@ export class OwnerAuthStore {
     }
     const email = validEmail(emailInput)
     const password = validNewPassword(passwordInput)
-    this.beginAttempt()
+    await this.beginAttempt()
     try {
       if (!this.bootstrap || typeof code !== 'string' || !TOKEN.test(code) ||
         !timingSafeEqual(Buffer.from(hashToken(code), 'hex'), Buffer.from(hashToken(this.bootstrap), 'hex'))) {
-        this.failures++
+        await this.data.addFailure(this.now(), LOGIN_WINDOW_MS)
         throw new OwnerAuthError(401, 'The setup code does not match the current Observer console.')
       }
       const salt = randomBytes(16).toString('hex')
@@ -273,7 +297,7 @@ export class OwnerAuthStore {
         throw new OwnerAuthError(409, 'The instance owner already exists.')
       }
       this.bootstrap = undefined
-      this.failures = 0
+      await this.data.clearFailures()
       return token
     } finally { this.working = false }
   }
@@ -283,18 +307,18 @@ export class OwnerAuthStore {
     if (!owner) throw new OwnerAuthError(409, 'Create the instance owner first.')
     const email = validEmail(emailInput)
     const password = validPassword(passwordInput)
-    this.beginAttempt()
+    await this.beginAttempt()
     try {
       const key = await passwordHash(password, owner.salt)
       if (!timingSafeEqual(key, Buffer.from(owner.password_hash, 'hex')) || owner.email !== email) {
-        this.failures++
+        await this.data.addFailure(this.now(), LOGIN_WINDOW_MS)
         throw new OwnerAuthError(401, 'Email or password is incorrect.')
       }
       const { token, session } = this.newSession(replace)
       if (!await this.data.startSession(owner.password_hash, session)) {
         throw new OwnerAuthError(401, 'Email or password is incorrect.')
       }
-      this.failures = 0
+      await this.data.clearFailures()
       return token
     } finally { this.working = false }
   }

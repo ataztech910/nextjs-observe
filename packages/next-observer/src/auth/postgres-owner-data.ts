@@ -22,6 +22,9 @@ const SCHEMA = `
     id integer PRIMARY KEY CHECK (id = 1),
     installation_id text UNIQUE NOT NULL, activation_key text
   );
+  CREATE TABLE IF NOT EXISTS observer_auth.login_failures (
+    id integer PRIMARY KEY CHECK (id = 1), window_start bigint NOT NULL, failures integer NOT NULL
+  );
 `
 
 async function insertSession(client: PoolClient, { tokenHash, expiresAt, now, replaceHash }: NewSession) {
@@ -102,6 +105,24 @@ export class PostgresOwnerData implements OwnerData {
 
   async endSession(tokenHash: string) {
     await this.pool.query('DELETE FROM observer_auth.sessions WHERE token_hash = $1', [tokenHash])
+  }
+
+  async failures(now: number, windowMs: number) {
+    const { rows } = await this.pool.query<{ failures: number }>(
+      'SELECT failures FROM observer_auth.login_failures WHERE id = 1 AND window_start > $1', [now - windowMs])
+    return rows[0]?.failures ?? 0
+  }
+
+  async addFailure(now: number, windowMs: number) {
+    // One statement, so failures counted on several instances at once are never lost. SET sees the old row.
+    await this.pool.query(`INSERT INTO observer_auth.login_failures AS f (id, window_start, failures) VALUES (1, $1, 1)
+      ON CONFLICT (id) DO UPDATE SET
+        window_start = CASE WHEN f.window_start <= $2 THEN $1 ELSE f.window_start END,
+        failures = CASE WHEN f.window_start <= $2 THEN 1 ELSE f.failures + 1 END`, [now, now - windowMs])
+  }
+
+  async clearFailures() {
+    await this.pool.query('DELETE FROM observer_auth.login_failures')
   }
 
   async close() {

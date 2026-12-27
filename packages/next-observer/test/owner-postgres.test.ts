@@ -85,4 +85,20 @@ describe.skipIf(!url)('owner store in PostgreSQL', () => {
     await expect(b.signIn(credentials.email, credentials.password)).rejects.toMatchObject({ status: 401 })
     expect((await a.status(await b.signIn(credentials.email, replacement))).email).toBe(credentials.email)
   })
+
+  it('counts failed sign-ins on every instance together', async () => {
+    const database = await freshDatabase()
+    const a = await open(database)
+    await a.setup(a.setupCode, credentials.email, credentials.password)
+    const b = await open(database)
+    const fail = async (store: OwnerAuthStore) => {
+      for (let i = 0; i < 6; i++) await expect(store.signIn(credentials.email, 'wrong password')).rejects.toMatchObject({ status: 401 })
+    }
+    await Promise.all([fail(a), fail(b)])
+    for (const store of [a, b]) {
+      await expect(store.signIn(credentials.email, credentials.password)).rejects.toMatchObject({ status: 429 })
+    }
+    now += 60_000
+    expect((await b.status(await a.signIn(credentials.email, credentials.password))).email).toBe(credentials.email)
+  })
 })
