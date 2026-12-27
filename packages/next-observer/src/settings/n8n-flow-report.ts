@@ -4,9 +4,9 @@ import { n8nRunDetail } from './n8n-run-detail.js'
 import { SettingsError } from './ai.js'
 import { readN8n } from './n8n-http.js'
 import { flowStatuses, type FlowReport, type FlowRun, type FlowRunPage, type FlowSearch, type FlowSource, type FlowStats, type FlowSummary } from './n8n-flow-types.js'
-import { executionCollection, monitoredRows, monitoredSql, type StoredExecution } from './n8n-sync.js'
+import { executionCollection, type StoredExecution } from './n8n-sync.js'
 import type { N8nConnections, N8nStoredConnection } from './n8n-types.js'
-import type { Collection, Condition, RecordStore } from '../storage/record-store.js'
+import type { Collection, Condition, RecordStore, Value, Where } from '../storage/record-store.js'
 
 const day = 86_400_000
 const limit = 25
@@ -33,36 +33,47 @@ const customData = z.object({
   customData: z.object({ event_id: z.unknown().optional() }).nullish(),
 })
 const cursorSchema = z.tuple([z.number().int().nonnegative(), z.uuid(), z.string().min(1).max(128)])
-const collections = `
-  SELECT id AS sourceId, url, apiKey, project, historyDays, workflowId, name, active FROM (${monitoredSql})
-`
-const totals = `
-  count(*) AS runs, coalesce(sum(failed), 0) AS failures, coalesce(sum(completed), 0) AS completed,
-  max(occurredAt) AS lastRunMs
-`
+/** The runs of one monitored connection in scope: its selected workflows, from `lo` to `hi`, the status filter. */
+type Part = { connection: N8nStoredConnection; lo: number; hi: number; where: Where }
+type Scope = { days: number; from: number; parts: Part[] }
+type Counts = { runs: number; failures: number; completed: number; lastRunMs: number | null; measured: number }
+type Key = [occurredAt: number, sourceId: string, id: string]
 
-function select(search: FlowSearch, now: number, connections: N8nStoredConnection[]) {
+const order = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
+const compareKeys = (a: Key, b: Key) => a[0] - b[0] || order(a[1], b[1]) || order(a[2], b[2])
+// SQLite's NOCASE folds ASCII letters only.
+const nocase = (text: string) => text.replace(/[A-Z]+/g, letters => letters.toLowerCase())
+
+// The RecordStore has no joins: each connection is queried on its own and the results are combined in code.
+function select(search: FlowSearch, now: number, connections: N8nStoredConnection[]): Scope {
   const { project, source, workflow } = search
-  const monitored = connections.filter(item => (!project || item.project === project) && (!source || item.id === source))
-    .map(item => ({ ...item, workflows: item.workflows.filter(selected => !workflow || selected.id === workflow) }))
   const days = search.days ?? 7
   const from = now - days * day
   const statuses = search.status ? executionStatuses[search.status] : []
-  const data = `
-    WITH monitored AS (${collections}), matched AS (
-      SELECT e.*, m.project, m.name, e.status IN ('error', 'crashed') AS failed,
-        e.status IN ('success', 'error', 'crashed') AS completed,
-        CASE WHEN e.status IN ('success', 'error', 'crashed')
-          AND e.startedAt IS NOT NULL AND e.stoppedAt >= e.startedAt
-          THEN e.stoppedAt - e.startedAt END AS durationMs
-      FROM monitored m JOIN n8n_executions e
-        ON e.connectionId = m.sourceId AND e.url = m.url AND e.workflowId = m.workflowId
-      WHERE e.occurredAt BETWEEN max(?, ? - m.historyDays * ?) AND ?
-      ${statuses.length ? `AND e.status IN (${statuses.map(() => '?').join(', ')})` : ''}
-    )
-  `
+  const parts = connections.filter(item => (!project || item.project === project) && (!source || item.id === source))
+    .map(item => ({ ...item, workflows: item.workflows.filter(selected => !workflow || selected.id === workflow) }))
+    .filter(item => item.workflows.length)
+    .map((connection): Part => ({
+      connection, lo: Math.max(from, now - connection.historyDays * day), hi: now,
+      where: {
+        connectionId: connection.id, url: connection.url, workflowId: { in: connection.workflows.map(item => item.id) },
+        ...(statuses.length ? { status: { in: statuses } } : {}),
+      },
+    }))
+  return { days, from, parts }
+}
+
+/** The part's filter, with more conditions on `occurredAt` (a `gte` here may only narrow the part's own). */
+function at(part: Part, occurredAt: Exclude<Condition, Value | null> = {}, more: Where = {}): Where {
+  return { ...part.where, ...more, occurredAt: { gte: part.lo, lte: part.hi, ...occurredAt } }
+}
+
+function flowRun(connection: N8nStoredConnection, row: StoredExecution): FlowRun {
+  const { id, workflowId, status, mode, occurredAt, durationMs, retryOf } = row
+  const name = connection.workflows.find(item => item.id === workflowId)?.name ?? workflowId
   return {
-    days, from, data, params: [monitoredRows(monitored), from, now, day, now, ...statuses],
+    id, sourceId: connection.id, project: connection.project, workflowId, name, status, mode, occurredAt, durationMs,
+    retryOf, sourceLabel: label(connection.url),
   }
 }
 
@@ -88,15 +99,13 @@ export function flowFilters(query: URLSearchParams): FlowSearch {
   return { ...rest, days: days === '1' ? 1 : days === '30' ? 30 : 7 }
 }
 
-/**
- * A Context of the `RecordStore` Strategy for run detail and the event lookup; the report and the history still read
- * the SQLite copy in `db`.
- */
+/** A Context of the `RecordStore` Strategy for the Flows report, history, run detail and the event lookup. */
 export class N8nFlowReport {
   private opened?: Promise<Collection<StoredExecution>>
 
   constructor(
-    private readonly db: DatabaseSync,
+    _db: DatabaseSync, // unused; the parameter goes when the sync stops writing the SQLite copy
+
     private store: RecordStore,
     private readonly connections: N8nConnections,
     private readonly now = Date.now,
@@ -126,14 +135,10 @@ export class N8nFlowReport {
     }
     const connection = (await this.connections(project)).find(item => item.id === sourceId)
     const row = connection && await (await this.open()).get({ connectionId: sourceId, url: connection.url, id: runId })
-    const workflow = row && connection.workflows.find(item => item.id === row.workflowId)
-    if (!connection || !row || !workflow) throw new SettingsError(404, 'This imported workflow run is unavailable.')
-    const { id, workflowId, status, mode, occurredAt, retryOf, durationMs } = row
-    const run: FlowRun = {
-      id, sourceId, project: connection.project, workflowId, name: workflow.name, status, mode, occurredAt, retryOf,
-      durationMs, sourceLabel: label(connection.url),
+    if (!connection || !row || !connection.workflows.some(item => item.id === row.workflowId)) {
+      throw new SettingsError(404, 'This imported workflow run is unavailable.')
     }
-    return n8nRunDetail(this.request, connection.url, connection.apiKey, run)
+    return n8nRunDetail(this.request, connection.url, connection.apiKey, flowRun(connection, row))
   }
 
   /** The imported run whose n8n custom data carries this event_id, started near the time the message arrived. */
@@ -176,52 +181,89 @@ export class N8nFlowReport {
 
   async report(search: FlowSearch): Promise<FlowReport> {
     const now = this.now()
-    const { days, from, data, params } = select(search, now, await this.connections())
-    const total = this.stats({ days, from, data, params })
+    const scope = select(search, now, await this.connections())
+    const counts = await this.counts(scope)
+    const [total, series, workflows] = await Promise.all([
+      this.stats(scope, counts), this.series(scope),
+      Promise.all(scope.parts.flatMap((part, index) => part.connection.workflows.map(async ({ id: workflowId, name, active }): Promise<FlowSummary> => {
+        const { measured, ...stats } = counts[index].get(workflowId) ?? { runs: 0, failures: 0, completed: 0, lastRunMs: null, measured: 0 }
+        const p95Ms = await this.p95([{ where: at(part, {}, { workflowId }), measured }])
+        return {
+          sourceId: part.connection.id, project: part.connection.project, workflowId, name, active, ...stats, p95Ms,
+          sourceLabel: label(part.connection.url),
+        }
+      }))),
+    ])
+    workflows.sort((a, b) => (b.lastRunMs ?? -Infinity) - (a.lastRunMs ?? -Infinity) || order(nocase(a.name), nocase(b.name))
+      || order(a.sourceId, b.sourceId) || order(a.workflowId, b.workflowId))
+    return { fromMs: scope.from, toMs: now, total, series, workflows }
+  }
 
-    const rows = this.db.prepare(`${data}, grouped AS (
-      SELECT connectionId, workflowId, ${totals} FROM matched GROUP BY connectionId, workflowId
-    ), latency AS (
-      SELECT connectionId, workflowId, durationMs,
-        row_number() OVER (PARTITION BY connectionId, workflowId ORDER BY durationMs) AS rank,
-        count(*) OVER (PARTITION BY connectionId, workflowId) AS measured
-      FROM matched WHERE durationMs IS NOT NULL
-    )
-    SELECT m.sourceId, m.url, m.project, m.workflowId, m.name, m.active,
-      coalesce(g.runs, 0) AS runs, coalesce(g.failures, 0) AS failures,
-      coalesce(g.completed, 0) AS completed, g.lastRunMs, l.durationMs AS p95Ms
-    FROM monitored m
-    LEFT JOIN grouped g ON g.connectionId = m.sourceId AND g.workflowId = m.workflowId
-    LEFT JOIN latency l ON l.connectionId = m.sourceId AND l.workflowId = m.workflowId AND l.rank = (95 * l.measured + 99) / 100
-    ORDER BY g.lastRunMs DESC, m.name COLLATE NOCASE, m.sourceId, m.workflowId`).all(...params) as
-      (Omit<FlowSummary, 'sourceLabel' | 'active'> & { url: string; active: number })[]
+  /** For each part, the counts of each of its workflows. */
+  private async counts({ parts }: Scope): Promise<Map<string, Counts>[]> {
+    const executions = await this.open()
+    return Promise.all(parts.map(async (part) => {
+      const [grouped, measured] = await Promise.all([
+        executions.aggregate({
+          where: at(part), groupBy: ['workflowId'],
+          aggregate: { runs: { count: true }, failures: { sum: 'failed' }, completed: { sum: 'completed' }, lastRunMs: { max: 'occurredAt' } },
+        }),
+        executions.aggregate({ where: at(part, {}, { durationMs: { isNull: false } }), groupBy: ['workflowId'], aggregate: { measured: { count: true } } }),
+      ])
+      return new Map(grouped.map(row => [String(row.workflowId), {
+        runs: Number(row.runs), failures: Number(row.failures ?? 0), completed: Number(row.completed ?? 0),
+        lastRunMs: row.lastRunMs === null ? null : Number(row.lastRunMs),
+        measured: Number(measured.find(item => item.workflowId === row.workflowId)?.measured ?? 0),
+      }]))
+    }))
+  }
 
+  private async stats(scope: Scope, counts?: Map<string, Counts>[]): Promise<FlowStats> {
+    const all = (counts ?? await this.counts(scope)).map(part => [...part.values()])
+    const sum = (field: 'runs' | 'failures' | 'completed' | 'measured', rows: Counts[]) => rows.reduce((total, row) => total + row[field], 0)
+    const times = all.flat().flatMap(row => row.lastRunMs ?? [])
     return {
-      fromMs: from, toMs: now, total, series: this.series({ days, from, data, params }),
-      workflows: rows.map(({ url, active, ...row }) => ({ ...row, sourceLabel: label(url), active: Boolean(active) })),
+      runs: sum('runs', all.flat()), failures: sum('failures', all.flat()), completed: sum('completed', all.flat()),
+      lastRunMs: times.length ? Math.max(...times) : null,
+      p95Ms: await this.p95(scope.parts.map((part, index) => ({ where: at(part), measured: sum('measured', all[index]) }))),
     }
   }
 
-  private stats({ data, params }: ReturnType<typeof select>): FlowStats {
-    return this.db.prepare(`${data}, latency AS (
-      SELECT durationMs, row_number() OVER (ORDER BY durationMs) AS rank, count(*) OVER () AS measured
-      FROM matched WHERE durationMs IS NOT NULL
-    )
-    SELECT ${totals},
-      (SELECT durationMs FROM latency WHERE rank = (95 * measured + 99) / 100) AS p95Ms
-    FROM matched`).get(...params) as FlowStats
+  /** The measured run at rank `(95 · measured + 99) / 100` in ascending duration, over all the given filters. */
+  private async p95(items: { where: Where; measured: number }[]): Promise<number | null> {
+    const measured = items.reduce((total, item) => total + item.measured, 0)
+    if (!measured) return null
+    const executions = await this.open()
+    const rank = Math.floor((95 * measured + 99) / 100)
+    const timed = (where: Where) => ({ ...where, durationMs: { isNull: false } })
+    if (items.length === 1) {
+      const [row] = await executions.find({ where: timed(items[0].where), orderBy: [['durationMs', 'asc']], offset: rank - 1, limit: 1 })
+      return row?.durationMs ?? null
+    }
+    // The same run counted from the top: the longest `measured − rank + 1` of each filter hold it.
+    const top = measured - rank + 1
+    const longest = (await Promise.all(items.filter(item => item.measured).map(item =>
+      executions.find({ where: timed(item.where), orderBy: [['durationMs', 'desc']], limit: top }))))
+      .flat().map(row => row.durationMs ?? 0).sort((a, b) => b - a)
+    return longest[top - 1] ?? null
   }
 
-  private series({ days, from, data, params }: ReturnType<typeof select>): FlowReport['series'] {
+  private async series({ days, from, parts }: Scope): Promise<FlowReport['series']> {
     const count = days === 1 ? 24 : days
     const width = days * day / count
-    const buckets = this.db.prepare(`${data}
-      SELECT min(?, CAST((occurredAt - ?) / ? AS INTEGER)) AS bucket, count(*) AS runs, sum(failed) AS failures
-      FROM matched GROUP BY bucket
-    `).all(...params, count - 1, from, width) as { bucket: number; runs: number; failures: number }[]
-    const series = Array.from({ length: count }, (_, index) => ({ startMs: from + index * width, runs: 0, failures: 0 }))
-    for (const { bucket, runs, failures } of buckets) Object.assign(series[bucket], { runs, failures })
-    return series
+    const executions = await this.open()
+    return Promise.all(Array.from({ length: count }, async (_, index) => {
+      const startMs = from + index * width
+      const rows = (await Promise.all(parts.map(part => executions.aggregate({
+        where: at(part, { gte: Math.max(part.lo, startMs), ...(index < count - 1 ? { lt: startMs + width } : {}) }),
+        aggregate: { runs: { count: true }, failures: { sum: 'failed' } },
+      })))).flat()
+      return {
+        startMs,
+        runs: rows.reduce((total, row) => total + Number(row.runs ?? 0), 0),
+        failures: rows.reduce((total, row) => total + Number(row.failures ?? 0), 0),
+      }
+    }))
   }
 
   async metrics(search: FlowSearch) {
@@ -231,20 +273,31 @@ export class N8nFlowReport {
   async trend(search: FlowSearch) {
     const toMs = this.now()
     const scope = select(search, toMs, await this.connections())
-    return { fromMs: scope.from, toMs, series: this.series(scope) }
+    return { fromMs: scope.from, toMs, series: await this.series(scope) }
   }
 
   async history(search: FlowSearch, rawCursor: string | null): Promise<FlowRunPage> {
     const cursor = readCursor(rawCursor)
-    const { data, params } = select(search, this.now(), await this.connections())
-    const rows = this.db.prepare(`${data}
-      SELECT id, connectionId AS sourceId, url, project, workflowId, name,
-        status, mode, occurredAt, durationMs, retryOf
-      FROM matched
-      ${cursor ? 'WHERE (occurredAt, connectionId, id) < (?, ?, ?)' : ''}
-      ORDER BY occurredAt DESC, connectionId DESC, id DESC LIMIT ${limit + 1}
-    `).all(...params, ...(cursor ?? [])) as (Omit<FlowRun, 'sourceLabel'> & { url: string })[]
-    const runs = rows.slice(0, limit).map(({ url, ...row }) => ({ ...row, sourceLabel: label(url) }))
+    const { parts } = select(search, this.now(), await this.connections())
+    const executions = await this.open()
+    // The newest runs of a part, plus every run in the millisecond of the last one: the order inside a millisecond is
+    // then decided here, whatever the database's text collation.
+    const newest = async (part: Part, occurredAt: Exclude<Condition, Value | null>) => {
+      const rows = await executions.find({ where: at(part, occurredAt), orderBy: [['occurredAt', 'desc']], limit: limit + 1 })
+      const edge = rows.length > limit ? rows[limit].occurredAt : undefined
+      return edge === undefined ? rows : [...rows, ...await executions.find({ where: at(part, { ...occurredAt, eq: edge }) })]
+    }
+    const found = await Promise.all(parts.map(async (part) => {
+      const rows = !cursor ? await newest(part, {}) : [
+        ...await newest(part, { lt: cursor[0] }),
+        ...order(part.connection.id, cursor[1]) <= 0 ? await executions.find({ where: at(part, { eq: cursor[0] }) }) : [],
+      ]
+      return [...new Map(rows.map(row => [row.id, row])).values()].map(row => flowRun(part.connection, row))
+    }))
+    const key = (run: FlowRun): Key => [run.occurredAt, run.sourceId, run.id]
+    const rows = found.flat().filter(run => !cursor || compareKeys(key(run), cursor) < 0)
+      .sort((a, b) => compareKeys(key(b), key(a)))
+    const runs = rows.slice(0, limit)
     const last = runs.at(-1)
     return {
       runs,
