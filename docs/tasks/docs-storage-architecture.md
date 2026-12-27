@@ -13,22 +13,23 @@ pluggable storage. This step only writes the target architecture so it can be ch
 ## Files
 
 - `docs/STORAGE_ARCHITECTURE.md`: new.
-  - Three ports, each a strategy with its own adapters: `auth` (`AuthStore`), `records` (`RecordStore`), `telemetry`
-    (the existing `StorageAdapter` + metrics). Configuration: one setting for all (`OBSERVE_STORAGE` = `sqlite` |
-    `postgres`, `OBSERVE_DATABASE_URL`), or per layer (`OBSERVE_AUTH_…`, `OBSERVE_RECORDS_…`,
-    `OBSERVE_TELEMETRY_…`), which overrides the common one. ClickHouse is a telemetry adapter only; the factory
-    rejects it for the other ports.
+  - The Strategy pattern in the terms of https://refactoring.guru/design-patterns/strategy only: three Strategy
+    interfaces, `AuthStore`, `RecordStore` and telemetry (the existing `StorageAdapter` + metrics); one Concrete
+    Strategy per database; the modules are Contexts (field, constructor, `setStrategy`); the startup code is the
+    Client. Configuration: one setting for all (`OBSERVE_STORAGE` = `sqlite` | `postgres`, `OBSERVE_DATABASE_URL`),
+    or per strategy (`OBSERVE_AUTH_…`, `OBSERVE_RECORDS_…`, `OBSERVE_TELEMETRY_…`), which overrides the common one.
+    ClickHouse is a Concrete Strategy for telemetry only; the Client rejects it for the other two.
   - Strategy interfaces in TypeScript: `AuthStore` (owner, sessions, sign-in failures, installation and activation,
     assistant keys) and `RecordStore` (`get`, `find`, `put`, `insert` false on a key conflict, `update(where, patch)`
-    returning the count, `increment`, `delete`, a Query Object with `where`, `orderBy`, `limit`, `groupBy`,
+    returning the count, `increment`, `delete`, a `Query` with `where`, `orderBy`, `limit`, `groupBy`,
     `count`/`sum`/`min`/`max`/`countDistinct`, no joins, and `transaction`).
   - The eleven places that need atomic changes today and which primitive covers each.
-  - What the logic layer computes itself (joins, p95, component matching inside a checkpoint).
-  - A coverage table: every one of the 27 tables and its module → port, the operations it uses, and which queried
+  - What the Contexts compute themselves (joins, p95, component matching inside a checkpoint).
+  - A coverage table: every one of the 27 tables and its module → strategy, the operations it uses, and which queried
     JSON fields become plain fields.
-  - The order of work: contract tests for the strategy first (one suite every adapter must pass), then the SQLite and
-    PostgreSQL adapters, then the modules one by one; the acceptance test.
-  - Not now: ClickHouse (telemetry adapter kept in code, hidden from docs), MongoDB (a later adapter).
+  - The order of work: contract tests first (one suite every Concrete Strategy must pass), then the SQLite and
+    PostgreSQL Concrete Strategies, then the Client, then the modules one by one; the acceptance test.
+  - Not now: ClickHouse (its telemetry Concrete Strategy kept in code, hidden from docs), MongoDB (later).
 - `packages/next-observer/README.md`: ClickHouse removed from the docs: the "Use your own ClickHouse" section, its
   variables, and the mentions in the Docker, storage and PostgreSQL text.
 - `website/docs/intro.md`: "SQLite, PostgreSQL or ClickHouse" → "SQLite or PostgreSQL".
