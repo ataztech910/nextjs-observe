@@ -109,6 +109,25 @@ export const format = (n: number) => String(n)`)
   })
 })
 
+describe('route handlers', () => {
+  it('wraps the HTTP methods of a route file as handlers, without displayName', async () => {
+    const file = 'src/app/api/pay/route.ts'
+    const code = await transform(`'use observe'\nexport async function POST() { return 1 }\nexport const GET = async () => 2\nexport function Helper() {}`, file)
+    expect(code).toContain(wrapped('POST', 'handler', file))
+    expect(code).toContain(wrapped('GET', 'handler', file))
+    expect(code).toContain(wrapped('Helper', 'component', file))
+    expect(code).not.toContain('POST.displayName')
+    expect(code).not.toContain('GET.displayName')
+    const inline = await transform(`export async function POST() {\n  'use observe'\n  return 1\n}`, 'app/route.ts')
+    expect(inline).toContain(wrapped('POST', 'handler', 'app/route.ts'))
+  })
+
+  it('leaves a POST outside a route file as before', async () => {
+    const code = await transform(`'use observe'\nexport function POST() { return 1 }`, 'app/lib/route-helpers.ts')
+    expect(code).toContain(wrapped('POST', 'component', 'app/lib/route-helpers.ts'))
+  })
+})
+
 describe('span attributes', () => {
   it('uses the file path relative to the project root', async () => {
     const code = await transform(`'use observe'\nexport function a() {}`, 'app/deep/nested/lib.ts')

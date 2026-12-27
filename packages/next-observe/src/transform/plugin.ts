@@ -12,7 +12,11 @@ export interface ObservePluginOptions {
   runtime: string
 }
 
-type Kind = 'component' | 'function'
+type Kind = 'component' | 'function' | 'handler'
+
+// An App Router route file and the HTTP methods it may export: those are request handlers, not components.
+const ROUTE_FILE = /^(?:src\/)?app\/(?:.*\/)?route\.(?:[cm]?[jt]s|[jt]sx)$/
+const METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE'])
 
 export default function observePlugin(api: PluginAPI, rawOptions: object): PluginObject<PluginPass> {
   const t = api.types
@@ -92,6 +96,7 @@ export default function observePlugin(api: PluginAPI, rawOptions: object): Plugi
         const fileLevel = takeDirective(program.directives)
         const isServerActions = program.directives.some((d) => d.value.value === 'use server')
         const file = state.filename ? state.filename.replace(state.cwd + '/', '') : 'unknown'
+        const routeFile = ROUTE_FILE.test(file)
         const names = exportedNames(program)
         const displayNames: { statement: NodePath; name: string }[] = []
         let used = false
@@ -103,7 +108,7 @@ export default function observePlugin(api: PluginAPI, rawOptions: object): Plugi
             const { name, statement } = describe(fp)
             if (!own && !(fileLevel && isExportedTopLevel(statement, name, names))) return
 
-            const kind: Kind = /^[A-Z]/.test(name) ? 'component' : 'function'
+            const kind: Kind = routeFile && METHODS.has(name) ? 'handler' : /^[A-Z]/.test(name) ? 'component' : 'function'
             wrap(fp, name, kind, file)
             used = true
             // Minifiers mangle function names; displayName survives and names the component in the profiler.

@@ -105,7 +105,8 @@ export async function loadData() {
 ```
 
 Spans carry `code.filepath`, so the AI agents can point at the file where the time went. Components get a `displayName` that
-survives minification.
+survives minification. A route handler (`GET`, `POST`, … in `app/**/route.ts`) is named after its route:
+`POST /api/pay handler`.
 
 ## Semantic sessions
 

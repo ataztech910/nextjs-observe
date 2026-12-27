@@ -1,7 +1,13 @@
 // Runtime for code transformed from the observe directive. Works on server (Node/Edge) and in the browser.
 import { SpanStatusCode, trace, type Span } from '@opentelemetry/api'
 
-type Kind = 'component' | 'function'
+type Kind = 'component' | 'function' | 'handler'
+
+/** The URL path of an App Router route file: `src/app/(shop)/api/items/[id]/route.ts` → `/api/items/[id]`. */
+function routePath(file: string): string {
+  const segments = file.replace(/^(?:src\/)?app\//, '').split('/').slice(0, -1)
+  return '/' + segments.filter((s) => !/^\(.*\)$/.test(s) && !s.startsWith('@')).join('/')
+}
 
 const tracer = trace.getTracer('next-observe')
 const isBrowser = typeof window !== 'undefined'
@@ -54,7 +60,8 @@ function run<T>(name: string, kind: Kind, file: string, fn: () => T): T {
     }
   }
 
-  const spanName = kind === 'component' ? `render ${name}` : name
+  // A handler's span names its route: one operation per route, and never the same name as Next.js's own server span.
+  const spanName = kind === 'component' ? `render ${name}` : kind === 'handler' ? `${name} ${routePath(file)} handler` : name
   const attributes = { 'code.function': name, 'code.filepath': file, 'observe.kind': kind }
   return tracer.startActiveSpan(spanName, { attributes }, (span) => {
     try {
