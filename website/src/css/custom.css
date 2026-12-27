@@ -1,0 +1,176 @@
+/* The Lovable design (white page, indigo accent, Geist, thin borders, dark code) mapped onto Docusaurus' Infima. */
+
+:root {
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.235 0.014 270);
+  --muted-foreground: oklch(0.505 0.017 265);
+  --muted: oklch(0.978 0.003 270);
+  --border: oklch(0.924 0.007 270);
+  --primary: oklch(0.548 0.186 273);
+  --accent: oklch(0.962 0.017 275);
+  --warning: oklch(0.55 0.19 25);
+  --warning-bg: oklch(0.97 0.015 25);
+  --code-bg: oklch(0.197 0.014 270);
+  --code-text: oklch(0.91 0.015 270);
+  --code-muted: oklch(0.61 0.023 270);
+  --code-border: oklch(0.31 0.018 270);
+
+  --ifm-color-primary: var(--primary);
+  --ifm-color-primary-dark: oklch(0.51 0.186 273);
+  --ifm-color-primary-darker: oklch(0.49 0.186 273);
+  --ifm-color-primary-darkest: oklch(0.44 0.17 273);
+  --ifm-color-primary-light: oklch(0.59 0.17 273);
+  --ifm-color-primary-lighter: oklch(0.62 0.16 273);
+  --ifm-color-primary-lightest: oklch(0.68 0.14 273);
+}
+
+/* Both modes: Infima's own dark block (html[data-theme='dark']) would otherwise bring back its grey surfaces and table
+   stripes, so the dark selectors here are just as specific. */
+:root,
+html[data-theme='dark'] {
+  --ifm-color-primary: var(--primary);
+  --ifm-background-color: var(--background);
+  --ifm-background-surface-color: var(--background);
+  --ifm-font-color-base: var(--foreground);
+  --ifm-heading-color: var(--foreground);
+  --ifm-color-emphasis-300: var(--border);
+  --ifm-font-family-base: 'Geist', system-ui, sans-serif;
+  --ifm-font-family-monospace: 'Geist Mono', ui-monospace, monospace;
+  --ifm-font-size-base: 15px;
+  --ifm-line-height-base: 1.7;
+  --ifm-heading-font-weight: 600;
+  --ifm-global-radius: 8px;
+  --ifm-hr-background-color: var(--border);
+  --ifm-toc-border-color: var(--border);
+  --ifm-navbar-height: 72px;
+  --ifm-navbar-padding-horizontal: 40px;
+  --ifm-navbar-background-color: var(--background);
+  --ifm-navbar-shadow: none;
+  --ifm-navbar-link-color: var(--muted-foreground);
+  --ifm-menu-color: var(--muted-foreground);
+  --ifm-menu-color-active: var(--primary);
+  --ifm-menu-color-background-active: var(--accent);
+  --ifm-menu-color-background-hover: var(--muted);
+  --ifm-code-background: var(--muted);
+  --ifm-code-font-size: 0.85em;
+  --ifm-code-border-radius: 4px;
+  --ifm-pre-background: var(--code-bg);
+  --prism-background-color: var(--code-bg);
+  --ifm-table-border-color: var(--border);
+  --ifm-table-head-background: var(--muted);
+  --ifm-table-stripe-background: transparent;
+  --ifm-footer-background-color: var(--background);
+  --ifm-footer-color: var(--muted-foreground);
+  --ifm-footer-link-color: var(--muted-foreground);
+  --ifm-footer-title-color: var(--foreground);
+  --docusaurus-highlighted-code-line-bg: oklch(1 0 0 / 0.07);
+}
+
+html[data-theme='dark'] {
+  --background: oklch(0.17 0.009 270);
+  --foreground: oklch(0.93 0.008 270);
+  --muted-foreground: oklch(0.69 0.018 270);
+  --muted: oklch(0.218 0.013 270);
+  --border: oklch(0.3 0.015 270);
+  --primary: oklch(0.73 0.14 275);
+  --accent: oklch(0.25 0.035 275);
+  --warning: oklch(0.75 0.14 25);
+  --warning-bg: oklch(0.24 0.035 25);
+
+  --ifm-color-primary-dark: oklch(0.69 0.14 275);
+  --ifm-color-primary-darker: oklch(0.67 0.14 275);
+  --ifm-color-primary-darkest: oklch(0.62 0.14 275);
+  --ifm-color-primary-light: oklch(0.77 0.12 275);
+  --ifm-color-primary-lighter: oklch(0.8 0.11 275);
+  --ifm-color-primary-lightest: oklch(0.85 0.09 275);
+}
+
+::selection { background: var(--accent); color: var(--primary); }
+
+/* Header */
+.navbar { border-bottom: 1px solid var(--border); }
+.navbar__title { font-size: 18px; font-weight: 650; letter-spacing: -0.7px; }
+.navbar__logo { height: 22px; margin-right: 9px; }
+.navbar__item.navbar__link { font-size: 13px; }
+.navbar__link:hover { color: var(--primary); }
+
+/* Docs sidebar */
+.theme-doc-sidebar-container { border-right: 0 !important; }
+.menu { padding: 24px 12px !important; }
+.menu__link { font-size: 13px; padding: 5px 10px; border-radius: 5px; }
+.menu__link--active:not(.menu__link--sublist) { font-weight: 500; }
+.menu__list-item-collapsible > .menu__link--sublist,
+.theme-doc-sidebar-item-category-level-1 > .menu__list-item-collapsible > .menu__link {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+/* Breadcrumbs */
+.breadcrumbs__link { font-size: 12px; color: var(--muted-foreground); background: none !important; padding: 0; }
+.breadcrumbs__item--active .breadcrumbs__link { color: var(--muted-foreground); }
+.breadcrumbs__item:not(:last-child)::after { margin: 0 8px; opacity: 0.6; }
+
+/* Page */
+.markdown h1:first-child { font-size: 38px; line-height: 1.2; letter-spacing: -1.3px; font-weight: 650; }
+.markdown h2 { font-size: 22px; letter-spacing: -0.5px; margin-top: 2.2rem; }
+.markdown h3 { font-size: 16px; font-weight: 550; }
+.markdown > p, .markdown li { font-size: 15px; }
+.hash-link { color: var(--primary); }
+code { border: 0; padding: 2px 4px; }
+a code { color: inherit; }
+
+/* Code blocks: dark in both themes */
+.theme-code-block { border: 1px solid var(--code-border); box-shadow: none; }
+.theme-code-block pre { font-size: 12px; line-height: 1.8; }
+.theme-code-block [class*='codeBlockTitle'] {
+  background: var(--code-bg);
+  color: var(--code-muted);
+  border-bottom: 1px solid var(--code-border);
+  font: 12px var(--ifm-font-family-monospace);
+}
+.theme-code-block button { color: var(--code-muted); border-color: var(--code-border); background: var(--code-bg); }
+
+/* Tables */
+.markdown table { font-size: 13px; border-collapse: collapse; display: table; width: 100%; }
+.markdown table tr { border: 0; border-bottom: 1px solid var(--border); }
+.markdown table th, .markdown table td { border: 0; padding: 12px; text-align: left; }
+.markdown table th { font-weight: 550; }
+.markdown table td { color: var(--muted-foreground); }
+.markdown table td:first-child { white-space: nowrap; }
+
+/* Admonitions: note on the accent, tip muted, warning and danger on the warning colour */
+.theme-admonition { border: 0; border-radius: var(--ifm-global-radius); box-shadow: none; font-size: 14px; color: var(--foreground); }
+.theme-admonition [class*='admonitionHeading'] { text-transform: none; font-size: 14px; }
+.theme-admonition-note, .theme-admonition-info { background: var(--accent); }
+.theme-admonition-tip { background: var(--muted); }
+.theme-admonition-warning, .theme-admonition-danger, .theme-admonition-caution { background: var(--warning-bg); }
+.theme-admonition-note svg, .theme-admonition-info svg, .theme-admonition-tip svg { fill: var(--primary); }
+.theme-admonition-warning svg, .theme-admonition-danger svg, .theme-admonition-caution svg { fill: var(--warning); }
+
+/* On this page */
+.table-of-contents { border-left: 0 !important; font-size: 12px; }
+.table-of-contents__link { display: block; color: var(--muted-foreground); border-left: 1px solid var(--border); padding: 4px 12px; }
+.table-of-contents li { margin: 0; }
+.table-of-contents__link--active { color: var(--primary); border-left-color: var(--primary); }
+.table-of-contents ul { padding-left: 0; }
+.table-of-contents ul .table-of-contents__link { padding-left: 24px; }
+.theme-doc-toc-mobile { background: var(--muted); }
+
+/* Previous / next */
+.pagination-nav__link { border: 1px solid var(--border); border-radius: var(--ifm-global-radius); padding: 15px; }
+.pagination-nav__link:hover { border-color: var(--primary); }
+.pagination-nav__sublabel { font-size: 12px; color: var(--muted-foreground); }
+.pagination-nav__label { font-size: 14px; font-weight: 500; color: var(--primary); }
+
+/* Footer */
+.footer { border-top: 1px solid var(--border); padding: 40px 20px 20px; background: var(--background); }
+.footer__title { font-size: 13px; font-weight: 550; }
+.footer__item { font-size: 12px; }
+.footer__link-item:hover { color: var(--primary); text-decoration: none; }
+.footer__copyright { font-size: 11px; color: var(--muted-foreground); border-top: 1px solid var(--border); padding-top: 20px; text-align: left; }
+
+@media (max-width: 996px) {
+  :root, html[data-theme='dark'] { --ifm-navbar-height: 60px; --ifm-navbar-padding-horizontal: 18px; }
+  .markdown h1:first-child { font-size: 33px; }
+  .markdown table { display: block; overflow-x: auto; }
+}
