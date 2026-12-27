@@ -68,6 +68,23 @@ describe('Observer instance owner', () => {
     expect((await reopened.status(fresh)).email).toBe(credentials.email)
   })
 
+  it('answers 429 after 12 failed sign-ins within a minute until it is over; a success clears the count', async () => {
+    let now = Date.parse('2026-12-27T10:00:00Z')
+    const owner = store(':memory:', () => now)
+    await owner.setup(owner.setupCode, credentials.email, credentials.password)
+    const fail = async (times: number) => {
+      for (let i = 0; i < times; i++) await expect(owner.signIn(credentials.email, 'wrong password')).rejects.toMatchObject({ status: 401 })
+    }
+    await fail(11)
+    await owner.signIn(credentials.email, credentials.password)
+    await fail(11)
+    await owner.signIn(credentials.email, credentials.password)
+    await fail(12)
+    await expect(owner.signIn(credentials.email, credentials.password)).rejects.toMatchObject({ status: 429 })
+    now += 60_000
+    expect((await owner.status(await owner.signIn(credentials.email, credentials.password))).email).toBe(credentials.email)
+  })
+
   it('restricts browser writes to the configured origin while leaving ingest and authorized task workers available', async () => {
     const ownerAuth = store()
     const semantic = new SemanticStore(':memory:')
