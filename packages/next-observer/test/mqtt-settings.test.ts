@@ -1,5 +1,4 @@
 import { createServer, type AddressInfo, type Server } from 'node:net'
-import { DatabaseSync } from 'node:sqlite'
 import { Aedes } from 'aedes'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { OwnerAuthStore } from '../src/auth/owner-store.js'
@@ -38,7 +37,7 @@ afterAll(async () => {
 const target = () => ({ url, username: 'lab', password: 'right password', topics: ['devices/+/events', 'devices/#'] })
 
 function settings(store: RecordStore = MemoryRecordStore.open()) {
-  return new MqttSettings(store, new DatabaseSync(':memory:'))
+  return new MqttSettings(store)
 }
 
 async function closedPort() {
