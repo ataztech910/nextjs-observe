@@ -44,7 +44,7 @@ export type N8nFailure = {
 }
 
 export interface FlowBoardQueries {
-  sources(): FlowSource[]
-  metrics(search: FlowSearch): FlowStats
-  trend(search: FlowSearch): Pick<FlowReport, 'fromMs' | 'toMs' | 'series'>
+  sources(): Promise<FlowSource[]>
+  metrics(search: FlowSearch): Promise<FlowStats>
+  trend(search: FlowSearch): Promise<Pick<FlowReport, 'fromMs' | 'toMs' | 'series'>>
 }

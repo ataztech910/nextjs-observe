@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { SettingsError } from './ai.js'
 import { readN8n } from './n8n-http.js'
 import type { N8nFailure } from './n8n-flow-types.js'
-import type { N8nHistoryDays, N8nSyncStatus } from './n8n-types.js'
+import type { N8nConnections, N8nHistoryDays, N8nStoredConnection, N8nSyncStatus } from './n8n-types.js'
 
 const day = 86_400_000
 const overlap = day
@@ -35,19 +35,39 @@ type Job = {
   scanStartedAt: number | null; checkpointAt: number | null; dueAt: number
 }
 
+/** The selected workflows of these connections, one row each, as the JSON parameter of `monitoredSql`. */
+export function monitoredRows(connections: N8nStoredConnection[]): string {
+  return JSON.stringify(connections.flatMap(({ workflows, ...connection }) =>
+    workflows.map(item => ({ ...connection, workflowId: item.id, name: item.name, active: item.active }))))
+}
+
+// The connections come from the N8nSettings Context (joined in code, as the RecordStore has no joins); until the
+// executions leave SQLite, the queries read the loaded connections from one JSON parameter instead of a table.
+export const monitoredSql = `
+  SELECT json_extract(value, '$.id') AS id, json_extract(value, '$.project') AS project,
+    json_extract(value, '$.url') AS url, json_extract(value, '$.apiKey') AS apiKey,
+    json_extract(value, '$.checkedAt') AS checkedAt, json_extract(value, '$.historyDays') AS historyDays,
+    json_extract(value, '$.workflowId') AS workflowId, json_extract(value, '$.name') AS name,
+    json_extract(value, '$.active') AS active
+  FROM json_each(?)
+`
+
 const workflowsFromConnections = `
-  FROM n8n_connections c
-  JOIN json_each(c.selection) w
+  FROM c
   LEFT JOIN n8n_sync_progress p
-    ON p.connectionId = c.id AND p.url = c.url AND p.workflowId = json_extract(w.value, '$.id')
-    AND p.historyDays = c.historyDays
+    ON p.connectionId = c.id AND p.url = c.url AND p.workflowId = c.workflowId AND p.historyDays = c.historyDays
 `
 
 export class N8nSync {
   private work?: Promise<void>
   private lastPrune?: number
 
-  constructor(private readonly db: DatabaseSync, private readonly request: typeof fetch = fetch, private readonly now = Date.now) {
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly connections: N8nConnections,
+    private readonly request: typeof fetch = fetch,
+    private readonly now = Date.now,
+  ) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS n8n_executions (
         connectionId TEXT NOT NULL, url TEXT NOT NULL, id TEXT NOT NULL, workflowId TEXT NOT NULL,
@@ -72,18 +92,19 @@ export class N8nSync {
     `)
   }
 
-  status(id: string): N8nSyncStatus {
+  status(connection: N8nStoredConnection): N8nSyncStatus {
+    const monitored = monitoredRows([connection])
     const { workflows, ready, lastSyncedAt, error } = this.db.prepare(`
+      WITH c AS (${monitoredSql})
       SELECT count(*) AS workflows, count(p.lastSyncedAt) AS ready, min(p.lastSyncedAt) AS lastSyncedAt, max(p.error) AS error
       ${workflowsFromConnections}
-      WHERE c.id = ?
-    `).get(id) as Omit<N8nSyncStatus, 'executions'>
+    `).get(monitored) as Omit<N8nSyncStatus, 'executions'>
     const { executions } = this.db.prepare(`
+      WITH c AS (${monitoredSql})
       SELECT count(*) AS executions FROM n8n_executions e
-      JOIN n8n_connections c ON c.id = e.connectionId AND c.url = e.url
-      JOIN json_each(c.selection) w ON e.workflowId = json_extract(w.value, '$.id')
-      WHERE c.id = ? AND e.occurredAt >= ? - c.historyDays * ?
-    `).get(id, this.now(), day) as { executions: number }
+      JOIN c ON c.id = e.connectionId AND c.url = e.url AND c.workflowId = e.workflowId
+      WHERE e.occurredAt >= ? - c.historyDays * ?
+    `).get(monitored, this.now(), day) as { executions: number }
     return { workflows, ready, executions, lastSyncedAt: ready === workflows ? lastSyncedAt : null, error }
   }
 
@@ -115,19 +136,20 @@ export class N8nSync {
       this.lastPrune = now
     }
     const jobs = this.db.prepare(`
-      SELECT c.id, c.url, c.apiKey, c.checkedAt, c.historyDays, json_extract(w.value, '$.id') AS workflowId,
+      WITH c AS (${monitoredSql})
+      SELECT c.id, c.url, c.apiKey, c.checkedAt, c.historyDays, c.workflowId,
         p.cursor, p.cutoff, p.lastSyncedAt, p.scanStartedAt, p.checkpointAt, coalesce(p.dueAt, 0) AS dueAt
       ${workflowsFromConnections}
       WHERE coalesce(p.dueAt, 0) <= ?
-      ORDER BY coalesce(p.dueAt, 0), c.id, workflowId LIMIT 5
-    `).all(now) as Job[]
+      ORDER BY coalesce(p.dueAt, 0), c.id, c.workflowId LIMIT 5
+    `).all(monitoredRows(await this.connections()), now) as Job[]
     for (const job of jobs) {
       if (signal.aborted) break
       try { await this.syncPage(job, signal) }
       catch (error) {
         if (signal.aborted) break
         if (!(error instanceof SettingsError)) throw error
-        this.commit(job, () => {
+        await this.commit(job, () => {
           this.progress(job, { ...job, dueAt: this.now() + 60_000, error: error.message })
         })
       }
@@ -137,11 +159,11 @@ export class N8nSync {
 
   private async deliverFailures(send: (event: N8nFailure) => Promise<void>) {
     const events = this.db.prepare(`
-      SELECT e.*, c.project, json_extract(w.value, '$.name') AS name
-      FROM n8n_failure_events e JOIN n8n_connections c ON c.id = e.sourceId AND c.url = e.url
-      JOIN json_each(c.selection) w ON e.workflowId = json_extract(w.value, '$.id')
+      WITH c AS (${monitoredSql})
+      SELECT e.*, c.project, c.name
+      FROM n8n_failure_events e JOIN c ON c.id = e.sourceId AND c.url = e.url AND c.workflowId = e.workflowId
       WHERE e.failedAt >= ? ORDER BY e.failedAt LIMIT 4
-    `).all(this.now() - day) as N8nFailure[]
+    `).all(monitoredRows(await this.connections()), this.now() - day) as N8nFailure[]
     await Promise.allSettled(events.map(async event => {
       await send(event)
       this.db.prepare('DELETE FROM n8n_failure_events WHERE sourceId = ? AND url = ? AND runId = ?')
@@ -149,15 +171,19 @@ export class N8nSync {
     }))
   }
 
-  private commit(job: Job, write: () => void) {
+  // The connection comes from the Context, so it is checked just before the SQLite transaction, not inside it, until
+  // the sync progress joins it in one RecordStore transaction: a page fetched with settings saved in between keeps
+  // the old URL or historyDays, which every query filters out.
+  private async commit(job: Job, write: () => void) {
+    const connection = (await this.connections()).find(item => item.id === job.id)
+    if (!connection || connection.url !== job.url || connection.apiKey !== job.apiKey || connection.checkedAt !== job.checkedAt
+      || connection.historyDays !== job.historyDays || !connection.workflows.some(item => item.id === job.workflowId)) return
     this.db.exec('BEGIN IMMEDIATE')
     try {
-      const current = this.db.prepare(`
-        SELECT 1 ${workflowsFromConnections}
-        WHERE c.id = ? AND c.url = ? AND c.apiKey = ? AND c.checkedAt = ? AND c.historyDays = ?
-          AND json_extract(w.value, '$.id') = ? AND coalesce(p.dueAt, 0) = ? AND p.cursor IS ?
-      `).get(job.id, job.url, job.apiKey, job.checkedAt, job.historyDays, job.workflowId, job.dueAt, job.cursor)
-      if (current) write()
+      const progress = this.db.prepare(`
+        SELECT dueAt, cursor FROM n8n_sync_progress WHERE connectionId = ? AND url = ? AND workflowId = ? AND historyDays = ?
+      `).get(job.id, job.url, job.workflowId, job.historyDays) as { dueAt: number; cursor: string | null } | undefined
+      if ((progress?.dueAt ?? 0) === job.dueAt && (progress?.cursor ?? null) === job.cursor) write()
       this.db.exec('COMMIT')
     } catch (error) {
       this.db.exec('ROLLBACK')
@@ -220,7 +246,7 @@ export class N8nSync {
     }
     if (stop.aborted) return
     const syncedAt = this.now()
-    this.commit(job, () => {
+    await this.commit(job, () => {
       for (const run of runs.values()) this.upsert(job, run, syncedAt)
       for (const id of missing) {
         this.db.prepare('UPDATE n8n_executions SET unavailable = 1 WHERE connectionId = ? AND url = ? AND id = ?').run(job.id, job.url, id)

@@ -156,7 +156,7 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
         execute: async ({ name, project }) => {
           step('list_flows')
           const needle = name?.toLowerCase()
-          const workflows = (options.sources.flows?.sources() ?? []).filter(source => !project || source.project === project)
+          const workflows = ((await options.sources.flows?.sources()) ?? []).filter(source => !project || source.project === project)
             .flatMap(source => source.workflows.filter(workflow => !needle || workflow.name.toLowerCase().includes(needle))
               .map(workflow => ({ sourceId: source.id, workflowId: workflow.id, name: workflow.name, project: source.project, source: source.label })))
           return { workflows: workflows.slice(0, 100), total: workflows.length }

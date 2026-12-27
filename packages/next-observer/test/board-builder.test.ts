@@ -64,12 +64,12 @@ describe('board builder', () => {
     const sources = {
       storage: new MemoryStorage(), now: () => 1_000,
       flows: {
-        sources: () => [{
+        sources: async () => [{
           id: sourceId, project: 'shop', label: 'n8n.example', historyDays: 7 as const,
           workflows: [{ id: workflowId, name: 'Checkout', active: true }],
         }],
-        metrics: () => ({ runs: 5, failures: 2, completed: 5, p95Ms: 120, lastRunMs: 500 }),
-        trend: () => ({ fromMs: 1, toMs: 1000, series: [{ startMs: 1, runs: 5, failures: 2 }] }),
+        metrics: async () => ({ runs: 5, failures: 2, completed: 5, p95Ms: 120, lastRunMs: 500 }),
+        trend: async () => ({ fromMs: 1, toMs: 1000, series: [{ startMs: 1, runs: 5, failures: 2 }] }),
       },
     }
     const p95 = { kind: 'flow', sourceId, workflowId, days: 7, metric: 'p95' } as const

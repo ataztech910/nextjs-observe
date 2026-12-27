@@ -27,12 +27,14 @@ async function fixture() {
   const db = new DatabaseSync(':memory:')
   dbs.push(db)
   const settings = new N8nSettings(db, request)
+  const sync = () => new N8nSync(db, project => settings.connections(project), request, () => now)
   const connect = (url = 'https://workflows.example.test', historyDays: 1 | 7 | 30 = 1) =>
     settings.save({ url, project: 'demo', key: 'secret-key', workflowIds: ['one'], historyDays })
   const connection = await connect()
   return {
     db, settings, request, connection, connect,
-    sync: () => new N8nSync(db, request, () => now),
+    sync,
+    status: async (id = connection.id, worker = sync()) => worker.status((await settings.connections()).find(item => item.id === id)!),
     route: (handler: typeof fetch) => { executions = handler },
     advance: (ms: number) => { now += ms },
   }
@@ -54,9 +56,9 @@ describe('n8n execution synchronization', () => {
         : { data: [{ ...run('3', 0), createdAt: undefined, startedAt: new Date(start).toISOString() }], nextCursor: 'page-2' })
     })
     await f.sync().runOnce()
-    expect(f.sync().status(f.connection.id)).toMatchObject({ executions: 1, ready: 0 })
+    expect(await f.status()).toMatchObject({ executions: 1, ready: 0 })
     await f.sync().runOnce()
-    expect(f.sync().status(f.connection.id)).toMatchObject({ executions: 2, ready: 1, lastSyncedAt: start })
+    expect(await f.status()).toMatchObject({ executions: 2, ready: 1, lastSyncedAt: start })
     f.advance(30_001)
     await f.sync().runOnce()
     await f.sync().runOnce()
@@ -127,14 +129,28 @@ describe('n8n execution synchronization', () => {
     await f.sync().runOnce()
     expect(f.db.prepare('SELECT cursor, lastSyncedAt FROM n8n_sync_progress').get())
       .toMatchObject({ cursor: 'keep-this', lastSyncedAt: null })
-    expect(f.sync().status(f.connection.id).error).toMatch(/rate limiting/)
+    expect((await f.status()).error).toMatch(/rate limiting/)
     f.advance(60_001)
     f.route(async input => {
       expect(new URL(String(input)).searchParams.get('cursor')).toBe('keep-this')
       return Response.json({ data: [run('1', 1000)], nextCursor: null })
     })
     await f.sync().runOnce()
-    expect(f.sync().status(f.connection.id)).toMatchObject({ executions: 2, error: null, ready: 1 })
+    expect(await f.status()).toMatchObject({ executions: 2, error: null, ready: 1 })
+  })
+
+  it('drops a page fetched with connection settings that were saved meanwhile', async () => {
+    const f = await fixture()
+    let moved: Promise<unknown> | undefined
+    f.route(async input => {
+      if (new URL(String(input)).searchParams.get('limit') === '1') return Response.json({ data: [], nextCursor: null })
+      moved ??= f.settings.save({ id: f.connection.id, url: 'https://moved.example.test', key: 'secret-key', project: 'demo', workflowIds: ['one'] })
+      await moved
+      return Response.json({ data: [run('1', 0)], nextCursor: null })
+    })
+    await f.sync().runOnce()
+    expect(moved).toBeDefined()
+    expect(f.db.prepare('SELECT count(*) AS n FROM n8n_executions').get()).toEqual({ n: 0 })
   })
 
   it('skips overlapping polls on one worker and isolates execution IDs across sources', async () => {
@@ -151,8 +167,8 @@ describe('n8n execution synchronization', () => {
     expect(worker.runOnce()).toBe(first)
     await first
     expect(f.request).toHaveBeenCalledTimes(4)
-    expect(worker.status(other.id).executions).toBe(1)
-    expect(worker.status(f.connection.id).executions).toBe(1)
+    expect((await f.status(other.id, worker)).executions).toBe(1)
+    expect((await f.status(f.connection.id, worker)).executions).toBe(1)
     expect(f.db.prepare('SELECT status FROM n8n_executions ORDER BY status').all()).toEqual([{ status: 'error' }, { status: 'success' }])
   })
 })

@@ -60,19 +60,19 @@ export async function fetchSource(source: Source, ctx: SourceContext): Promise<B
   switch (source.kind) {
     case 'flow':
     case 'flow-trend': {
-      const connected = ctx.flows?.sources().find(item => item.id === source.sourceId)
+      const connected = (await ctx.flows?.sources())?.find(item => item.id === source.sourceId)
       const workflow = connected?.workflows.find(item => item.id === source.workflowId)
       if (!ctx.flows || !connected || !workflow) throw new BoardError(404, 'The monitored n8n workflow is unavailable.')
       const days = source.days <= connected.historyDays ? source.days : connected.historyDays
       const search = { source: source.sourceId, workflow: source.workflowId, days }
       if (source.kind === 'flow-trend') {
-        const { series, fromMs, toMs } = ctx.flows.trend(search)
+        const { series, fromMs, toMs } = await ctx.flows.trend(search)
         return {
           kind: 'flow-trend', unit: 'count', fromMs, toMs, bucketMs: (toMs - fromMs) / series.length,
           lines: [{ name: workflow.name, points: series.map(point => ({ t: point.startMs, v: point[source.metric] })) }],
         }
       }
-      const totals = ctx.flows.metrics(search)
+      const totals = await ctx.flows.metrics(search)
       const value = source.metric === 'p95' ? totals.p95Ms : source.metric === 'failureRate'
         ? totals.completed ? totals.failures / totals.completed : null
         : totals[source.metric]

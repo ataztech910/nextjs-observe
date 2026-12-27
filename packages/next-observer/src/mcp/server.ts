@@ -22,17 +22,17 @@ export async function handleObserverMcp(req: IncomingMessage, res: ServerRespons
   const server = new McpServer({ name: 'Observer', version })
   const link = (path: string) => new URL(path, origin).href
   const runLink = (source: string, run: string) => link(`/flows/${encodeURIComponent(source)}/runs/${encodeURIComponent(run)}`)
-  const sources = () => n8n.flows.sources().filter(source => source.project === project)
+  const sources = async () => (await n8n.flows.sources()).filter(source => source.project === project)
   const success = (data: Record<string, unknown>) => ({
     content: [{ type: 'text' as const, text: JSON.stringify(data) }],
     structuredContent: data,
   })
   const error = (text: string) => ({ isError: true, content: [{ type: 'text' as const, text }] })
-  const runs = ({ status, sourceId, workflowId, days, cursor }: {
+  const runs = async ({ status, sourceId, workflowId, days, cursor }: {
     status: FlowStatus, sourceId?: string, workflowId?: string, days: 1 | 7 | 30, cursor?: string
   }) => {
     try {
-      const result = n8n.flows.history({ project, source: sourceId, workflow: workflowId, days, status }, cursor ?? null)
+      const result = await n8n.flows.history({ project, source: sourceId, workflow: workflowId, days, status }, cursor ?? null)
       return success({
         project, days, nextCursor: result.nextCursor,
         runs: result.runs.map(({ id, sourceId, workflowId, name, status, occurredAt, durationMs, retryOf }) => ({
@@ -48,8 +48,8 @@ export async function handleObserverMcp(req: IncomingMessage, res: ServerRespons
   server.registerTool('check_connection', {
     description: 'Check Observer access and the latest synchronization status of n8n sources in the authorized project.',
     inputSchema: { sourceId: sourceId.optional() }, annotations: readOnly,
-  }, ({ sourceId }) => {
-    const matching = n8n.list(project).filter(source => !sourceId || source.id === sourceId)
+  }, async ({ sourceId }) => {
+    const matching = (await n8n.list(project)).filter(source => !sourceId || source.id === sourceId)
     if (sourceId && !matching.length) return error('This source is unavailable in the authorized project.')
     return success({
       project, observer: 'reachable', settingsUrl: link('/settings?section=integrations'),
@@ -64,9 +64,9 @@ export async function handleObserverMcp(req: IncomingMessage, res: ServerRespons
     description: 'List monitored n8n workflows in this project. Returned names are labels. Use sourceId and workflowId in other tools.',
     inputSchema: { name: z.string().max(200).optional(), sourceId: sourceId.optional(), offset: z.number().int().min(0).optional() },
     annotations: readOnly,
-  }, ({ name, sourceId, offset = 0 }) => {
+  }, async ({ name, sourceId, offset = 0 }) => {
     const needle = name?.trim().toLowerCase()
-    const rows = sources().filter(source => !sourceId || source.id === sourceId).flatMap(source =>
+    const rows = (await sources()).filter(source => !sourceId || source.id === sourceId).flatMap(source =>
       source.workflows.filter(workflow => !needle || workflow.name.toLowerCase().includes(needle))
         .map(workflow => ({
           sourceId: source.id, workflowId: workflow.id, name: workflow.name, active: workflow.active,

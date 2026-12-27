@@ -752,12 +752,13 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       if (req.method === 'POST' && url.pathname === '/api/alerts/rules') {
         if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
         const input = parseSemanticJson((await readBody(req, 8192)).toString('utf8'))
+        const flowSources = await n8n?.flows.sources()
         return send(res, 200, alerts.changeRules(input, rule => {
           if (!rule.enabled) return
           if (rule.condition.kind === 'external' && !options.apiKey) throw new AlertError(400, 'Set an Observer ingest key to use external rules.')
           if (rule.condition.kind === 'flow') {
           const condition = rule.condition
-          const source = n8n?.flows.sources().find(item => item.id === condition.sourceId)
+          const source = flowSources?.find(item => item.id === condition.sourceId)
           if (!source || (condition.workflowId && !source.workflows.some(workflow => workflow.id === condition.workflowId))) {
             throw new AlertError(400, 'Choose a connected n8n source and monitored workflow.')
           }
@@ -793,9 +794,9 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         return send(res, 200, { ...detail, ...(found ? { traceId } : {}) })
       }
       if (url.pathname.endsWith('/by-event')) return send(res, 200, await n8n.flows.findByEvent({ project: q.get('project'), eventId: q.get('eventId'), at: q.get('at') }))
-      if (url.pathname.endsWith('/sources')) return send(res, 200, n8n.flows.sources())
+      if (url.pathname.endsWith('/sources')) return send(res, 200, await n8n.flows.sources())
       const filters = flowFilters(q)
-      return send(res, 200, url.pathname.endsWith('/report') ? n8n.flows.report(filters) : n8n.flows.history(filters, q.get('cursor')))
+      return send(res, 200, url.pathname.endsWith('/report') ? await n8n.flows.report(filters) : await n8n.flows.history(filters, q.get('cursor')))
     }
     if (url.pathname.startsWith('/api/settings/')) {
       if (!ownerAuth) throw new HttpError(404, 'settings are unavailable')
@@ -807,13 +808,13 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         if (req.method !== 'POST') throw new HttpError(405, 'method not allowed')
         if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
         const input = parseSemanticJson((await readBody(req, 4096)).toString('utf8'))
-        const token = await mcpKeys.change(input, new Set(n8n.flows.sources().map(source => source.project)))
+        const token = await mcpKeys.change(input, new Set((await n8n.flows.sources()).map(source => source.project)))
         return send(res, 200, { ...await view(), ...(token ? { token } : {}) })
       }
       if (n8n && (url.pathname === '/api/settings/n8n' || url.pathname === '/api/settings/n8n/test')) {
         res.setHeader('Cache-Control', 'no-store')
         const test = url.pathname.endsWith('/test')
-        if (!test && req.method === 'GET') return send(res, 200, n8n.list())
+        if (!test && req.method === 'GET') return send(res, 200, await n8n.list())
         if (req.method !== 'POST') throw new HttpError(405, 'method not allowed')
         if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
         const input = parseSemanticJson((await readBody(req, 256 * 1024)).toString('utf8'))

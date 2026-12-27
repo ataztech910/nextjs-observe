@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { N8nFlowReport } from '../src/settings/n8n-flow-report.js'
-import { N8nSettings } from '../src/settings/n8n.js'
+import { N8nSync } from '../src/settings/n8n-sync.js'
 
 const source = '00000000-0000-4000-8000-000000000001'
 const url = 'https://workflows.example.test/n8n'
@@ -22,14 +22,14 @@ const graph = {
 function fixture() {
   const db = new DatabaseSync(':memory:')
   dbs.push(db)
-  new N8nSettings(db)
-  db.prepare(`INSERT INTO n8n_connections (id, project, url, apiKey, checkedAt, selection)
-    VALUES (?, 'alpha', ?, 'private-key', 1, ?)`).run(source, url, JSON.stringify([{ id: 'one', name: 'Orders', active: true }]))
+  new N8nSync(db, async () => [])
+  const connection = { id: source, project: 'alpha', url, apiKey: 'private-key', checkedAt: 1, historyDays: 7 as const, workflows: [{ id: 'one', name: 'Orders', active: true }] }
+  const loaded = async (project?: string) => [connection].filter(item => !project || item.project === project)
   const add = (id: string, instance = url, workflow = 'one', status = 'success') => db.prepare(`
     INSERT INTO n8n_executions (connectionId,url,id,workflowId,status,mode,occurredAt,startedAt,stoppedAt,checkedAt,pending)
     VALUES (?,?,?,?,?,'webhook',1000,1000,1100,1100,0)`).run(source, instance, id, workflow, status)
   add('42')
-  return { add, report: (fetch: typeof globalThis.fetch) => new N8nFlowReport(db, Date.now, fetch) }
+  return { add, report: (fetch: typeof globalThis.fetch) => new N8nFlowReport(db, loaded, Date.now, fetch) }
 }
 
 afterEach(() => {
@@ -137,8 +137,8 @@ describe('n8n workflow run details', () => {
     add('44', url, 'removed')
     const fetch = vi.fn<typeof globalThis.fetch>()
     const flows = report(fetch)
-    expect(() => flows.detail(source, '43')).toThrow('This imported workflow run is unavailable.')
-    expect(() => flows.detail(source, '44')).toThrow('This imported workflow run is unavailable.')
+    await expect(flows.detail(source, '43')).rejects.toThrow('This imported workflow run is unavailable.')
+    await expect(flows.detail(source, '44')).rejects.toThrow('This imported workflow run is unavailable.')
     expect(fetch).not.toHaveBeenCalled()
   })
 

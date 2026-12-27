@@ -39,9 +39,9 @@ describe('n8n integration settings', () => {
     expect(request.mock.calls.map(([url]) => String(url))).toContain('https://workflows.example.test/n8n/api/v1/workflows?limit=100&cursor=page+%2B%2F2')
     const saved = await settings.save({ ...target, project: 'demo', workflowIds: ['two'] })
     expect(saved).toMatchObject({ project: 'demo', url: 'https://workflows.example.test/n8n', workflows: [second] })
-    expect(new N8nSettings(db).list()).toEqual([saved])
+    expect(await new N8nSettings(db).list()).toEqual([saved])
     expect(JSON.stringify(saved)).not.toContain('secret-key')
-    expect(JSON.stringify(settings.list())).not.toContain('secret-key')
+    expect(JSON.stringify(await settings.list())).not.toContain('secret-key')
   })
 
   it('never sends a saved key to a changed instance URL', async () => {
@@ -68,6 +68,6 @@ describe('n8n integration settings', () => {
     const saved = await settings.save(input)
     await expect(settings.save(input)).rejects.toMatchObject({ status: 409 })
     await expect(settings.save({ ...input, id: saved.id, workflowIds: ['unknown'] })).rejects.toMatchObject({ status: 422 })
-    expect(settings.list()).toEqual([saved])
+    expect(await settings.list()).toEqual([saved])
   })
 })

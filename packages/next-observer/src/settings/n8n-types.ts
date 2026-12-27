@@ -5,3 +5,6 @@ export type N8nProbe = { workflows: N8nWorkflow[]; checkedAt: number; catalogPar
 export type N8nHistoryDays = 1 | 7 | 30
 export type N8nSyncStatus = { workflows: number; ready: number; executions: number; lastSyncedAt: number | null; error: string | null }
 export type N8nConnection = { id: string; project: string; url: string; checkedAt: number; workflows: N8nWorkflow[]; historyDays: N8nHistoryDays; sync: N8nSyncStatus }
+/** A saved connection with its API key and selected workflows, as `N8nSettings.connections` loads it. */
+export type N8nStoredConnection = Omit<N8nConnection, 'sync'> & { apiKey: string }
+export type N8nConnections = (project?: string) => Promise<N8nStoredConnection[]>
