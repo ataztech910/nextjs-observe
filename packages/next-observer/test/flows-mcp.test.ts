@@ -3,32 +3,51 @@ import { DatabaseSync } from 'node:sqlite'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { expect, it, vi } from 'vitest'
-import { OwnerAuthStore } from '../src/auth/owner-store.js'
+import { OwnerAuthStore, SqliteOwnerData } from '../src/auth/owner-store.js'
 import { MemoryStorage } from '../src/collector/memory-storage.js'
 import { startCollector } from '../src/collector/server.js'
 import { demoSpans } from '../src/debug/demo.js'
 import { McpKeys } from '../src/mcp/keys.js'
 import { N8nSettings } from '../src/settings/n8n.js'
+import { MemoryAuthStore } from './contract/memory-auth-store.js'
 
 const alpha = '00000000-0000-4000-8000-000000000001'
 const beta = '00000000-0000-4000-8000-000000000002'
 
-it('stores hashes, expires assistant keys and restricts key creation to monitored projects', () => {
+it('stores hashes, expires assistant keys and restricts key creation to monitored projects', async () => {
   const db = new DatabaseSync(':memory:')
   let now = 1_000
-  const keys = new McpKeys(db, () => now)
+  const keys = new McpKeys(SqliteOwnerData.prepare(db), () => now)
   try {
-    expect(() => keys.change({ action: 'create', label: 'Client', project: 'beta' }, new Set(['alpha']))).toThrow('Choose a monitored project.')
-    const token = keys.change({ action: 'create', label: 'Client', project: 'alpha' }, new Set(['alpha']))!
-    const entry = keys.list()[0]
-    expect(keys.authenticate('Bearer ' + token)).toBe('alpha')
+    await expect(keys.change({ action: 'create', label: 'Client', project: 'beta' }, new Set(['alpha']))).rejects.toThrow('Choose a monitored project.')
+    const token = (await keys.change({ action: 'create', label: 'Client', project: 'alpha' }, new Set(['alpha'])))!
+    const entry = (await keys.list())[0]
+    expect(await keys.authenticate('Bearer ' + token)).toBe('alpha')
     expect(JSON.stringify(db.prepare('SELECT * FROM mcp_keys').get())).not.toContain(token)
     expect(JSON.stringify(entry)).not.toContain(token)
     now = entry.expiresAt
-    expect(keys.authenticate('Bearer ' + token)).toBeUndefined()
-    expect(keys.change({ action: 'revoke', id: entry.id }, new Set())).toBeUndefined()
-    expect(keys.list()).toEqual([])
+    expect(await keys.authenticate('Bearer ' + token)).toBeUndefined()
+    expect(await keys.change({ action: 'revoke', id: entry.id }, new Set())).toBeUndefined()
+    await expect(keys.change({ action: 'revoke', id: entry.id }, new Set())).rejects.toThrow('The assistant key no longer exists.')
+    expect(await keys.list()).toEqual([])
   } finally { db.close() }
+})
+
+it('works with the keys only through the AuthStore it is given, and setStrategy replaces it', async () => {
+  const first = new MemoryAuthStore()
+  const second = new MemoryAuthStore()
+  const keys = new McpKeys(first, () => 1_000)
+  const projects = new Set(['alpha'])
+  const before = (await keys.change({ action: 'create', label: 'Before', project: 'alpha' }, projects))!
+  expect((await first.listKeys()).map(key => key.label)).toEqual(['Before'])
+  for (let i = 1; i < 20; i++) await keys.change({ action: 'create', label: `Key ${i}`, project: 'alpha' }, projects)
+  await expect(keys.change({ action: 'create', label: 'Too many', project: 'alpha' }, projects)).rejects.toThrow('Revoke an assistant key before creating another.')
+  keys.setStrategy(second)
+  expect(await keys.authenticate('Bearer ' + before)).toBeUndefined()
+  const after = (await keys.change({ action: 'create', label: 'After', project: 'alpha' }, projects))!
+  expect(await keys.authenticate('Bearer ' + after)).toBe('alpha')
+  expect((await keys.list()).map(key => key.label)).toEqual(['After'])
+  expect(await first.listKeys()).toHaveLength(20)
 })
 
 it('interoperates with an SDK client and scopes every workflow read to the assistant project', async () => {

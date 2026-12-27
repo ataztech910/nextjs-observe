@@ -212,13 +212,13 @@ function validNewPassword(value: unknown): string {
 
 export class OwnerAuthStore {
   private readonly db: DatabaseSync
-  private readonly data: OwnerData
+  private readonly data: AuthStore
   private bootstrap?: string
   private working = false
 
   telegramAlerts() { return new TelegramAlerts(this.db) }
 
-  mcpKeys() { return new McpKeys(this.db, this.now) }
+  mcpKeys() { return new McpKeys(this.data, this.now) }
 
   n8nSettings() { return new N8nSettings(this.db) }
 
@@ -246,7 +246,7 @@ export class OwnerAuthStore {
     }
   }
 
-  constructor(path: string, private readonly now: () => number = Date.now, data?: OwnerData) {
+  constructor(path: string, private readonly now: () => number = Date.now, data?: AuthStore) {
     if (path !== ':memory:') {
       try { closeSync(openSync(path, 'wx', 0o600)) } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error

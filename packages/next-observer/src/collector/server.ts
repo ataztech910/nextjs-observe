@@ -624,7 +624,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         (req.headers.origin && req.headers.origin !== origin)) {
         throw new HttpError(403, 'use the local or configured HTTPS Observer origin')
       }
-      const project = mcpKeys.authenticate(req.headers.authorization)
+      const project = await mcpKeys.authenticate(req.headers.authorization)
       if (!project) {
         res.setHeader('WWW-Authenticate', 'Bearer realm="observer-mcp"')
         throw new HttpError(401, 'provide a valid Observer assistant key')
@@ -802,13 +802,13 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       if (!ownerRequestOrigin(req) || (req.headers.origin && req.headers.origin !== ownerRequestOrigin(req))) throw new HttpError(403, 'expected same origin')
       if (url.pathname === '/api/settings/mcp' && mcpKeys && n8n) {
         const endpoint = new URL('/mcp', ownerRequestOrigin(req)).href
-        const view = () => ({ endpoint, keys: mcpKeys.list() })
-        if (req.method === 'GET') return send(res, 200, view())
+        const view = async () => ({ endpoint, keys: await mcpKeys.list() })
+        if (req.method === 'GET') return send(res, 200, await view())
         if (req.method !== 'POST') throw new HttpError(405, 'method not allowed')
         if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
         const input = parseSemanticJson((await readBody(req, 4096)).toString('utf8'))
-        const token = mcpKeys.change(input, new Set(n8n.flows.sources().map(source => source.project)))
-        return send(res, 200, { ...view(), ...(token ? { token } : {}) })
+        const token = await mcpKeys.change(input, new Set(n8n.flows.sources().map(source => source.project)))
+        return send(res, 200, { ...await view(), ...(token ? { token } : {}) })
       }
       if (n8n && (url.pathname === '/api/settings/n8n' || url.pathname === '/api/settings/n8n/test')) {
         res.setHeader('Cache-Control', 'no-store')
