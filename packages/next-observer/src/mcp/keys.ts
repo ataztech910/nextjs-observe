@@ -1,12 +1,12 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { SettingsError } from '../settings/ai.js'
+import type { AuthStore } from '../storage/auth-store.js'
 import type { McpKeyView } from './types.js'
 
 const tokenPattern = /^Bearer (obs_mcp_[A-Za-z0-9_-]{43})$/i
 const lifetime = 30 * 86_400_000
-const fields = 'id, label, project, created_at AS createdAt, expires_at AS expiresAt'
+const limit = 20
 const command = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('create'), label: z.string().trim().min(1).max(80),
@@ -16,46 +16,35 @@ const command = z.discriminatedUnion('action', [
 ])
 const digest = (token: string) => createHash('sha256').update(token).digest('hex')
 
+/** A Context of the `AuthStore` Strategy: it works with the keys only through that interface. */
 export class McpKeys {
-  constructor(private readonly db: DatabaseSync, private readonly now = Date.now) {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS mcp_keys (
-        id TEXT PRIMARY KEY, label TEXT NOT NULL, project TEXT NOT NULL,
-        token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
-      );
-    `)
+  constructor(private store: AuthStore, private readonly now = Date.now) {}
+
+  setStrategy(store: AuthStore): void { this.store = store }
+
+  list(): Promise<McpKeyView[]> {
+    return this.store.listKeys()
   }
 
-  list(): McpKeyView[] {
-    return this.db.prepare(`SELECT ${fields} FROM mcp_keys ORDER BY created_at DESC, rowid DESC`).all() as McpKeyView[]
-  }
-
-  authenticate(header: string | undefined): string | undefined {
+  async authenticate(header: string | undefined): Promise<string | undefined> {
     const token = tokenPattern.exec(header ?? '')?.[1]
     if (!token) return
-    const row = this.db.prepare('SELECT project FROM mcp_keys WHERE token_hash = ? AND expires_at > ?')
-      .get(digest(token), this.now())
-    return typeof row?.project === 'string' ? row.project : undefined
+    return this.store.keyProject(digest(token), this.now())
   }
 
-  change(raw: unknown, projects: ReadonlySet<string>): string | undefined {
+  async change(raw: unknown, projects: ReadonlySet<string>): Promise<string | undefined> {
     const input = command.safeParse(raw)
     if (!input.success) throw new SettingsError(400, 'Enter a key label and choose a monitored project.')
     const entry = input.data
     if (entry.action === 'revoke') {
-      if (!this.db.prepare('DELETE FROM mcp_keys WHERE id = ?').run(entry.id).changes) {
-        throw new SettingsError(404, 'The assistant key no longer exists.')
-      }
+      if (!await this.store.deleteKey(entry.id)) throw new SettingsError(404, 'The assistant key no longer exists.')
       return
     }
     if (!projects.has(entry.project)) throw new SettingsError(400, 'Choose a monitored project.')
     const at = this.now()
-    this.db.prepare('DELETE FROM mcp_keys WHERE expires_at <= ?').run(at)
-    const active = this.db.prepare('SELECT count(*) AS count FROM mcp_keys').get()
-    if (Number(active?.count) >= 20) throw new SettingsError(409, 'Revoke an assistant key before creating another.')
     const token = 'obs_mcp_' + randomBytes(32).toString('base64url')
-    this.db.prepare('INSERT INTO mcp_keys VALUES (?, ?, ?, ?, ?, ?)')
-      .run(randomUUID(), entry.label, entry.project, digest(token), at, at + lifetime)
+    const key = { id: randomUUID(), label: entry.label, project: entry.project, tokenHash: digest(token), createdAt: at, expiresAt: at + lifetime }
+    if (!await this.store.addKey(key, at, limit)) throw new SettingsError(409, 'Revoke an assistant key before creating another.')
     return token
   }
 }
