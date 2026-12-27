@@ -14,17 +14,17 @@ step small: B1.1b only adds a second implementation of the same interface.
 
 ## Files
 
-- `src/auth/owner-store.ts`: a small `OwnerData` interface (async: read the owner, the installation, check a session,
+- `packages/next-observer/src/auth/owner-store.ts`: a small `OwnerData` interface (async: read the owner, the installation, check a session,
   create the owner with its first session, start a session, reset the password, end a session) and its SQLite
   implementation, with the SQL that is there today. `OwnerAuthStore` keeps the password hashing, validation, the
   setup code and the attempt limit, and calls `OwnerData`. `status`, `installation`, `activateInstallation`, `ownerEmail`
   (now a method) and `signOut` return promises. The settings stores (`telegramAlerts()`, `mcpKeys()`, …) keep the
   SQLite database as today.
-- `src/collector/server.ts`: `await` the owner calls (`/api/auth/status`, the owner gate, sign-out).
-- `src/cli.ts`: `await` the sign-out after provisioning the owner.
-- `src/registration/client.ts`: read the installation id in `connect`, `await` the installation, the owner email and
+- `packages/next-observer/src/collector/server.ts`: `await` the owner calls (`/api/auth/status`, the owner gate, sign-out).
+- `packages/next-observer/src/cli.ts`: `await` the sign-out after provisioning the owner.
+- `packages/next-observer/src/registration/client.ts`: read the installation id in `connect`, `await` the installation, the owner email and
   the activation.
-- `test/owner-auth.test.ts`, `test/registration.test.ts`: `await` the calls that became async. No other test changes.
+- `packages/next-observer/test/owner-auth.test.ts`: `await` the calls that became async. No other test changes.
 
 ## Out of scope
 
