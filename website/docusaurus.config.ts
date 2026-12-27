@@ -50,7 +50,7 @@ const config: Config = {
       logo: { alt: 'next-observe', src: 'img/logo.svg' },
       items: [
         { type: 'doc', docId: 'getting-started', label: 'Getting started', position: 'left' },
-        { href: 'https://www.npmjs.com/package/next-observe', label: 'npm', position: 'right' },
+        { href: 'https://www.npmjs.com/package/next-observer', label: 'npm', position: 'right' },
         { href: 'https://github.com/ataztech910/nextjs-observe', label: 'GitHub', position: 'right' },
       ],
     },
