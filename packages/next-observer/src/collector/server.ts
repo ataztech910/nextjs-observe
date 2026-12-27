@@ -570,7 +570,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (!origin || req.headers.origin !== origin) throw new HttpError(403, 'expected same origin')
     if (req.method !== 'POST') throw new HttpError(405, 'expected POST')
     if (pathname === '/api/auth/logout') {
-      ownerAuth.signOut(token)
+      await ownerAuth.signOut(token)
       res.setHeader('Set-Cookie', ownerCookie(undefined, secureOwnerCookie))
       return send(res, 200, { signedIn: false })
     }
@@ -683,7 +683,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (url.pathname === '/api/auth/status' && req.method === 'GET') {
       if (ownerAuth && !ownerRequestOrigin(req)) throw new HttpError(403, 'expected loopback host')
       res.setHeader('Cache-Control', 'no-store')
-      const status = ownerAuth?.status(token)
+      const status = await ownerAuth?.status(token)
       return send(res, 200, status ? {
         enabled: true, ...status,
         ...(status.setupRequired && canSetUpWithoutCode(req) ? { setupWithoutCode: true } : {}),
@@ -697,7 +697,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (ownerAuth && url.pathname !== '/health' && !fromApp && !worker && !localSemanticWrite) {
       const origin = ownerRequestOrigin(req)
       if (!origin) throw new HttpError(403, 'expected loopback host')
-      const auth = ownerAuth.status(token)
+      const auth = await ownerAuth.status(token)
       res.setHeader('Cache-Control', 'no-store')
       const redirect = (location: string) => res.writeHead(303, { Location: location, 'Cache-Control': 'no-store' }).end()
       const authPage = auth.setupRequired ? '/setup' : '/login'

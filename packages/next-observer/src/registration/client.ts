@@ -9,17 +9,17 @@ export class InstallationRegistration {
   private readonly origin: string
   readonly id: string
 
-  private constructor(private readonly auth: OwnerAuthStore, private readonly verify: Verify, origin: string) {
+  private constructor(private readonly auth: OwnerAuthStore, private readonly verify: Verify, origin: string, id: string) {
     this.origin = origin
-    this.id = auth.installation().id
+    this.id = id
   }
 
   static async connect(auth: OwnerAuthStore, url: string, publicKey: string): Promise<InstallationRegistration> {
     const origin = registrationOrigin(url)
     const verify = await activationVerifier(publicKey, origin)
-    const registration = new InstallationRegistration(auth, verify, origin)
-    const { activationKey } = auth.installation()
-    const email = auth.ownerEmail
+    const { id, activationKey } = await auth.installation()
+    const registration = new InstallationRegistration(auth, verify, origin, id)
+    const email = await auth.ownerEmail()
     if (activationKey && email) {
       try {
         await verify(activationKey, registration.id, email)
@@ -67,7 +67,7 @@ export class InstallationRegistration {
     }
     const key = value.trim()
     await this.verify(key, this.id, email)
-    this.auth.activateInstallation(key)
+    await this.auth.activateInstallation(key)
     this.activated = true
   }
 }

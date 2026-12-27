@@ -18,6 +18,93 @@ const TOKEN = /^[A-Za-z0-9_-]{43}$/
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
 
 type OwnerRow = { email: string; salt: string; password_hash: string }
+type Installation = { id: string; activationKey: string | null }
+type NewSession = { tokenHash: string; expiresAt: number; now: number; replaceHash?: string }
+
+/** Where the owner account, its sessions and the installation live. Async, so it can also be a network database. */
+export interface OwnerData {
+  owner(): Promise<OwnerRow | undefined>
+  installation(): Promise<Installation>
+  activateInstallation(key: string): Promise<void>
+  hasSession(tokenHash: string, now: number): Promise<boolean>
+  /** Creates the owner and its first session in one transaction; false when an owner already exists. */
+  createOwner(owner: OwnerRow, session: NewSession): Promise<boolean>
+  /** Starts a session while the owner's password hash is still `passwordHash`; false when it changed meanwhile. */
+  startSession(passwordHash: string, session: NewSession): Promise<boolean>
+  /** Sets a new password and ends every session. */
+  resetPassword(salt: string, passwordHash: string): Promise<void>
+  endSession(tokenHash: string): Promise<void>
+}
+
+class SqliteOwnerData implements OwnerData {
+  constructor(private readonly db: DatabaseSync) {}
+
+  ownerRow(): OwnerRow | undefined {
+    return this.db.prepare('SELECT email, salt, password_hash FROM instance_owner WHERE id = 1').get() as OwnerRow | undefined
+  }
+
+  async owner() { return this.ownerRow() }
+
+  async installation(): Promise<Installation> {
+    return this.db.prepare('SELECT installation_id AS id, activation_key AS activationKey FROM observer_installation WHERE id = 1')
+      .get() as Installation
+  }
+
+  async activateInstallation(key: string) {
+    this.db.prepare('UPDATE observer_installation SET activation_key = ? WHERE id = 1').run(key)
+  }
+
+  async hasSession(tokenHash: string, now: number) {
+    return Boolean(this.db.prepare('SELECT 1 FROM owner_sessions WHERE token_hash = ? AND expires_at > ?').get(tokenHash, now))
+  }
+
+  async createOwner(owner: OwnerRow, session: NewSession) {
+    return this.transaction(() => {
+      const { changes } = this.db.prepare('INSERT OR IGNORE INTO instance_owner (id, email, salt, password_hash) VALUES (1, ?, ?, ?)')
+        .run(owner.email, owner.salt, owner.password_hash)
+      if (!changes) return false
+      this.insertSession(session)
+      return true
+    })
+  }
+
+  async startSession(passwordHash: string, session: NewSession) {
+    return this.transaction(() => {
+      if (this.ownerRow()?.password_hash !== passwordHash) return false
+      this.insertSession(session)
+      return true
+    })
+  }
+
+  async resetPassword(salt: string, passwordHash: string) {
+    this.transaction(() => {
+      this.db.prepare('UPDATE instance_owner SET salt = ?, password_hash = ? WHERE id = 1').run(salt, passwordHash)
+      this.db.exec('DELETE FROM owner_sessions')
+    })
+  }
+
+  async endSession(tokenHash: string) {
+    this.db.prepare('DELETE FROM owner_sessions WHERE token_hash = ?').run(tokenHash)
+  }
+
+  private insertSession({ tokenHash, expiresAt, now, replaceHash }: NewSession) {
+    if (replaceHash) this.db.prepare('DELETE FROM owner_sessions WHERE token_hash = ?').run(replaceHash)
+    this.db.prepare('DELETE FROM owner_sessions WHERE expires_at <= ?').run(now)
+    this.db.prepare('INSERT INTO owner_sessions (token_hash, expires_at) VALUES (?, ?)').run(tokenHash, expiresAt)
+  }
+
+  private transaction<T>(change: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = change()
+      this.db.exec('COMMIT')
+      return result
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+}
 
 function passwordHash(password: string, salt: string): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -48,6 +135,7 @@ function validNewPassword(value: unknown): string {
 
 export class OwnerAuthStore {
   private readonly db: DatabaseSync
+  private readonly data: OwnerData
   private bootstrap?: string
   private working = false
   private failureWindow = 0
@@ -92,37 +180,29 @@ export class OwnerAuthStore {
         );
       `)
       this.db.prepare('INSERT OR IGNORE INTO observer_installation (id, installation_id) VALUES (1, ?)').run(randomUUID())
-      if (!this.owner()) this.bootstrap = randomBytes(32).toString('base64url')
+      const data = new SqliteOwnerData(this.db)
+      this.data = data
+      if (!data.ownerRow()) this.bootstrap = randomBytes(32).toString('base64url')
     } catch (error) {
       this.db.close()
       throw error
     }
   }
 
-  get ownerEmail(): string | undefined { return this.owner()?.email }
+  async ownerEmail(): Promise<string | undefined> { return (await this.data.owner())?.email }
 
-  installation(): { id: string; activationKey: string | null } {
-    return this.db.prepare('SELECT installation_id AS id, activation_key AS activationKey FROM observer_installation WHERE id = 1')
-      .get() as { id: string; activationKey: string | null }
-  }
+  installation(): Promise<Installation> { return this.data.installation() }
 
-  activateInstallation(key: string): void {
-    this.db.prepare('UPDATE observer_installation SET activation_key = ? WHERE id = 1').run(key)
-  }
+  activateInstallation(key: string): Promise<void> { return this.data.activateInstallation(key) }
 
   get setupCode(): string | undefined { return this.bootstrap }
 
   close(): void { this.db.close() }
 
-  private owner(): OwnerRow | undefined {
-    return this.db.prepare('SELECT email, salt, password_hash FROM instance_owner WHERE id = 1').get() as OwnerRow | undefined
-  }
-
-  status(token?: string): { setupRequired: boolean; email?: string } {
-    const owner = this.owner()
+  async status(token?: string): Promise<{ setupRequired: boolean; email?: string }> {
+    const owner = await this.data.owner()
     if (!owner) return { setupRequired: true }
-    const session = token && TOKEN.test(token) && this.db.prepare('SELECT 1 FROM owner_sessions WHERE token_hash = ? AND expires_at > ?')
-      .get(hashToken(token), this.now())
+    const session = token && TOKEN.test(token) && await this.data.hasSession(hashToken(token), this.now())
     return session ? { setupRequired: false, email: owner.email } : { setupRequired: false }
   }
 
@@ -136,29 +216,16 @@ export class OwnerAuthStore {
     this.working = true
   }
 
-  private transaction<T>(change: () => T): T {
-    this.db.exec('BEGIN IMMEDIATE')
-    try {
-      const result = change()
-      this.db.exec('COMMIT')
-      return result
-    } catch (error) {
-      this.db.exec('ROLLBACK')
-      throw error
-    }
-  }
-
-  private newSession(replace?: string): string {
-    if (replace) this.signOut(replace)
+  /** A new session token; the session itself is written by OwnerData, together with the change it belongs to. */
+  private newSession(replace?: string): { token: string; session: NewSession } {
     const token = randomBytes(32).toString('base64url')
     const now = this.now()
-    this.db.prepare('DELETE FROM owner_sessions WHERE expires_at <= ?').run(now)
-    this.db.prepare('INSERT INTO owner_sessions (token_hash, expires_at) VALUES (?, ?)').run(hashToken(token), now + SESSION_MS)
-    return token
+    const replaceHash = replace && TOKEN.test(replace) ? hashToken(replace) : undefined
+    return { token, session: { tokenHash: hashToken(token), expiresAt: now + SESSION_MS, now, ...(replaceHash ? { replaceHash } : {}) } }
   }
 
   async setup(code: unknown, emailInput: unknown, passwordInput: unknown, replace?: string): Promise<string> {
-    if (this.owner()) throw new OwnerAuthError(409, 'The instance owner already exists.')
+    if (await this.data.owner()) throw new OwnerAuthError(409, 'The instance owner already exists.')
     const email = validEmail(emailInput)
     const password = validNewPassword(passwordInput)
     this.beginAttempt()
@@ -170,12 +237,10 @@ export class OwnerAuthStore {
       }
       const salt = randomBytes(16).toString('hex')
       const key = await passwordHash(password, salt)
-      const token = this.transaction(() => {
-        const { changes } = this.db.prepare('INSERT OR IGNORE INTO instance_owner (id, email, salt, password_hash) VALUES (1, ?, ?, ?)')
-          .run(email, salt, key.toString('hex'))
-        if (!changes) throw new OwnerAuthError(409, 'The instance owner already exists.')
-        return this.newSession(replace)
-      })
+      const { token, session } = this.newSession(replace)
+      if (!await this.data.createOwner({ email, salt, password_hash: key.toString('hex') }, session)) {
+        throw new OwnerAuthError(409, 'The instance owner already exists.')
+      }
       this.bootstrap = undefined
       this.failures = 0
       return token
@@ -183,7 +248,7 @@ export class OwnerAuthStore {
   }
 
   async signIn(emailInput: unknown, passwordInput: unknown, replace?: string): Promise<string> {
-    const owner = this.owner()
+    const owner = await this.data.owner()
     if (!owner) throw new OwnerAuthError(409, 'Create the instance owner first.')
     const email = validEmail(emailInput)
     const password = validPassword(passwordInput)
@@ -194,28 +259,24 @@ export class OwnerAuthStore {
         this.failures++
         throw new OwnerAuthError(401, 'Email or password is incorrect.')
       }
-      return this.transaction(() => {
-        if (this.owner()?.password_hash !== owner.password_hash) {
-          throw new OwnerAuthError(401, 'Email or password is incorrect.')
-        }
-        this.failures = 0
-        return this.newSession(replace)
-      })
+      const { token, session } = this.newSession(replace)
+      if (!await this.data.startSession(owner.password_hash, session)) {
+        throw new OwnerAuthError(401, 'Email or password is incorrect.')
+      }
+      this.failures = 0
+      return token
     } finally { this.working = false }
   }
 
   async resetPassword(passwordInput: unknown): Promise<void> {
-    if (!this.owner()) throw new OwnerAuthError(409, 'Create the instance owner first.')
+    if (!await this.data.owner()) throw new OwnerAuthError(409, 'Create the instance owner first.')
     const password = validNewPassword(passwordInput)
     const salt = randomBytes(16).toString('hex')
     const key = await passwordHash(password, salt)
-    this.transaction(() => {
-      this.db.prepare('UPDATE instance_owner SET salt = ?, password_hash = ? WHERE id = 1').run(salt, key.toString('hex'))
-      this.db.exec('DELETE FROM owner_sessions')
-    })
+    await this.data.resetPassword(salt, key.toString('hex'))
   }
 
-  signOut(token?: string): void {
-    if (token && TOKEN.test(token)) this.db.prepare('DELETE FROM owner_sessions WHERE token_hash = ?').run(hashToken(token))
+  async signOut(token?: string): Promise<void> {
+    if (token && TOKEN.test(token)) await this.data.endSession(hashToken(token))
   }
 }

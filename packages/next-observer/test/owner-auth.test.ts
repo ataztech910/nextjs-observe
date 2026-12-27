@@ -34,11 +34,11 @@ describe('Observer instance owner', () => {
     const file = join(directory, 'auth.sqlite')
     let now = Date.now()
     const first = store(file, () => now)
-    expect(first.status()).toEqual({ setupRequired: true })
+    expect(await first.status()).toEqual({ setupRequired: true })
     await expect(first.setup('wrong', credentials.email, credentials.password)).rejects.toMatchObject({ status: 401 })
     const code = first.setupCode
     await expect(first.setup(code, credentials.email, 'all lower case password')).rejects.toMatchObject({ status: 400 })
-    expect(first.status()).toEqual({ setupRequired: true })
+    expect(await first.status()).toEqual({ setupRequired: true })
     const parallel = await Promise.allSettled([
       first.setup(code, credentials.email, credentials.password),
       first.setup(code, 'another@example.test', credentials.password),
@@ -51,21 +51,21 @@ describe('Observer instance owner', () => {
     expect(first.setupCode).toBeUndefined()
     const reopened = store(file, () => now)
     expect(reopened.setupCode).toBeUndefined()
-    expect(reopened.status(old)).toMatchObject({ email: credentials.email })
+    expect(await reopened.status(old)).toMatchObject({ email: credentials.email })
     await expect(reopened.setup(code, credentials.email, credentials.password)).rejects.toMatchObject({ status: 409 })
     await expect(reopened.signIn(credentials.email, 'wrong password')).rejects.toMatchObject({ status: 401 })
     const session = await reopened.signIn(credentials.email.toUpperCase(), credentials.password, old)
-    expect(reopened.status(old)).toEqual({ setupRequired: false })
-    expect(reopened.status(session).email).toBe(credentials.email)
+    expect(await reopened.status(old)).toEqual({ setupRequired: false })
+    expect((await reopened.status(session)).email).toBe(credentials.email)
     now += 7 * 24 * 60 * 60 * 1000
-    expect(reopened.status(session)).toEqual({ setupRequired: false })
+    expect(await reopened.status(session)).toEqual({ setupRequired: false })
     const another = await reopened.signIn(credentials.email, credentials.password)
     const replacement = 'A different local test password 48'
     await first.resetPassword(replacement)
-    expect(reopened.status(another)).toEqual({ setupRequired: false })
+    expect(await reopened.status(another)).toEqual({ setupRequired: false })
     await expect(reopened.signIn(credentials.email, credentials.password)).rejects.toMatchObject({ status: 401 })
     const fresh = await reopened.signIn(credentials.email, replacement)
-    expect(reopened.status(fresh).email).toBe(credentials.email)
+    expect((await reopened.status(fresh)).email).toBe(credentials.email)
   })
 
   it('restricts browser writes to the configured origin while leaving ingest and authorized task workers available', async () => {
@@ -148,7 +148,7 @@ describe('Observer instance owner', () => {
     expect((await proxyRequest('/api/auth/setup', credentials, proxyHeaders)).status).toBe(409)
 
     const reopened = store(file, () => now)
-    expect(reopened.status()).toEqual({ setupRequired: false })
+    expect(await reopened.status()).toEqual({ setupRequired: false })
     expect(reopened.setupCode).toBeUndefined()
   })
 
