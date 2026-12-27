@@ -282,6 +282,26 @@ app's server sends semantic checkpoints with `x-api-key` and `x-observe-session`
 visitor's recorded session. This permits writing the checkpoint, replaying that session and
 recording its feedback. The ingest key stays on the app's server.
 
+### With Docker
+
+[`deploy/observer`](https://github.com/ataztech910/nextjs-observe/tree/master/deploy/observer) builds an image with the newest 0.3.x from npm. It listens on the platform's
+`PORT` (Render, Railway) or on 4318, takes the public origin from `RENDER_EXTERNAL_URL` or `RAILWAY_PUBLIC_DOMAIN`
+unless `OBSERVE_PUBLIC_URL` is set, and runs as the unprivileged `node` user.
+
+```bash
+docker build -t next-observer deploy/observer
+docker run -p 4318:4318 -v observer-data:/data \
+  -e OBSERVE_PUBLIC_URL=https://observer.example.com -e OBSERVE_API_KEY=replace-with-ingest-key \
+  -e OBSERVE_OWNER_EMAIL=you@example.com -e OBSERVE_OWNER_PASSWORD=replace-with-initial-password \
+  next-observer
+```
+
+`OBSERVE_OWNER_PASSWORD` creates the owner on the first start, so nobody else can claim the public address. The image
+writes it to a 0600 file for `OBSERVE_OWNER_PASSWORD_FILE` and removes the variable from the observer's environment.
+All data lives in `/data`. Without a persistent volume, set `OBSERVE_POSTGRES_URL` (or the ClickHouse variables): traces
+and metrics then survive a restart. The owner account and Semantic sessions are still kept only in `/data`. Without a
+volume the owner is created again from the variables on each start, while the activation and recorded visits are lost.
+
 
 ## Set up the instance owner
 
