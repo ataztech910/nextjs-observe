@@ -1,0 +1,104 @@
+/* The Lovable home page, on the tokens from src/css/custom.css. */
+
+.hero { position: relative; isolation: isolate; overflow: hidden; text-align: center; padding: 67px 24px 57px; border-bottom: 1px solid var(--border); }
+.hero a, .content a { text-decoration: none; }
+.traces { position: absolute; inset: 0; pointer-events: none; z-index: -1; }
+.traces i { position: absolute; height: 5px; background: var(--muted); border-radius: 2px; }
+.traces i:nth-child(1) { left: 3%; top: 30%; width: 16%; }
+.traces i:nth-child(2) { left: 9%; top: 39%; width: 9%; }
+.traces i:nth-child(3) { left: 1%; top: 48%; width: 12%; }
+.traces i:nth-child(4) { right: 4%; top: 35%; width: 17%; }
+.traces i:nth-child(5) { right: 1%; top: 45%; width: 10%; }
+.traces i:nth-child(6) { right: 7%; top: 54%; width: 9%; }
+.pill { display: inline-flex; align-items: center; gap: 9px; font: 10px/1.7 var(--ifm-font-family-monospace); letter-spacing: 0.7px; color: var(--muted-foreground); border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; background: var(--background); }
+.pill:hover { color: var(--foreground); border-color: var(--primary); }
+.pill svg, .title span { color: var(--primary); }
+.dot { width: 5px; height: 5px; border-radius: 999px; background: var(--primary); }
+.dash { color: var(--border); }
+.title { font-size: clamp(52px, 7.4vw, 92px); line-height: 1.12; letter-spacing: -5.2px; font-weight: 750; margin: 23px 0 0; }
+.tagline { font-size: 21px; line-height: 1.6; letter-spacing: -0.35px; color: var(--muted-foreground); margin: 18px auto 27px; }
+.install { display: inline-flex; align-items: center; gap: 12px; border: 1px solid var(--border); padding: 8px 12px 8px 16px; border-radius: 8px; background: var(--background); font-size: 13px; }
+.install > svg, .prompt { color: var(--muted-foreground); }
+.install code { background: none; padding: 0; margin-right: 26px; font-size: 13px; }
+.copy { position: relative; border: 0; background: transparent; padding: 6px; display: inline-flex; color: var(--muted-foreground); border-radius: 4px; cursor: pointer; }
+.copy:hover { color: var(--primary); background: var(--accent); }
+.copyLabel { position: absolute; right: 0; bottom: 100%; font: 10px var(--ifm-font-family-base); padding: 4px; border-radius: 3px; background: var(--accent); color: var(--primary); white-space: nowrap; }
+.actions { display: flex; justify-content: center; gap: 10px; margin-top: 19px; }
+.button { display: inline-flex; align-items: center; gap: 10px; border: 1px solid var(--border); border-radius: 6px; min-height: 40px; padding: 8px 17px; background: var(--background); color: var(--foreground); font-size: 13px; font-weight: 500; transition: background 160ms, border-color 160ms; }
+.button:hover { background: var(--muted); border-color: var(--primary); color: var(--foreground); }
+.primary, .primary:hover { background: var(--primary); border-color: var(--primary); color: var(--background); }
+.primary:hover { opacity: 0.9; }
+
+.content { max-width: 1080px; padding: 0 20px 60px; margin: auto; }
+.sectionTitle { font-size: 28px; line-height: 1.3; letter-spacing: -0.95px; font-weight: 600; margin: 0; }
+.packages { padding-top: 53px; }
+.packageGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 26px; }
+.card { border: 1px solid var(--border); border-radius: 8px; padding: 23px 26px 0; }
+.card > p { margin: 12px 0 20px; font-size: 13px; line-height: 1.85; color: var(--muted-foreground); max-width: 420px; }
+.packageTop { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
+.icon { display: inline-flex; width: 34px; height: 34px; align-items: center; justify-content: center; background: var(--accent); color: var(--primary); border-radius: 7px; }
+.label { font: 9px var(--ifm-font-family-monospace); letter-spacing: 1.2px; color: var(--muted-foreground); }
+.packageName { font: 500 18px var(--ifm-font-family-monospace); letter-spacing: -0.7px; display: flex; align-items: center; gap: 13px; margin: 0; }
+.packageName span { font: 11px var(--ifm-font-family-base); color: var(--muted-foreground); padding: 3px 8px; background: var(--muted); border-radius: 4px; }
+.packageBottom { border-top: 1px solid var(--border); padding: 13px 0; display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; color: var(--muted-foreground); }
+.packageBottom code { font-size: 10px; }
+.flow { display: flex; align-items: center; justify-content: center; gap: 25px; margin-top: 24px; background: var(--muted); border: 1px solid var(--border); border-radius: 8px; padding: 19px 20px; font: 11px var(--ifm-font-family-monospace); }
+.flow > div { display: flex; align-items: center; gap: 10px; }
+.flow svg, .flow small, .arrow { color: var(--muted-foreground); }
+.flow small { display: block; font-size: 9px; }
+.arrow { text-align: center; line-height: 1; }
+.flow > .output { flex-direction: column; align-items: flex-start; gap: 2px; }
+
+.features { padding-top: 59px; }
+.featureGrid { margin-top: 26px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.feature { border: 1px solid var(--border); border-radius: 8px; padding: 22px 24px; display: flex; flex-direction: column; min-height: 243px; transition: border-color 160ms; }
+.feature:hover { border-color: var(--primary); }
+.number { color: var(--primary); font: 11px var(--ifm-font-family-monospace); margin-bottom: 16px; }
+.feature h3 { font-size: 15px; line-height: 1.45; font-weight: 600; letter-spacing: -0.3px; margin: 0 0 11px; }
+.feature p { font-size: 12px; line-height: 1.9; color: var(--muted-foreground); margin: 0 0 21px; }
+.feature a, .textLink { margin-top: auto; display: inline-flex; align-items: center; gap: 7px; color: var(--primary); font-size: 11px; font-weight: 500; }
+
+.quickStart { padding: 47px 0; margin-top: 59px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); display: grid; grid-template-columns: 1fr 1.1fr; gap: 50px; align-items: center; }
+.quickStart h2 { margin: 10px 0 15px; font-size: 25px; }
+.quickStart p { font-size: 13px; color: var(--muted-foreground); margin: 0; }
+.quickStart .small { font-size: 11px; margin-top: 5px; }
+.textLink { font-size: 12px; margin-top: 18px; }
+.code { min-width: 0; border: 1px solid var(--code-border); border-radius: 8px; background: var(--code-bg); color: var(--code-text); overflow: hidden; }
+.codeHeader { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--code-border); padding: 4px 13px; height: 39px; }
+.codeHeader .copy { color: var(--code-muted); }
+.tabs { display: flex; gap: 20px; align-self: stretch; }
+.tabs button { font: 11px var(--ifm-font-family-monospace); border: 0; padding: 0; background: none; color: var(--code-muted); position: relative; cursor: pointer; }
+.tabs button[aria-selected='true'] { color: var(--code-text); }
+.tabs button[aria-selected='true']::after { content: ''; height: 2px; position: absolute; bottom: -4px; left: 0; right: 0; background: var(--primary); }
+.code pre { margin: 0; padding: 19px 20px 23px; background: none; color: inherit; font: 12px/2 var(--ifm-font-family-monospace); overflow-x: auto; }
+.line { display: flex; gap: 19px; white-space: pre; }
+.lineNumber { color: var(--code-muted); user-select: none; }
+
+@media (max-width: 1100px) {
+  .flow { gap: 16px; }
+  .packageName { flex-wrap: wrap; }
+}
+
+@media (max-width: 760px) {
+  .hero { padding: 51px 18px 42px; }
+  .title { font-size: 43px; letter-spacing: -2.7px; white-space: nowrap; }
+  .tagline { font-size: 16px; }
+  .pill { font-size: 8px; gap: 6px; }
+  .install { font-size: 11px; gap: 7px; padding-left: 10px; }
+  .install code { margin-right: 9px; font-size: 11px; }
+  .traces { display: none; }
+  .packages { padding-top: 39px; }
+  .sectionTitle { font-size: 24px; }
+  .packageGrid, .featureGrid, .quickStart { grid-template-columns: 1fr; }
+  .card { padding: 21px 22px 0; }
+  .flow { padding: 19px 10px; gap: 9px; flex-wrap: wrap; font-size: 9px; }
+  .flow > .output { width: 100%; flex-direction: row; justify-content: center; gap: 7px; }
+  .features { padding-top: 40px; }
+  .feature { min-height: auto; padding: 22px; }
+  .feature p { font-size: 13px; }
+  .quickStart { gap: 24px; margin-top: 40px; padding: 32px 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button, .feature { transition: none; }
+}

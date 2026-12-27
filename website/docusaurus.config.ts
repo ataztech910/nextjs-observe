@@ -1,6 +1,10 @@
 import type { Config } from '@docusaurus/types'
 import type * as Preset from '@docusaurus/preset-classic'
 import type { PrismTheme } from 'prism-react-renderer'
+import { readFileSync } from 'node:fs'
+
+// The home page's version pill shows the observer's version from the repo, so it never goes stale.
+const observer = JSON.parse(readFileSync(new URL('../packages/next-observer/package.json', import.meta.url), 'utf8'))
 
 // Code blocks are dark in both colour modes, in the design's code colours.
 const code: PrismTheme = {
@@ -16,8 +20,9 @@ const code: PrismTheme = {
   ],
 }
 
-// Docs only: the documentation is the site's home page; no blog. The look follows the Lovable design (src/css).
+// A home page at / (src/pages), the docs under /docs, no blog. The look follows the Lovable design (src/css).
 const config: Config = {
+  customFields: { observerVersion: observer.version },
   title: 'next-observe',
   tagline: 'OpenTelemetry for Next.js, with AI agents that investigate on their own',
   favicon: 'img/logo.svg',
@@ -31,7 +36,7 @@ const config: Config = {
     [
       'classic',
       {
-        docs: { routeBasePath: '/', sidebarPath: './sidebars.ts' },
+        docs: { routeBasePath: 'docs', sidebarPath: './sidebars.ts' },
         blog: false,
         theme: { customCss: './src/css/custom.css' },
       } satisfies Preset.Options,
@@ -55,8 +60,8 @@ const config: Config = {
         {
           title: 'Docs',
           items: [
-            { label: 'What next-observe is', to: '/' },
-            { label: 'Getting started', to: '/getting-started' },
+            { label: 'What next-observe is', to: '/docs' },
+            { label: 'Getting started', to: '/docs/getting-started' },
           ],
         },
         {
