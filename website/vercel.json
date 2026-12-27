@@ -1,0 +1,5 @@
+{
+  "redirects": [
+    { "source": "/getting-started", "destination": "/docs/getting-started", "permanent": true }
+  ]
+}
