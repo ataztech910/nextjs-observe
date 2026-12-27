@@ -75,10 +75,9 @@ export class ClickHouseStorage implements StorageAdapter {
     const days = options.retentionDays ?? 14
     if (!Number.isSafeInteger(days) || days < 1) throw new Error('ClickHouse trace retention must be a positive whole number of days.')
     let endpoint: URL
-    try { endpoint = new URL(options.url) } catch { throw new Error('OBSERVE_CLICKHOUSE_URL must be an HTTP(S) URL.') }
-    if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) {
-      throw new Error('OBSERVE_CLICKHOUSE_URL must be an HTTP(S) URL. Set credentials in OBSERVE_CLICKHOUSE_USER and OBSERVE_CLICKHOUSE_PASSWORD.')
-    }
+    // The URL may carry the user, the password and the database; @clickhouse/client reads them and they win over the options.
+    try { endpoint = new URL(options.url) } catch { throw new Error('The ClickHouse URL must be an HTTP(S) URL.') }
+    if (!['http:', 'https:'].includes(endpoint.protocol)) throw new Error('The ClickHouse URL must be an HTTP(S) URL.')
     const client = createClient({
       url: options.url, database: options.database, username: options.username, password: options.password,
       request_timeout: 30_000,

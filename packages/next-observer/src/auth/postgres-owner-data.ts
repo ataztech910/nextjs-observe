@@ -48,8 +48,8 @@ export class PostgresOwnerData implements AuthStore {
 
   static async connect(url: string): Promise<PostgresOwnerData> {
     let endpoint: URL
-    try { endpoint = new URL(url) } catch { throw new Error('OBSERVE_POSTGRES_URL must be a PostgreSQL connection URL.') }
-    if (!['postgres:', 'postgresql:'].includes(endpoint.protocol)) throw new Error('OBSERVE_POSTGRES_URL must be a PostgreSQL connection URL.')
+    try { endpoint = new URL(url) } catch { throw new Error('The PostgreSQL URL must be a PostgreSQL connection URL.') }
+    if (!['postgres:', 'postgresql:'].includes(endpoint.protocol)) throw new Error('The PostgreSQL URL must be a PostgreSQL connection URL.')
     const pool = new Pool({ connectionString: endpoint.toString(), max: 4, connectionTimeoutMillis: 10_000, statement_timeout: 10_000 })
     pool.on('error', () => console.warn('[next-observer] PostgreSQL closed an idle owner store connection.'))
     try {

@@ -4,8 +4,8 @@ import { Pool } from 'pg'
 import { PostgresStorage } from '../dist/collector/postgres-storage.js'
 import { exerciseExternalStorage } from './external-storage.mjs'
 
-const url = process.env.OBSERVE_POSTGRES_URL
-if (!url) throw new Error('Set OBSERVE_POSTGRES_URL to a disposable PostgreSQL test server.')
+const url = process.env.OBSERVE_TEST_POSTGRES_URL
+if (!url) throw new Error('Set OBSERVE_TEST_POSTGRES_URL to a disposable PostgreSQL test server.')
 const database = 'observer_test_' + randomUUID().replaceAll('-', '')
 const admin = new Pool({ connectionString: url })
 const target = new URL(url)
