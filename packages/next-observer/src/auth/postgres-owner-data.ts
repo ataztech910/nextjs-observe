@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { Pool, type PoolClient } from 'pg'
 
 import { postgresTransaction } from '../collector/postgres-query.js'
-import type { Installation, NewSession, OwnerData, OwnerRow } from './owner-store.js'
+import type { McpKeyView } from '../mcp/types.js'
+import type { AuthStore, McpKeyRow } from '../storage/auth-store.js'
+import type { Installation, NewSession, OwnerRow } from './owner-store.js'
 
 const SCHEMA = `
   DO $schema$
@@ -25,6 +27,10 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS observer_auth.login_failures (
     id integer PRIMARY KEY CHECK (id = 1), window_start bigint NOT NULL, failures integer NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS observer_auth.mcp_keys (
+    id text PRIMARY KEY, label text NOT NULL, project text NOT NULL,
+    token_hash text NOT NULL UNIQUE, created_at bigint NOT NULL, expires_at bigint NOT NULL
+  );
 `
 
 async function insertSession(client: PoolClient, { tokenHash, expiresAt, now, replaceHash }: NewSession) {
@@ -33,8 +39,11 @@ async function insertSession(client: PoolClient, { tokenHash, expiresAt, now, re
   await client.query('INSERT INTO observer_auth.sessions (token_hash, expires_at) VALUES ($1, $2)', [tokenHash, expiresAt])
 }
 
-/** The owner, its sessions and the installation id in PostgreSQL, shared by every Observer instance on the database. */
-export class PostgresOwnerData implements OwnerData {
+/**
+ * The PostgreSQL Concrete Strategy of `AuthStore`: the owner, its sessions, the installation id and the assistant keys,
+ * shared by every Observer instance on the database.
+ */
+export class PostgresOwnerData implements AuthStore {
   private constructor(private readonly pool: Pool) {}
 
   static async connect(url: string): Promise<PostgresOwnerData> {
@@ -123,6 +132,36 @@ export class PostgresOwnerData implements OwnerData {
 
   async clearFailures() {
     await this.pool.query('DELETE FROM observer_auth.login_failures')
+  }
+
+  async listKeys(): Promise<McpKeyView[]> {
+    const { rows } = await this.pool.query<McpKeyView>(`SELECT id, label, project, created_at AS "createdAt",
+      expires_at AS "expiresAt" FROM observer_auth.mcp_keys ORDER BY created_at DESC, id DESC`)
+    return rows.map((row) => ({ ...row, createdAt: Number(row.createdAt), expiresAt: Number(row.expiresAt) }))
+  }
+
+  async keyProject(tokenHash: string, now: number) {
+    const { rows } = await this.pool.query<{ project: string }>(
+      'SELECT project FROM observer_auth.mcp_keys WHERE token_hash = $1 AND expires_at > $2', [tokenHash, now])
+    return rows[0]?.project
+  }
+
+  async addKey(key: McpKeyRow, now: number, limit: number) {
+    return postgresTransaction(this.pool, async (client) => {
+      // The lock orders every addKey on this database, so instances sharing it never pass the limit together.
+      await client.query('SELECT pg_advisory_xact_lock(1280195315, 3)')
+      await client.query('DELETE FROM observer_auth.mcp_keys WHERE expires_at <= $1', [now])
+      const { rows } = await client.query<{ count: string }>('SELECT count(*) AS count FROM observer_auth.mcp_keys')
+      if (Number(rows[0]?.count) >= limit) return false
+      await client.query(`INSERT INTO observer_auth.mcp_keys (id, label, project, token_hash, created_at, expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6)`, [key.id, key.label, key.project, key.tokenHash, key.createdAt, key.expiresAt])
+      return true
+    })
+  }
+
+  async deleteKey(id: string) {
+    const { rowCount } = await this.pool.query('DELETE FROM observer_auth.mcp_keys WHERE id = $1', [id])
+    return Boolean(rowCount)
   }
 
   async close() {
