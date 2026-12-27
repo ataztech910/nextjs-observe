@@ -7,6 +7,7 @@ import type { N8nFailure } from './n8n-flow-types.js'
 import { N8nFlowReport } from './n8n-flow-report.js'
 import { N8nSync } from './n8n-sync.js'
 import { SettingsError } from './ai.js'
+import type { Collection, CollectionSchema, RecordStore } from '../storage/record-store.js'
 
 const workflow = z.object({ id: z.string().min(1).max(128), name: z.string(), active: z.boolean() })
 const workflowPage = z.object({ data: z.array(workflow).max(100), nextCursor: z.string().max(4096).nullable() })
@@ -22,7 +23,26 @@ const configuration = target.extend({
   workflowIds: z.array(workflow.shape.id).min(1).max(1000),
 })
 
-type StoredConnection = Omit<N8nConnection, 'workflows' | 'sync'> & { apiKey: string; selection: string }
+type ConnectionRecord = Omit<N8nStoredConnection, 'workflows'>
+type WorkflowRecord = { connectionId: string; workflowId: string; name: string; active: boolean; position: number }
+type Collections = [Collection<ConnectionRecord>, Collection<WorkflowRecord>]
+
+const connectionSchema: CollectionSchema = {
+  key: ['id'], unique: [['project', 'url']],
+  fields: { id: 'text', project: 'text', url: 'text', apiKey: 'text', checkedAt: 'integer', historyDays: 'integer' },
+}
+// The selected workflows of a connection; `position` keeps the order they were selected in.
+const workflowSchema: CollectionSchema = {
+  key: ['connectionId', 'workflowId'],
+  fields: { connectionId: 'text', workflowId: 'text', name: 'text', active: 'boolean', position: 'integer' },
+}
+
+function collections(store: RecordStore): Promise<Collections> {
+  return Promise.all([
+    store.collection<ConnectionRecord>('n8n_connections', connectionSchema),
+    store.collection<WorkflowRecord>('n8n_workflows', workflowSchema),
+  ])
+}
 
 function instanceUrl(input: string): string {
   let url: URL
@@ -34,42 +54,57 @@ function instanceUrl(input: string): string {
   return url.origin + url.pathname.replace(/\/+$/, '').replace(/\/api\/v1$/, '')
 }
 
+/**
+ * A Context of the `RecordStore` Strategy: the n8n connections and their selected workflows. The executions, failure
+ * events and sync progress stay in the SQLite `db` until they move to the `RecordStore` too.
+ */
 export class N8nSettings {
   private readonly sync: N8nSync
   readonly flows: N8nFlowReport
+  private opened?: Promise<Collections>
 
-  constructor(private readonly db: DatabaseSync, private readonly request: typeof fetch = fetch) {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS n8n_connections (
-        id TEXT PRIMARY KEY, project TEXT NOT NULL, url TEXT NOT NULL, apiKey TEXT NOT NULL,
-        checkedAt INTEGER NOT NULL, selection TEXT NOT NULL, historyDays INTEGER NOT NULL DEFAULT 7, UNIQUE (project, url)
-      )
-    `)
-    if (!db.prepare('PRAGMA table_info(n8n_connections)').all().some(column => column.name === 'historyDays')) {
-      db.exec('ALTER TABLE n8n_connections ADD COLUMN historyDays INTEGER NOT NULL DEFAULT 7')
-    }
+  constructor(private store: RecordStore, db: DatabaseSync, private readonly request: typeof fetch = fetch) {
     const connections = (project?: string) => this.connections(project)
     this.sync = new N8nSync(db, connections, request)
     this.flows = new N8nFlowReport(db, connections, Date.now, request)
+  }
+
+  setStrategy(store: RecordStore): void {
+    this.store = store
+    this.opened = undefined
+  }
+
+  private open(): Promise<Collections> {
+    const store = this.store
+    this.opened ??= collections(store).catch((error) => {
+      if (this.store === store) this.opened = undefined
+      throw error
+    })
+    return this.opened
   }
 
   startSync(onFailure?: (event: N8nFailure) => Promise<void>) { return this.sync.start(onFailure) }
 
   /** The saved connections with their selected workflows, ordered by project and URL. Sync and Flows read them here. */
   async connections(project?: string): Promise<N8nStoredConnection[]> {
-    return (this.db.prepare('SELECT * FROM n8n_connections WHERE (? IS NULL OR project = ?) ORDER BY project, url').all(project ?? null, project ?? null) as StoredConnection[])
-      .map(({ selection, ...connection }) => ({ ...connection, workflows: z.array(workflow).parse(JSON.parse(selection)) }))
+    const [connections, workflows] = await this.open()
+    const rows = await connections.find({ where: project === undefined ? {} : { project }, orderBy: [['project', 'asc'], ['url', 'asc']] })
+    const selected = rows.length
+      ? await workflows.find({ where: { connectionId: { in: rows.map(row => row.id) } }, orderBy: [['position', 'asc']] })
+      : []
+    return rows.map(row => ({
+      ...row,
+      workflows: selected.filter(item => item.connectionId === row.id).map(({ workflowId, name, active }) => ({ id: workflowId, name, active })),
+    }))
   }
 
   async list(project?: string): Promise<N8nConnection[]> {
     return (await this.connections(project)).map(({ apiKey, ...connection }) => ({ ...connection, sync: this.sync.status({ ...connection, apiKey }) }))
   }
 
-  private resolve(input: N8nTarget) {
+  private async resolve(input: N8nTarget) {
     const url = instanceUrl(input.url)
-    const previous = input.id
-      ? this.db.prepare('SELECT * FROM n8n_connections WHERE id = ?').get(input.id) as StoredConnection | undefined
-      : undefined
+    const previous = input.id ? await (await this.open())[0].get({ id: input.id }) : undefined
     if (input.id && !previous) throw new SettingsError(404, 'This n8n connection no longer exists.')
     const key = input.key ?? (previous?.url === url ? previous.apiKey : undefined)
     if (!key) throw new SettingsError(400, 'Enter an API key for this n8n instance.')
@@ -108,33 +143,38 @@ export class N8nSettings {
   async test(raw: unknown) {
     const input = target.safeParse(raw)
     if (!input.success) throw new SettingsError(400, 'Enter a valid n8n URL and API key.')
-    const { url, key } = this.resolve(input.data)
+    const { url, key } = await this.resolve(input.data)
     return this.discover(url, key)
   }
 
   async save(raw: unknown): Promise<N8nConnection> {
     const input = configuration.safeParse(raw)
     if (!input.success) throw new SettingsError(400, 'Enter a project ID and select at least one n8n workflow.')
-    const { url, key, previous } = this.resolve(input.data)
+    const { url, key, previous } = await this.resolve(input.data)
     const { project, workflowIds } = input.data
     const historyDays = input.data.historyDays ?? previous?.historyDays ?? 7
     const { checkedAt, workflows } = await this.discover(url, key)
     const selected = new Set(workflowIds)
     const matching = workflows.filter(item => selected.has(item.id))
     if (matching.length !== selected.size) throw new SettingsError(422, 'Some selected workflows are no longer available. Test the connection and select them again.')
-    const collision = this.db.prepare('SELECT id FROM n8n_connections WHERE project = ? AND url = ?').get(project, url)
-    if (collision && collision.id !== previous?.id) throw new SettingsError(409, 'This n8n instance is already connected to that project.')
     const id = previous?.id ?? randomUUID()
-    const selection = JSON.stringify(matching)
-    if (previous) {
-      const change = this.db.prepare(`
-        UPDATE n8n_connections SET project = ?, url = ?, apiKey = ?, checkedAt = ?, selection = ?, historyDays = ?
-        WHERE id = ? AND project = ? AND url = ? AND apiKey = ? AND checkedAt = ? AND selection = ? AND historyDays = ?
-      `).run(project, url, key, checkedAt, selection, historyDays, id, previous.project, previous.url, previous.apiKey, previous.checkedAt, previous.selection, previous.historyDays)
-      if (!change.changes) throw new SettingsError(409, 'This connection changed. Reload Settings and try again.')
-    } else {
-      this.db.prepare('INSERT INTO n8n_connections (id, project, url, apiKey, checkedAt, selection, historyDays) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, project, url, key, checkedAt, selection, historyDays)
-    }
+    const taken = new SettingsError(409, 'This n8n instance is already connected to that project.')
+    // Atomic place #7: the connection is saved only if nobody changed it since it was read (`checkedAt` changes on
+    // every save), and its workflows are replaced together with it.
+    await this.store.transaction(async (store) => {
+      const [connections, workflows] = await collections(store)
+      const [collision] = await connections.find({ where: { project, url }, limit: 1 })
+      if (collision && collision.id !== previous?.id) throw taken
+      if (previous) {
+        if (!await connections.update({ ...previous }, { project, url, apiKey: key, checkedAt, historyDays })) {
+          throw new SettingsError(409, 'This connection changed. Reload Settings and try again.')
+        }
+        await workflows.delete({ connectionId: id })
+      } else if (!await connections.insert({ id, project, url, apiKey: key, checkedAt, historyDays })) throw taken
+      for (const [position, item] of matching.entries()) {
+        await workflows.insert({ connectionId: id, workflowId: item.id, name: item.name, active: item.active, position })
+      }
+    })
     const connection = { id, project, url, checkedAt, historyDays, workflows: matching }
     return { ...connection, sync: this.sync.status({ ...connection, apiKey: key }) }
   }

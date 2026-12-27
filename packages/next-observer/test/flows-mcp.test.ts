@@ -10,6 +10,7 @@ import { demoSpans } from '../src/debug/demo.js'
 import { McpKeys } from '../src/mcp/keys.js'
 import { N8nSettings } from '../src/settings/n8n.js'
 import { MemoryAuthStore } from './contract/memory-auth-store.js'
+import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 const alpha = '00000000-0000-4000-8000-000000000001'
 const beta = '00000000-0000-4000-8000-000000000002'
@@ -64,13 +65,21 @@ it('interoperates with an SDK client and scopes every workflow read to the assis
       data: { resultData: { runData: { 'Failed step': [{ executionStatus: 'error', redactedError: { type: 'NodeError' }, data: { payload: 'private message' } }] } } },
     })
   })
-  const n8n = new N8nSettings(db, request)
-  vi.spyOn(ownerAuth, 'n8nSettings').mockReturnValue(n8n)
+  const records = MemoryRecordStore.open()
+  const n8n = new N8nSettings(records, db, request)
+  const connections = await records.collection('n8n_connections', {
+    key: ['id'], unique: [['project', 'url']],
+    fields: { id: 'text', project: 'text', url: 'text', apiKey: 'text', checkedAt: 'integer', historyDays: 'integer' },
+  })
+  const workflows = await records.collection('n8n_workflows', {
+    key: ['connectionId', 'workflowId'],
+    fields: { connectionId: 'text', workflowId: 'text', name: 'text', active: 'boolean', position: 'integer' },
+  })
   const t = Date.now() - 3_000
   for (const [id, project, name] of [[alpha, 'alpha', 'Alpha workflow'], [beta, 'beta', 'Private beta workflow']]) {
     const url = 'https://' + project + '.example.test'
-    db.prepare(`INSERT INTO n8n_connections(id, project, url, apiKey, checkedAt, selection)
-      VALUES (?, ?, ?, 'n8n-private-key', ?, ?)`).run(id, project, url, t, JSON.stringify([{ id: 'workflow', name, active: true }]))
+    await connections.insert({ id, project, url, apiKey: 'n8n-private-key', checkedAt: t, historyDays: 7 })
+    await workflows.insert({ connectionId: id, workflowId: 'workflow', name, active: true, position: 0 })
     db.prepare(`INSERT INTO n8n_executions
       (connectionId,url,id,workflowId,status,mode,occurredAt,startedAt,stoppedAt,checkedAt,pending)
       VALUES (?, ?, '9', 'workflow', 'error', 'webhook', ?, ?, ?, ?, 0)`).run(id, url, t, t, t + 10, t)
@@ -78,7 +87,7 @@ it('interoperates with an SDK client and scopes every workflow read to the assis
       (connectionId,url,id,workflowId,status,mode,occurredAt,startedAt,stoppedAt,checkedAt,pending)
       VALUES (?, ?, '8', 'workflow', 'success', 'webhook', ?, ?, ?, ?, 0)`).run(id, url, t - 1_000, t - 1_000, t - 990, t)
   }
-  const collector = await startCollector({ port: 0, ownerAuth, storage, uiDir: false })
+  const collector = await startCollector({ port: 0, ownerAuth, n8n, storage, uiDir: false })
   const client = new Client({ name: 'scope-test', version: '1' })
   try {
     const base = collector.url
@@ -139,8 +148,9 @@ it('interoperates with an SDK client and scopes every workflow read to the assis
 
 it('accepts a configured HTTPS endpoint only through the matching local reverse proxy request', async () => {
   const ownerAuth = new OwnerAuthStore(':memory:')
+  const db = new DatabaseSync(':memory:')
   const collector = await startCollector({
-    port: 0, ownerAuth, publicUrl: 'https://observer.example', apiKey: 'ingest-key', uiDir: false,
+    port: 0, ownerAuth, n8n: new N8nSettings(MemoryRecordStore.open(), db), publicUrl: 'https://observer.example', apiKey: 'ingest-key', uiDir: false,
   })
   const post = (host: string, proto: string) => new Promise<number | undefined>((resolve, reject) => {
     const req = httpRequest(collector.url + '/mcp', {
@@ -153,5 +163,5 @@ it('accepts a configured HTTPS endpoint only through the matching local reverse 
     expect(await post('observer.example', 'http')).toBe(403)
     expect(await post('other.example', 'https')).toBe(403)
     expect(await post('observer.example', 'https')).toBe(401)
-  } finally { await collector.close(); ownerAuth.close() }
+  } finally { await collector.close(); db.close(); ownerAuth.close() }
 })

@@ -4,6 +4,7 @@ import { N8nSettings } from '../settings/n8n.js'
 import { MqttSettings } from '../settings/mqtt.js'
 import type { McpKeyView } from '../mcp/types.js'
 import type { AuthStore, McpKeyRow } from '../storage/auth-store.js'
+import type { RecordStore } from '../storage/record-store.js'
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { closeSync, openSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -217,7 +218,8 @@ export class OwnerAuthStore {
 
   mcpKeys() { return new McpKeys(this.data, this.now) }
 
-  n8nSettings() { return new N8nSettings(this.db) }
+  /** The connections go to `records`; the n8n executions stay in this file for now. */
+  n8nSettings(records: RecordStore) { return new N8nSettings(records, this.db) }
 
   mqttSettings() { return new MqttSettings(this.db) }
 

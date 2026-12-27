@@ -4,7 +4,9 @@ import { OwnerAuthStore } from '../src/auth/owner-store.js'
 import { MemoryStorage } from '../src/collector/memory-storage.js'
 import { startCollector } from '../src/collector/server.js'
 import { N8nFlowReport } from '../src/settings/n8n-flow-report.js'
+import { N8nSettings } from '../src/settings/n8n.js'
 import { N8nSync } from '../src/settings/n8n-sync.js'
+import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 const at = Date.UTC(2026, 11, 25, 10)
 const minute = 60_000
@@ -75,7 +77,10 @@ it('keeps looking past an n8n error and reports it when nothing matched', async 
 
 it('serves the lookup only to the signed-in owner', async () => {
   const ownerAuth = new OwnerAuthStore(':memory:')
-  const collector = await startCollector({ port: 0, ownerAuth, storage: new MemoryStorage(), uiDir: false })
+  const db = new DatabaseSync(':memory:')
+  dbs.push(db)
+  const n8n = new N8nSettings(MemoryRecordStore.open(), db)
+  const collector = await startCollector({ port: 0, ownerAuth, n8n, storage: new MemoryStorage(), uiDir: false })
   try {
     const base = collector.url
     const path = `/api/flows/runs/by-event?project=shop&eventId=evt-1&at=${at}`

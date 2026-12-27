@@ -69,6 +69,7 @@ import { serveUi } from './static.js'
 import type { InstallationRegistration } from '../registration/client.js'
 import { RegistrationError } from '../registration/protocol.js'
 import { flowFilters } from '../settings/n8n-flow-report.js'
+import type { N8nSettings } from '../settings/n8n.js'
 import { SettingsError, type AiSettings } from '../settings/ai.js'
 import type { Env } from '../agents/model.js'
 import type { OwnerAuthStore } from '../auth/owner-store.js'
@@ -127,6 +128,8 @@ export interface CollectorOptions {
   /** The model that builds boards from what a person writes; absent → boards are built by hand and pinned from the chat. */
   boardModel?: BaseLlm | string
   aiSettings?: AiSettings
+  /** n8n connections, sync and Flows; used only with `ownerAuth`. */
+  n8n?: N8nSettings
   alerts?: TelegramAlerts
   telemetry?: TelemetrySettings
   activateAi?: (env: Env) => Promise<() => void>
@@ -250,7 +253,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const ownerAuth = options.ownerAuth
   const ownerHost = options.host ?? '127.0.0.1'
   const registration = options.registration
-  const n8n = ownerAuth?.n8nSettings()
+  const n8n = ownerAuth ? options.n8n : undefined
   const mqtt = ownerAuth?.mqttSettings()
   const mcpKeys = ownerAuth?.mcpKeys()
   const alerts = ownerAuth ? options.alerts ?? ownerAuth.telegramAlerts() : undefined
