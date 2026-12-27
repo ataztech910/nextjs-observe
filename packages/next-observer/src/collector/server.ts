@@ -259,7 +259,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const n8n = ownerAuth ? options.n8n : undefined
   const mqtt = ownerAuth ? options.mqtt : undefined
   const mcpKeys = ownerAuth?.mcpKeys()
-  const alerts = ownerAuth ? options.alerts ?? ownerAuth.telegramAlerts() : undefined
+  const alerts = ownerAuth ? options.alerts : undefined
   if (registration && !ownerAuth) throw new Error('Free registration requires owner authentication.')
   const ownerOrigin = ownerAuth ? ownerTransport(ownerHost, options.publicUrl, options.apiKey) : undefined
   const alertOrigin = () => ownerOrigin ?? `http://${ownerHost === '::1' ? '[::1]' : ownerHost}:${port}`
@@ -373,8 +373,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       const turnId = anomaly.id
       broadcast({ turnId, event: { type: 'anomaly', anomaly } })
       if (alerts) {
-        try { alerts.incident(anomaly, alertOrigin()) }
-        catch { console.warn('[next-observer] could not initialize an incident alert') }
+        void alerts.incident(anomaly, alertOrigin()).catch(() => console.warn('[next-observer] could not initialize an incident alert'))
       }
       if (!options.chat) continue
       const chat = options.chat
@@ -748,19 +747,19 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (url.pathname === '/api/alerts' || url.pathname === '/api/alerts/settings' || url.pathname === '/api/alerts/test' || url.pathname === '/api/alerts/rules') {
       if (!ownerAuth || !alerts) throw new HttpError(404, 'alert management requires owner authentication')
       if (req.method === 'GET' && url.pathname === '/api/alerts') {
-        return send(res, 200, { settings: alerts.view(Boolean(options.apiKey)), deliveries: alerts.history(), rules: alerts.rules.list(), goalsAvailable: Boolean(options.semantic) })
+        return send(res, 200, { settings: await alerts.view(Boolean(options.apiKey)), deliveries: alerts.history(), rules: await alerts.rules.list(), goalsAvailable: Boolean(options.semantic) })
       }
       if (req.method === 'POST' && url.pathname === '/api/alerts/settings') {
         if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
         const body = parseSemanticJson((await readBody(req, 4096)).toString('utf8'))
-        return send(res, 200, alerts.save(body, Boolean(options.apiKey)))
+        return send(res, 200, await alerts.save(body, Boolean(options.apiKey)))
       }
       if (req.method === 'POST' && url.pathname === '/api/alerts/rules') {
         if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
         const input = parseSemanticJson((await readBody(req, 8192)).toString('utf8'))
         const flowSources = await n8n?.flows.sources()
         const brokers = await mqtt?.list()
-        return send(res, 200, alerts.changeRules(input, rule => {
+        return send(res, 200, await alerts.changeRules(input, rule => {
           if (!rule.enabled) return
           if (rule.condition.kind === 'external' && !options.apiKey) throw new AlertError(400, 'Set an Observer ingest key to use external rules.')
           if (rule.condition.kind === 'flow') {
@@ -1217,7 +1216,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const goalStore = options.semantic?.goals
   const goalTimer = alerts && goalStore ? setInterval(() => {
     const windows = new Map<string, ReturnType<typeof goalStore.sessions>>()
-    alerts.evaluateGoals(alertOrigin(), (rule, from, to) => {
+    void alerts.evaluateGoals(alertOrigin(), (rule, from, to) => {
       let goal
       try { goal = goalStore.get(rule.goalId) }
       catch (error) {
@@ -1232,7 +1231,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         windows.set(key, visits)
       }
       return { name: goal.name, sessions: visits.length, converted: goalStore.measure(goal, visits) }
-    })
+    }).catch(() => console.warn('[next-observer] could not evaluate goal alerts'))
   }, 60_000) : undefined
   goalTimer?.unref()
 

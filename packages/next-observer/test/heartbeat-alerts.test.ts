@@ -33,20 +33,20 @@ afterAll(async () => {
 const publish = (topic: string) =>
   new Promise<void>((resolve, reject) => broker.publish({ cmd: 'publish', topic, payload: Buffer.from('{}'), qos: 0, retain: false, dup: false }, error => error ? reject(error) : resolve()))
 
-function alerting(db = new DatabaseSync(':memory:'), transport = vi.fn<typeof fetch>(async () => Response.json({ ok: true, result: { message_id: 7 } }))) {
-  const alerts = new TelegramAlerts(db, transport)
-  alerts.save({ enabled: true, chatId: '-100123', botToken }, false)
+async function alerting(db = new DatabaseSync(':memory:'), transport = vi.fn<typeof fetch>(async () => Response.json({ ok: true, result: { message_id: 7 } }))) {
+  const records = MemoryRecordStore.open()
+  const alerts = new TelegramAlerts(db, records, transport)
+  await alerts.save({ enabled: true, chatId: '-100123', botToken }, false)
   const rule = (condition: { connectionId: string; filter?: string }, cooldownMinutes = 0) =>
     alerts.changeRules({ action: 'create', rule: { name: 'Devices', enabled: true, cooldownMinutes, condition: { kind: 'heartbeat', ...condition } } }, () => {})
   const settled = () => vi.waitFor(() => expect(alerts.history().every(delivery => delivery.status !== 'sending')).toBe(true))
-  return { db, alerts, transport, rule, settled }
+  return { db, records, alerts, transport, rule, settled }
 }
 
 it('sends one message per silence and a new one after the device spoke and fell silent again', async () => {
-  const { db, alerts, transport, rule, settled } = alerting()
-  rule({ connectionId })
-  alerts.heartbeatMisses([miss('devices/a/beat')], origin)
-  alerts.heartbeatMisses([miss('devices/a/beat')], origin)
+  const { db, records, alerts, transport, rule, settled } = await alerting()
+  await rule({ connectionId })
+  await Promise.all([alerts.heartbeatMisses([miss('devices/a/beat')], origin), alerts.heartbeatMisses([miss('devices/a/beat')], origin)])
   await settled()
   expect(transport).toHaveBeenCalledTimes(1)
   const text = JSON.parse(String(transport.mock.calls[0][1]?.body)).text as string
@@ -54,21 +54,21 @@ it('sends one message per silence and a new one after the device spoke and fell 
     + 'https://observer.example/settings?section=integrations')
   expect(alerts.history()).toMatchObject([{ source: 'heartbeat', status: 'sent', rule: 'Devices' }])
 
-  const restarted = new TelegramAlerts(db, transport)
-  restarted.heartbeatMisses([miss('devices/a/beat')], origin)
+  const restarted = new TelegramAlerts(db, records, transport)
+  await restarted.heartbeatMisses([miss('devices/a/beat')], origin)
   expect(transport).toHaveBeenCalledTimes(1)
-  restarted.heartbeatMisses([miss('devices/a/beat', Date.UTC(2026, 11, 25, 9, 30))], origin)
+  await restarted.heartbeatMisses([miss('devices/a/beat', Date.UTC(2026, 11, 25, 9, 30))], origin)
   await vi.waitFor(() => expect(restarted.history()[0].status).toBe('sent'))
   expect(JSON.parse(String(transport.mock.calls[1][1]?.body)).text).toContain('last live message 2026-12-25 09:30 UTC')
   await alerts.close(); await restarted.close(); db.close()
 })
 
 it('alerts only for the connection and topic filter of the rule, with the rule cooldown', async () => {
-  const { db, alerts, transport, rule, settled } = alerting()
-  rule({ connectionId, filter: 'devices/+/beat' }, 10)
-  alerts.heartbeatMisses([miss('sensors/a/beat'), { ...miss('devices/a/beat'), connectionId: randomUUID() }], origin)
+  const { db, alerts, transport, rule, settled } = await alerting()
+  await rule({ connectionId, filter: 'devices/+/beat' }, 10)
+  await alerts.heartbeatMisses([miss('sensors/a/beat'), { ...miss('devices/a/beat'), connectionId: randomUUID() }], origin)
   expect(alerts.history()).toEqual([])
-  alerts.heartbeatMisses([miss('devices/a/beat'), miss('devices/b/beat')], origin)
+  await alerts.heartbeatMisses([miss('devices/a/beat'), miss('devices/b/beat')], origin)
   await settled()
   expect(transport).toHaveBeenCalledTimes(1)
   expect(alerts.history().map(({ title, status, detail }) => ({ title, status, detail }))).toEqual([
@@ -81,14 +81,14 @@ it('alerts only for the connection and topic filter of the rule, with the rule c
 it('leaves misses beyond the in-flight limit for the next check instead of failing them', async () => {
   const finish: (() => void)[] = []
   const transport = vi.fn<typeof fetch>(() => new Promise(resolve => finish.push(() => resolve(Response.json({ ok: true, result: { message_id: 7 } })))))
-  const { db, alerts, rule, settled } = alerting(undefined, transport)
-  rule({ connectionId })
+  const { db, alerts, rule, settled } = await alerting(undefined, transport)
+  await rule({ connectionId })
   const misses = Array.from({ length: 6 }, (_, index) => miss(`devices/${index}/beat`))
-  alerts.heartbeatMisses(misses, origin)
+  await alerts.heartbeatMisses(misses, origin)
   expect(alerts.history().map(delivery => delivery.status)).toEqual(['sending', 'sending', 'sending', 'sending'])
   for (const done of finish.splice(0)) done()
   await settled()
-  alerts.heartbeatMisses(misses, origin)
+  await alerts.heartbeatMisses(misses, origin)
   for (const done of finish.splice(0)) done()
   await settled()
   expect(alerts.history().map(delivery => delivery.status)).toEqual(Array(6).fill('sent'))
@@ -111,9 +111,9 @@ it('finds a silent device on the broker once, also after Observer restarts', asy
   clock.now += 240_000
   expect((await settings.missed()).map(item => [item.topic, item.liveAt])).toEqual([['devices/a/beat', 1_000_000], ['gate/main', null]])
 
-  const { alerts, transport, rule, settled } = alerting(db)
-  rule({ connectionId: saved.id })
-  alerts.heartbeatMisses(await settings.missed(), origin)
+  const { alerts, transport, rule, settled } = await alerting(db)
+  await rule({ connectionId: saved.id })
+  await alerts.heartbeatMisses(await settings.missed(), origin)
   await settled()
   expect(transport).toHaveBeenCalledTimes(2)
 
@@ -122,15 +122,16 @@ it('finds a silent device on the broker once, also after Observer restarts', asy
   stop = settings.startSync()
   await connected()
   clock.now += 301_000
-  alerts.heartbeatMisses(await settings.missed(), origin)
+  await alerts.heartbeatMisses(await settings.missed(), origin)
   expect(transport).toHaveBeenCalledTimes(2)
   await stop(); await alerts.close(); db.close()
 })
 
 it('accepts a heartbeat rule only for a saved connection and a filter with a heartbeat', async () => {
   const ownerAuth = new OwnerAuthStore(':memory:')
-  const mqtt = new MqttSettings(MemoryRecordStore.open())
-  const collector = await startCollector({ port: 0, ownerAuth, mqtt, storage: new MemoryStorage(), uiDir: false })
+  const records = MemoryRecordStore.open()
+  const mqtt = new MqttSettings(records)
+  const collector = await startCollector({ port: 0, ownerAuth, mqtt, alerts: ownerAuth.telegramAlerts(records), storage: new MemoryStorage(), uiDir: false })
   try {
     const base = collector.url
     const json = { origin: base, 'content-type': 'application/json' }
