@@ -301,7 +301,7 @@ To build it yourself from a clone: `docker build -t next-observer deploy/observe
 
 `OBSERVE_OWNER_PASSWORD` creates the owner on the first start, so nobody else can claim the public address. The image
 writes it to a 0600 file for `OBSERVE_OWNER_PASSWORD_FILE` and removes the variable from the observer's environment.
-All data lives in `/data`. Without a persistent volume, set `OBSERVE_POSTGRES_URL` (or the ClickHouse variables): traces
+All data lives in `/data`. Without a persistent volume, set `OBSERVE_POSTGRES_URL`: traces
 and metrics then survive a restart. The owner account and Semantic sessions are still kept only in `/data`. Without a
 volume the owner is created again from the variables on each start, while the activation and recorded visits are lost.
 
@@ -432,14 +432,14 @@ and apply a new key.
 ## Change the telemetry database from Settings
 
 Sign in as the instance owner and open **Settings → Database**. Switch between the local SQLite trace
-store, PostgreSQL (including a Supabase PostgreSQL connection), and ClickHouse. Observer initializes its
+store and PostgreSQL (including a Supabase PostgreSQL connection). Observer initializes its
 telemetry tables in the destination and applies the switch while it is running. The selected connection
 takes precedence over the telemetry environment settings on restart. The UI never returns its credentials.
 
 - **Connect and use the destination as is** starts writing to that database. Use an empty database or
   schema for a fresh start. Observer also reads existing data in a previously configured destination.
 - **Copy existing traces and metrics, then switch** copies retained SQLite traces and metrics still in
-  memory to PostgreSQL or ClickHouse. Existing trace and span identifiers stay the same. Ingest responds
+  memory to PostgreSQL. Existing trace and span identifiers stay the same. Ingest responds
   with a retryable 503 during the copy. If the switch fails before activation, Observer keeps using the
   source. Retrying the copy deduplicates previously transferred points and spans.
 
@@ -476,43 +476,6 @@ metric retention follows each point's receipt time.
 Use the same connection settings to copy traces from an SQLite snapshot. The command keeps trace and span
 IDs and skips spans that were copied by an earlier run. The snapshot stays read-only. Choose a destination
 retention period that covers the oldest source span before importing.
-
-```bash
-npx next-observer migrate-traces --from ./observer-traces-snapshot.sqlite
-```
-
-## Use your own ClickHouse
-
-Set `OBSERVE_CLICKHOUSE_URL` to an HTTP(S) endpoint to store live traces and metrics in your ClickHouse
-database. Observer computes Overview aggregates in ClickHouse and uses the same trace IDs for the waterfall,
-boards, and links from recorded sessions. Without this setting, the default storage behavior applies.
-A file-backed SQLite installation also calculates Overview on a read-only worker so long time windows
-can run while the collector serves other pages.
-
-Create a database for one Observer installation. Its account needs permission to create tables and a
-materialized view in that database, insert telemetry, and read the tables. Export the connection settings
-in the Observer service environment. Credentials belong in the service's secret configuration.
-
-```bash
-export OBSERVE_CLICKHOUSE_URL=https://clickhouse.example.com:8443
-export OBSERVE_CLICKHOUSE_DATABASE=observer
-export OBSERVE_CLICKHOUSE_USER=observer
-# Set OBSERVE_CLICKHOUSE_PASSWORD through the service environment.
-export OBSERVE_TRACE_RETENTION_DAYS=90
-
-npx next-observer collector --trace-db ./traces.sqlite --semantic-db ./semantic.sqlite
-```
-
-With ClickHouse configured, keep `--trace-db` set to the existing SQLite path to retain boards and
-scheduled test configuration. The semantic SQLite path still holds recorded sessions, goals and tasks.
-ClickHouse manages telemetry retention with table TTLs. Choose the span retention when creating the
-tables, and update the database TTL explicitly if you later change the retention configuration.
-Run one writing Observer instance per ClickHouse database.
-
-To migrate existing traces, take a consistent snapshot of the SQLite database and import it with
-the same ClickHouse environment. The command keeps original trace and span IDs, skips duplicates
-on retry, and leaves the SQLite file untouched. Set the destination retention long enough to include
-the oldest timestamp in the snapshot. Switch the collector after the copied history is verified.
 
 ```bash
 npx next-observer migrate-traces --from ./observer-traces-snapshot.sqlite
@@ -876,8 +839,6 @@ investigated. Questions you ask are not counted. `GET /api/chat` shows how much 
 | `OBSERVE_CAPTURE_DIR` | — | opt-in local run capture directory (`--capture-dir`) |
 | `OBSERVE_TRACE_DB` | — | SQLite path for boards and check configuration. Also stores traces when no external telemetry backend is configured |
 | `OBSERVE_POSTGRES_URL` | — | PostgreSQL connection URI for external trace and metric storage |
-| `OBSERVE_CLICKHOUSE_URL` | — | HTTP(S) endpoint for external trace and metric storage |
-| `OBSERVE_CLICKHOUSE_DATABASE`, `OBSERVE_CLICKHOUSE_USER`, `OBSERVE_CLICKHOUSE_PASSWORD` | — | connection settings for the ClickHouse database |
 | `OBSERVE_TRACE_RETENTION_DAYS` | `14` | how long traces are kept on disk (`--trace-retention-days`) |
 | `OBSERVE_UI_PASSWORD` | — | shared browser password when an authentication database is not configured |
 | `OBSERVE_AUTH_DB` | — | persistent SQLite file for owner setup and browser sessions (`--auth-db`) |
