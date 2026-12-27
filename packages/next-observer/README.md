@@ -497,8 +497,9 @@ npx next-observer migrate-traces --from ./observer-traces-snapshot.sqlite
 ## Models for the AI agents
 
 With owner sign-in enabled, use **Settings → AI models** to select Google Gemini, Anthropic, OpenAI,
-Kitana, the mock model, or the server's environment configuration. A direct API key stays in the local
-owner database and is never echoed back to the browser. Restrict access to this file and its backups.
+Kitana, the mock model, or the server's environment configuration. A direct API key stays in the records
+database (the local owner file, or PostgreSQL with `OBSERVE_STORAGE=postgres`) and is never echoed back to the
+browser. Restrict access to that database and its backups.
 Saving the setting applies it to new Investigations and Board messages. Active calls finish on their
 previous model, and the next investigation starts a fresh model conversation.
 

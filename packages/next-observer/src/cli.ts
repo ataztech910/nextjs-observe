@@ -23,6 +23,7 @@ import { DEFAULT_REGISTRATION_PUBLIC_KEY, DEFAULT_REGISTRATION_URL } from './reg
 import type { TelemetrySettings } from './settings/telemetry.js'
 import type { OwnerAuthStore } from './auth/owner-store.js'
 import { storageChoice, type StorageChoice } from './storage/client.js'
+import type { RecordStore } from './storage/record-store.js'
 import { InvestigationBudget, parseBudget } from './collector/budget.js'
 
 // Type-only: the agents module (and @google/adk behind it) is loaded lazily, so `next-observer --help` stays instant.
@@ -400,12 +401,17 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
   let traces: { close(): void | Promise<void> } | undefined
   let metricStorage: CollectorOptions['metricStorage']
   let ownerAuth: OwnerAuthStore | undefined
+  let records: RecordStore | undefined
   let registration: InstallationRegistration | undefined
   let telemetry: TelemetrySettings | undefined
   try {
     if (args.authDb) {
       const { OwnerAuthStore } = await import('./auth/owner-store.js')
       ownerAuth = await OwnerAuthStore.open(args.authDb, { postgresUrl: ownerPostgres })
+      // The Client gives the settings Contexts the RecordStore it chose; SQLite keeps them in the auth file, as before.
+      records = chosen.records.storage === 'postgres'
+        ? await (await import('./storage/postgres-record-store.js')).PostgresRecordStore.connect(chosen.records.url)
+        : (await import('./storage/sqlite-record-store.js')).SqliteRecordStore.open(args.authDb)
       const registrationUrl = issuerUrl ?? (args.command === 'start' ? DEFAULT_REGISTRATION_URL : undefined)
       if (registrationUrl) {
         const { InstallationRegistration } = await import('./registration/client.js')
@@ -451,8 +457,9 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
     }
     const backend = telemetry?.view().active ?? telemetryDb.storage
     const label = backend === 'clickhouse' ? 'ClickHouse' : backend === 'postgres' ? 'PostgreSQL' : args.traceDb
-    return await startWith(storage, args, deps, traces, boardStore, label, metricStorage, ownerAuth, registration, telemetry)
+    return await startWith(storage, args, deps, traces, boardStore, label, metricStorage, ownerAuth, registration, telemetry, records)
   } catch (error) {
+    await records?.close()
     await ownerAuth?.close()
     await traces?.close()
     boardStore?.close()
@@ -465,10 +472,11 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
   ownerAuth?: OwnerAuthStore,
   registration?: InstallationRegistration,
   telemetry?: TelemetrySettings,
+  records?: RecordStore,
 ): Promise<{ collector: Collector; chatLine: string; setupUrl?: string; stop: () => Promise<void> }> {
   if (args.demo) await seedDemo(storage)
-  const aiSettings = ownerAuth?.aiSettings(deps.env)
-  let modelEnv = aiSettings?.modelEnv() ?? deps.env
+  const aiSettings = records && new (await import('./settings/ai.js')).AiSettings(records, deps.env)
+  let modelEnv = (await aiSettings?.currentEnv()) ?? deps.env
   // `semantic` is created further down; the AI agents read it only during an investigation, once the collector runs.
   const goals: GoalsGetter = args.semanticDb ? () => semantic?.goals : undefined
   const first = await loadChat(storage, args.root, { ...deps, env: modelEnv }, false, goals)
@@ -600,7 +608,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
         stopWatching()
         stopDemo?.()
         current.runner?.stop()
-        try { await collector.close() } finally { await ownerAuth?.close(); semantic?.close(); await traces?.close(); boardStore?.close?.() }
+        try { await collector.close() } finally { await records?.close(); await ownerAuth?.close(); semantic?.close(); await traces?.close(); boardStore?.close?.() }
       },
     }
   } catch (error) {

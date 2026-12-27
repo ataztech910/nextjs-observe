@@ -662,7 +662,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
       res.setHeader('Cache-Control', 'no-store')
       const body = parseSemanticJson((await readBody(req, 8192)).toString('utf8'))
-      return send(res, 200, options.aiSettings.ingest(body))
+      return send(res, 200, await options.aiSettings.ingest(body))
     }
     if (url.pathname === '/api/alerts/events') {
       if (!alerts || !options.apiKey) throw new HttpError(404, 'external alerts are unavailable')
@@ -834,7 +834,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         if (scope !== null && scope !== 'investigations' && scope !== 'boards' && scope !== 'applications') throw new HttpError(400, 'invalid AI usage area')
         const days = Number(q.get('days') ?? 7)
         if (![1, 7, 30, 90].includes(days)) throw new HttpError(400, 'invalid usage period')
-        return send(res, 200, options.aiSettings.report(days, (scope ?? undefined) as UsageScope | undefined, q.get('reference') ?? undefined, q.get('app') ?? undefined))
+        return send(res, 200, await options.aiSettings.report(days, (scope ?? undefined) as UsageScope | undefined, q.get('reference') ?? undefined, q.get('app') ?? undefined))
       }
       if (url.pathname === '/api/settings/models') {
         if (req.method !== 'POST') throw new HttpError(405, 'expected POST')
@@ -845,7 +845,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       const ai = url.pathname === '/api/settings/ai'
       const telemetry = url.pathname === '/api/settings/telemetry' ? options.telemetry : undefined
       if (!ai && !telemetry) throw new HttpError(404, 'settings are unavailable')
-      if (req.method === 'GET') return send(res, 200, telemetry?.view() ?? options.aiSettings.view())
+      if (req.method === 'GET') return send(res, 200, telemetry?.view() ?? await options.aiSettings.view())
       if (req.method === 'POST' && (telemetry || options.activateAi)) {
         if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
         let body: unknown
