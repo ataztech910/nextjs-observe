@@ -20,7 +20,7 @@ afterEach(() => { for (const db of dbs.splice(0)) db.close() })
 function fixture(runs: { id: string; source?: string; offset: number; eventId?: string; workflow?: string; status?: number }[]) {
   const db = new DatabaseSync(':memory:')
   dbs.push(db)
-  new N8nSync(db, async () => [])
+  new N8nSync(db, MemoryRecordStore.open(), async () => [])
   const workflows = [{ id: 'devices', name: 'Device events', active: true }]
   const connections = [
     { id: alpha, project: 'shop', url, apiKey: 'alpha-key', checkedAt: at, historyDays: 7 as const, workflows },

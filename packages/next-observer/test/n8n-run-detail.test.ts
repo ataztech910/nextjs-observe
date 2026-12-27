@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { N8nFlowReport } from '../src/settings/n8n-flow-report.js'
 import { N8nSync } from '../src/settings/n8n-sync.js'
+import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 const source = '00000000-0000-4000-8000-000000000001'
 const url = 'https://workflows.example.test/n8n'
@@ -22,7 +23,7 @@ const graph = {
 function fixture() {
   const db = new DatabaseSync(':memory:')
   dbs.push(db)
-  new N8nSync(db, async () => [])
+  new N8nSync(db, MemoryRecordStore.open(), async () => [])
   const connection = { id: source, project: 'alpha', url, apiKey: 'private-key', checkedAt: 1, historyDays: 7 as const, workflows: [{ id: 'one', name: 'Orders', active: true }] }
   const loaded = async (project?: string) => [connection].filter(item => !project || item.project === project)
   const add = (id: string, instance = url, workflow = 'one', status = 'success') => db.prepare(`

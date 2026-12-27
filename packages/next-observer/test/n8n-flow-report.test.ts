@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import { flowFilters, N8nFlowReport } from '../src/settings/n8n-flow-report.js'
 import { N8nSync } from '../src/settings/n8n-sync.js'
+import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 const now = Date.UTC(2026, 11, 22)
 const day = 86_400_000
@@ -13,7 +14,7 @@ const dbs: DatabaseSync[] = []
 function fixture() {
   const db = new DatabaseSync(':memory:')
   dbs.push(db)
-  new N8nSync(db, async () => [])
+  new N8nSync(db, MemoryRecordStore.open(), async () => [])
   const workflow = (id: string, name: string) => ({ id, name, active: true })
   const connections = [
     { id: first, project: 'alpha', url, apiKey: 'private-key', checkedAt: now, historyDays: 7 as const, workflows: [workflow('one', 'Orders'), workflow('empty', 'No runs yet')] },

@@ -4,6 +4,7 @@ import { SettingsError } from './ai.js'
 import { readN8n } from './n8n-http.js'
 import type { N8nFailure } from './n8n-flow-types.js'
 import type { N8nConnections, N8nHistoryDays, N8nStoredConnection, N8nSyncStatus } from './n8n-types.js'
+import type { Collection, CollectionSchema, RecordStore } from '../storage/record-store.js'
 
 const day = 86_400_000
 const overlap = day
@@ -34,6 +35,46 @@ type Job = {
   cursor: string | null; cutoff: number | null; lastSyncedAt: number | null
   scanStartedAt: number | null; checkpointAt: number | null; dueAt: number
 }
+type Progress = Pick<Job, 'workflowId' | 'url' | 'historyDays' | 'cursor' | 'cutoff' | 'lastSyncedAt' | 'scanStartedAt' | 'checkpointAt' | 'dueAt'> & {
+  connectionId: string; error: string | null
+}
+type FailureEvent = Omit<N8nFailure, 'project' | 'name'>
+type Collections = { progress: Collection<Progress>; failures: Collection<FailureEvent> }
+
+export const syncProgressSchema: CollectionSchema = {
+  key: ['connectionId', 'url', 'workflowId'],
+  fields: {
+    connectionId: 'text', url: 'text', workflowId: 'text', historyDays: 'integer', cursor: 'text', cutoff: 'integer',
+    lastSyncedAt: 'integer', scanStartedAt: 'integer', checkpointAt: 'integer', dueAt: 'integer', error: 'text',
+  },
+}
+const failureSchema: CollectionSchema = {
+  key: ['sourceId', 'url', 'runId'], indexes: [['failedAt']],
+  fields: { sourceId: 'text', url: 'text', workflowId: 'text', runId: 'text', failedAt: 'integer' },
+}
+
+function collections(store: RecordStore): Promise<Collections> {
+  return Promise.all([
+    store.collection<Progress>('n8n_sync_progress', syncProgressSchema),
+    store.collection<FailureEvent>('n8n_failure_events', failureSchema),
+  ]).then(([progress, failures]) => ({ progress, failures }))
+}
+
+/** The progress of one monitored workflow; a row from another history period does not count. */
+function progressOf(rows: Progress[], connection: N8nStoredConnection, workflowId: string) {
+  return rows.find(row => row.connectionId === connection.id && row.url === connection.url
+    && row.workflowId === workflowId && row.historyDays === connection.historyDays)
+}
+
+function progressRecord(job: Job, state: Pick<Job, 'cursor' | 'cutoff' | 'lastSyncedAt' | 'scanStartedAt' | 'checkpointAt'> & {
+  dueAt: number; error: string | null
+}): Progress {
+  const { cursor, cutoff, lastSyncedAt, scanStartedAt, checkpointAt, dueAt, error } = state
+  return { connectionId: job.id, url: job.url, workflowId: job.workflowId, historyDays: job.historyDays,
+    cursor, cutoff, lastSyncedAt, scanStartedAt, checkpointAt, dueAt, error }
+}
+
+const order = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 
 /** The selected workflows of these connections, one row each, as the JSON parameter of `monitoredSql`. */
 export function monitoredRows(connections: N8nStoredConnection[]): string {
@@ -52,18 +93,18 @@ export const monitoredSql = `
   FROM json_each(?)
 `
 
-const workflowsFromConnections = `
-  FROM c
-  LEFT JOIN n8n_sync_progress p
-    ON p.connectionId = c.id AND p.url = c.url AND p.workflowId = c.workflowId AND p.historyDays = c.historyDays
-`
-
+/**
+ * A Context of the `RecordStore` Strategy for the sync progress and the queued failure events; the executions stay in
+ * the SQLite `db` until they move to the `RecordStore` too.
+ */
 export class N8nSync {
   private work?: Promise<void>
   private lastPrune?: number
+  private opened?: Promise<Collections>
 
   constructor(
     private readonly db: DatabaseSync,
+    private store: RecordStore,
     private readonly connections: N8nConnections,
     private readonly request: typeof fetch = fetch,
     private readonly now = Date.now,
@@ -78,34 +119,44 @@ export class N8nSync {
       );
       CREATE INDEX IF NOT EXISTS n8n_execution_workflow ON n8n_executions (connectionId, url, workflowId, occurredAt);
       CREATE INDEX IF NOT EXISTS n8n_execution_retention ON n8n_executions (occurredAt);
-      CREATE TABLE IF NOT EXISTS n8n_failure_events (
-        sourceId TEXT NOT NULL, url TEXT NOT NULL, workflowId TEXT NOT NULL, runId TEXT NOT NULL, failedAt INTEGER NOT NULL,
-        PRIMARY KEY (sourceId, url, runId)
-      );
-      CREATE TABLE IF NOT EXISTS n8n_sync_progress (
-        connectionId TEXT NOT NULL, url TEXT NOT NULL, workflowId TEXT NOT NULL,
-        historyDays INTEGER NOT NULL, cursor TEXT, cutoff INTEGER, lastSyncedAt INTEGER,
-        scanStartedAt INTEGER, checkpointAt INTEGER,
-        dueAt INTEGER NOT NULL, error TEXT,
-        PRIMARY KEY (connectionId, url, workflowId)
-      );
     `)
   }
 
-  status(connection: N8nStoredConnection): N8nSyncStatus {
-    const monitored = monitoredRows([connection])
-    const { workflows, ready, lastSyncedAt, error } = this.db.prepare(`
-      WITH c AS (${monitoredSql})
-      SELECT count(*) AS workflows, count(p.lastSyncedAt) AS ready, min(p.lastSyncedAt) AS lastSyncedAt, max(p.error) AS error
-      ${workflowsFromConnections}
-    `).get(monitored) as Omit<N8nSyncStatus, 'executions'>
+  setStrategy(store: RecordStore): void {
+    this.store = store
+    this.opened = undefined
+  }
+
+  private open(): Promise<Collections> {
+    const store = this.store
+    this.opened ??= collections(store).catch((error) => {
+      if (this.store === store) this.opened = undefined
+      throw error
+    })
+    return this.opened
+  }
+
+  private async progressRows(connections: N8nStoredConnection[]): Promise<Progress[]> {
+    if (!connections.length) return []
+    return (await this.open()).progress.find({ where: { connectionId: { in: connections.map(item => item.id) } } })
+  }
+
+  async status(connection: N8nStoredConnection): Promise<N8nSyncStatus> {
+    const rows = await this.progressRows([connection])
+    const synced = connection.workflows.map(item => progressOf(rows, connection, item.id))
+    const times = synced.flatMap(row => row?.lastSyncedAt ?? [])
+    const errors = synced.flatMap(row => row?.error ?? []).sort()
     const { executions } = this.db.prepare(`
       WITH c AS (${monitoredSql})
       SELECT count(*) AS executions FROM n8n_executions e
       JOIN c ON c.id = e.connectionId AND c.url = e.url AND c.workflowId = e.workflowId
       WHERE e.occurredAt >= ? - c.historyDays * ?
-    `).get(monitored, this.now(), day) as { executions: number }
-    return { workflows, ready, executions, lastSyncedAt: ready === workflows ? lastSyncedAt : null, error }
+    `).get(monitoredRows([connection]), this.now(), day) as { executions: number }
+    const workflows = connection.workflows.length
+    return {
+      workflows, ready: times.length, executions, error: errors.at(-1) ?? null,
+      lastSyncedAt: times.length && times.length === workflows ? Math.min(...times) : null,
+    }
   }
 
   start(onFailure?: (event: N8nFailure) => Promise<void>) {
@@ -132,58 +183,67 @@ export class N8nSync {
     const now = this.now()
     if (this.lastPrune === undefined || now - this.lastPrune >= day) {
       this.db.prepare('DELETE FROM n8n_executions WHERE occurredAt < ?').run(now - 30 * day)
-      this.db.prepare('DELETE FROM n8n_failure_events WHERE failedAt < ?').run(now - day)
+      await (await this.open()).failures.delete({ failedAt: { lt: now - day } })
       this.lastPrune = now
     }
-    const jobs = this.db.prepare(`
-      WITH c AS (${monitoredSql})
-      SELECT c.id, c.url, c.apiKey, c.checkedAt, c.historyDays, c.workflowId,
-        p.cursor, p.cutoff, p.lastSyncedAt, p.scanStartedAt, p.checkpointAt, coalesce(p.dueAt, 0) AS dueAt
-      ${workflowsFromConnections}
-      WHERE coalesce(p.dueAt, 0) <= ?
-      ORDER BY coalesce(p.dueAt, 0), c.id, c.workflowId LIMIT 5
-    `).all(monitoredRows(await this.connections()), now) as Job[]
+    const connections = await this.connections()
+    const rows = await this.progressRows(connections)
+    const jobs: Job[] = connections.flatMap(connection => connection.workflows.map(({ id: workflowId }) => {
+      const row = progressOf(rows, connection, workflowId)
+      const { id, url, apiKey, checkedAt, historyDays } = connection
+      return {
+        id, url, apiKey, checkedAt, historyDays, workflowId, cursor: row?.cursor ?? null, cutoff: row?.cutoff ?? null,
+        lastSyncedAt: row?.lastSyncedAt ?? null, scanStartedAt: row?.scanStartedAt ?? null,
+        checkpointAt: row?.checkpointAt ?? null, dueAt: row?.dueAt ?? 0,
+      }
+    })).filter(job => job.dueAt <= now)
+      .sort((a, b) => a.dueAt - b.dueAt || order(a.id, b.id) || order(a.workflowId, b.workflowId)).slice(0, 5)
     for (const job of jobs) {
       if (signal.aborted) break
       try { await this.syncPage(job, signal) }
       catch (error) {
         if (signal.aborted) break
         if (!(error instanceof SettingsError)) throw error
-        await this.commit(job, () => {
-          this.progress(job, { ...job, dueAt: this.now() + 60_000, error: error.message })
-        })
+        await this.commit(job, ({ progress }) => progress.put(progressRecord(job, { ...job, dueAt: this.now() + 60_000, error: error.message })))
       }
     }
     if (!signal.aborted && onFailure) await this.deliverFailures(onFailure)
   }
 
   private async deliverFailures(send: (event: N8nFailure) => Promise<void>) {
-    const events = this.db.prepare(`
-      WITH c AS (${monitoredSql})
-      SELECT e.*, c.project, c.name
-      FROM n8n_failure_events e JOIN c ON c.id = e.sourceId AND c.url = e.url AND c.workflowId = e.workflowId
-      WHERE e.failedAt >= ? ORDER BY e.failedAt LIMIT 4
-    `).all(monitoredRows(await this.connections()), this.now() - day) as N8nFailure[]
+    const { failures } = await this.open()
+    const monitored = await this.connections()
+    const events = (await failures.find({ where: { failedAt: { gte: this.now() - day } }, orderBy: [['failedAt', 'asc']] }))
+      .flatMap((event): N8nFailure[] => {
+        const connection = monitored.find(item => item.id === event.sourceId && item.url === event.url)
+        const workflow = connection?.workflows.find(item => item.id === event.workflowId)
+        return connection && workflow ? [{ ...event, project: connection.project, name: workflow.name }] : []
+      }).slice(0, 4)
     await Promise.allSettled(events.map(async event => {
       await send(event)
-      this.db.prepare('DELETE FROM n8n_failure_events WHERE sourceId = ? AND url = ? AND runId = ?')
-        .run(event.sourceId, event.url, event.runId)
+      await failures.delete({ sourceId: event.sourceId, url: event.url, runId: event.runId })
     }))
   }
 
-  // The connection comes from the Context, so it is checked just before the SQLite transaction, not inside it, until
-  // the sync progress joins it in one RecordStore transaction: a page fetched with settings saved in between keeps
-  // the old URL or historyDays, which every query filters out.
-  private async commit(job: Job, write: () => void) {
-    const connection = (await this.connections()).find(item => item.id === job.id)
-    if (!connection || connection.url !== job.url || connection.apiKey !== job.apiKey || connection.checkedAt !== job.checkedAt
-      || connection.historyDays !== job.historyDays || !connection.workflows.some(item => item.id === job.workflowId)) return
+  // Atomic place #8: a page is committed only while its connection and its progress are unchanged, so once across
+  // observers. The executions still live in SQLite: they are written after the transaction commits, so a failed
+  // SQLite write leaves them missing until the next scan re-reads the last day.
+  private async commit(job: Job, record: (collections: Collections) => Promise<void>, executions?: () => void) {
+    const committed = await this.store.transaction(async (store) => {
+      const connection = (await this.connections(undefined, store)).find(item => item.id === job.id)
+      if (!connection || connection.url !== job.url || connection.apiKey !== job.apiKey || connection.checkedAt !== job.checkedAt
+        || connection.historyDays !== job.historyDays || !connection.workflows.some(item => item.id === job.workflowId)) return false
+      const opened = await collections(store)
+      const row = await opened.progress.get({ connectionId: job.id, url: job.url, workflowId: job.workflowId })
+      const current = row?.historyDays === job.historyDays ? row : undefined
+      if ((current?.dueAt ?? 0) !== job.dueAt || (current?.cursor ?? null) !== job.cursor) return false
+      await record(opened)
+      return true
+    })
+    if (!committed || !executions) return
     this.db.exec('BEGIN IMMEDIATE')
     try {
-      const progress = this.db.prepare(`
-        SELECT dueAt, cursor FROM n8n_sync_progress WHERE connectionId = ? AND url = ? AND workflowId = ? AND historyDays = ?
-      `).get(job.id, job.url, job.workflowId, job.historyDays) as { dueAt: number; cursor: string | null } | undefined
-      if ((progress?.dueAt ?? 0) === job.dueAt && (progress?.cursor ?? null) === job.cursor) write()
+      executions()
       this.db.exec('COMMIT')
     } catch (error) {
       this.db.exec('ROLLBACK')
@@ -246,12 +306,15 @@ export class N8nSync {
     }
     if (stop.aborted) return
     const syncedAt = this.now()
-    await this.commit(job, () => {
-      for (const run of runs.values()) this.upsert(job, run, syncedAt)
-      for (const id of missing) {
-        this.db.prepare('UPDATE n8n_executions SET unavailable = 1 WHERE connectionId = ? AND url = ? AND id = ?').run(job.id, job.url, id)
+    await this.commit(job, async ({ progress, failures }) => {
+      // A failed run is queued once: only after the first sync, and only if it was not already recorded as failed.
+      for (const run of job.lastSyncedAt === null ? [] : runs.values()) {
+        if (!failed.has(run.status) || this.db.prepare(`
+          SELECT 1 FROM n8n_executions WHERE connectionId = ? AND url = ? AND id = ? AND status IN ('error', 'crashed')
+        `).get(job.id, job.url, run.id)) continue
+        await failures.insert({ sourceId: job.id, url: job.url, workflowId: job.workflowId, runId: run.id, failedAt: run.stoppedAt ?? run.occurredAt })
       }
-      this.progress(job, {
+      await progress.put(progressRecord(job, {
         cursor: more ? page.nextCursor : null,
         cutoff: more ? cutoff : null,
         scanStartedAt: more ? scanStartedAt : null,
@@ -259,19 +322,16 @@ export class N8nSync {
         lastSyncedAt: more ? job.lastSyncedAt : syncedAt,
         dueAt: more ? syncedAt : syncedAt + pollInterval,
         error: null,
-      })
+      }))
+    }, () => {
+      for (const run of runs.values()) this.upsert(job, run, syncedAt)
+      for (const id of missing) {
+        this.db.prepare('UPDATE n8n_executions SET unavailable = 1 WHERE connectionId = ? AND url = ? AND id = ?').run(job.id, job.url, id)
+      }
     })
   }
 
   private upsert(job: Job, run: Execution, checkedAt: number) {
-    if (job.lastSyncedAt !== null && failed.has(run.status)) {
-      this.db.prepare(`
-        INSERT INTO n8n_failure_events (sourceId, url, workflowId, runId, failedAt)
-        SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (
-          SELECT 1 FROM n8n_executions WHERE connectionId = ? AND url = ? AND id = ? AND status IN ('error', 'crashed')
-        ) ON CONFLICT DO NOTHING
-      `).run(job.id, job.url, job.workflowId, run.id, run.stoppedAt ?? run.occurredAt, job.id, job.url, run.id)
-    }
     this.db.prepare(`
       INSERT INTO n8n_executions (connectionId, url, id, workflowId, status, mode, occurredAt, startedAt,
         stoppedAt, waitTill, retryOf, checkedAt, pending, unavailable)
@@ -283,20 +343,5 @@ export class N8nSync {
     `).run(job.id, job.url, run.id, run.workflowId, run.status, run.mode, run.occurredAt,
       run.startedAt ?? null, run.stoppedAt ?? null, run.waitTill ?? null, run.retryOf ?? null, checkedAt,
       Number(pending.has(run.status)))
-  }
-
-  private progress(job: Job, state: Pick<Job, 'cursor' | 'cutoff' | 'lastSyncedAt' | 'scanStartedAt' | 'checkpointAt'> & {
-    dueAt: number; error: string | null
-  }) {
-    this.db.prepare(`
-      INSERT INTO n8n_sync_progress (connectionId, url, workflowId, historyDays, cursor, cutoff, lastSyncedAt,
-        scanStartedAt, checkpointAt, dueAt, error)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(connectionId, url, workflowId) DO UPDATE SET historyDays = excluded.historyDays,
-        cursor = excluded.cursor, cutoff = excluded.cutoff, lastSyncedAt = excluded.lastSyncedAt,
-        scanStartedAt = excluded.scanStartedAt, checkpointAt = excluded.checkpointAt,
-        dueAt = excluded.dueAt, error = excluded.error
-    `).run(job.id, job.url, job.workflowId, job.historyDays, state.cursor, state.cutoff, state.lastSyncedAt,
-      state.scanStartedAt, state.checkpointAt, state.dueAt, state.error)
   }
 }
