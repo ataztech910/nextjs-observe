@@ -66,13 +66,14 @@ export class N8nSettings {
   constructor(private store: RecordStore, db: DatabaseSync, private readonly request: typeof fetch = fetch) {
     const connections = (project?: string, through?: RecordStore) => this.connections(project, through)
     this.sync = new N8nSync(db, store, connections, request)
-    this.flows = new N8nFlowReport(db, connections, Date.now, request)
+    this.flows = new N8nFlowReport(db, store, connections, Date.now, request)
   }
 
   setStrategy(store: RecordStore): void {
     this.store = store
     this.opened = undefined
     this.sync.setStrategy(store)
+    this.flows.setStrategy(store)
   }
 
   private open(): Promise<Collections> {

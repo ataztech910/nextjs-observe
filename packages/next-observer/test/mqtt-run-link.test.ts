@@ -5,7 +5,7 @@ import { MemoryStorage } from '../src/collector/memory-storage.js'
 import { startCollector } from '../src/collector/server.js'
 import { N8nFlowReport } from '../src/settings/n8n-flow-report.js'
 import { N8nSettings } from '../src/settings/n8n.js'
-import { N8nSync } from '../src/settings/n8n-sync.js'
+import { executionCollection } from '../src/settings/n8n-sync.js'
 import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 const at = Date.UTC(2026, 11, 25, 10)
@@ -17,21 +17,24 @@ const dbs: DatabaseSync[] = []
 afterEach(() => { for (const db of dbs.splice(0)) db.close() })
 
 /** Imported runs and the custom data n8n returns for each of them. */
-function fixture(runs: { id: string; source?: string; offset: number; eventId?: string; workflow?: string; status?: number }[]) {
+async function fixture(runs: { id: string; source?: string; offset: number; eventId?: string; workflow?: string; status?: number }[]) {
   const db = new DatabaseSync(':memory:')
   dbs.push(db)
-  new N8nSync(db, MemoryRecordStore.open(), async () => [])
+  const store = MemoryRecordStore.open()
+  const executions = await executionCollection(store)
   const workflows = [{ id: 'devices', name: 'Device events', active: true }]
   const connections = [
     { id: alpha, project: 'shop', url, apiKey: 'alpha-key', checkedAt: at, historyDays: 7 as const, workflows },
     { id: beta, project: 'other', url, apiKey: 'beta-key', checkedAt: at, historyDays: 7 as const, workflows },
   ]
   const loaded = async (project?: string) => connections.filter(item => !project || item.project === project)
-  const insert = db.prepare(`
-    INSERT INTO n8n_executions (connectionId, url, id, workflowId, status, mode, occurredAt, startedAt, checkedAt, pending)
-    VALUES (?, ?, ?, ?, 'success', 'trigger', ?, ?, ?, 0)
-  `)
-  for (const run of runs) insert.run(run.source ?? alpha, url, run.id, run.workflow ?? 'devices', at + run.offset, at + run.offset, at)
+  for (const run of runs) {
+    await executions.insert({
+      connectionId: run.source ?? alpha, url, id: run.id, workflowId: run.workflow ?? 'devices', status: 'success', mode: 'trigger',
+      occurredAt: at + run.offset, startedAt: at + run.offset, stoppedAt: null, waitTill: null, retryOf: null, checkedAt: at,
+      pending: false, unavailable: false, failed: 0, completed: 1, durationMs: null,
+    })
+  }
   const transport = vi.fn<typeof fetch>(async input => {
     const id = decodeURIComponent(/\/executions\/([^?]+)/.exec(String(input))![1])
     const run = runs.find(item => item.id === id)!
@@ -39,11 +42,11 @@ function fixture(runs: { id: string; source?: string; offset: number; eventId?: 
     return Response.json({ id, workflowId: run.workflow ?? 'devices', customData: run.eventId ? { event_id: run.eventId } : {} })
   })
   const looked = () => transport.mock.calls.map(([input]) => /\/executions\/([^?]+)/.exec(String(input))![1])
-  return { report: new N8nFlowReport(db, loaded, () => at, transport), transport, looked }
+  return { report: new N8nFlowReport(db, store, loaded, () => at, transport), transport, looked }
 }
 
 it('opens the run whose custom data carries the event_id, not the closest run', async () => {
-  const { report, transport, looked } = fixture([
+  const { report, transport, looked } = await fixture([
     { id: 'closest', offset: 1_000, eventId: 'evt-other' },
     { id: 'match', offset: 90_000, eventId: 'evt-1' },
     { id: 'other-project', source: beta, offset: 0, eventId: 'evt-1' },
@@ -56,21 +59,21 @@ it('opens the run whose custom data carries the event_id, not the closest run', 
 })
 
 it('looks only within 10 minutes of the message and at most at 10 runs', async () => {
-  const outside = fixture([{ id: 'late', offset: 10 * minute + 1, eventId: 'evt-1' }, { id: 'early', offset: -10 * minute - 1, eventId: 'evt-1' }])
+  const outside = await fixture([{ id: 'late', offset: 10 * minute + 1, eventId: 'evt-1' }, { id: 'early', offset: -10 * minute - 1, eventId: 'evt-1' }])
   await expect(outside.report.findByEvent({ project: 'shop', eventId: 'evt-1', at })).rejects.toMatchObject({
     status: 404, message: 'No n8n run with this event_id was found within 10 minutes of the message.',
   })
   expect(outside.transport).not.toHaveBeenCalled()
 
-  const many = fixture(Array.from({ length: 12 }, (_, index) => ({ id: `run-${index}`, offset: index * 1_000, eventId: index === 11 ? 'evt-1' : 'evt-x' })))
+  const many = await fixture(Array.from({ length: 12 }, (_, index) => ({ id: `run-${index}`, offset: index * 1_000, eventId: index === 11 ? 'evt-1' : 'evt-x' })))
   await expect(many.report.findByEvent({ project: 'shop', eventId: 'evt-1', at })).rejects.toMatchObject({ status: 404 })
   expect(many.transport).toHaveBeenCalledTimes(10)
 })
 
 it('keeps looking past an n8n error and reports it when nothing matched', async () => {
-  const found = fixture([{ id: 'broken', offset: 0, status: 500 }, { id: 'match', offset: 2_000, eventId: 'evt-1' }])
+  const found = await fixture([{ id: 'broken', offset: 0, status: 500 }, { id: 'match', offset: 2_000, eventId: 'evt-1' }])
   await expect(found.report.findByEvent({ project: 'shop', eventId: 'evt-1', at })).resolves.toEqual({ sourceId: alpha, runId: 'match' })
-  const failed = fixture([{ id: 'broken', offset: 0, status: 500 }, { id: 'miss', offset: 2_000, eventId: 'evt-x' }])
+  const failed = await fixture([{ id: 'broken', offset: 0, status: 500 }, { id: 'miss', offset: 2_000, eventId: 'evt-x' }])
   await expect(failed.report.findByEvent({ project: 'shop', eventId: 'evt-1', at })).rejects.toMatchObject({ status: 502, message: 'The n8n API returned HTTP 500.' })
   await expect(failed.report.findByEvent({ project: 'shop', eventId: '', at })).rejects.toMatchObject({ status: 400 })
 })

@@ -9,6 +9,7 @@ import { startCollector } from '../src/collector/server.js'
 import { demoSpans } from '../src/debug/demo.js'
 import { McpKeys } from '../src/mcp/keys.js'
 import { N8nSettings } from '../src/settings/n8n.js'
+import { executionCollection } from '../src/settings/n8n-sync.js'
 import { MemoryAuthStore } from './contract/memory-auth-store.js'
 import { MemoryRecordStore } from './contract/memory-record-store.js'
 
@@ -75,6 +76,7 @@ it('interoperates with an SDK client and scopes every workflow read to the assis
     key: ['connectionId', 'workflowId'],
     fields: { connectionId: 'text', workflowId: 'text', name: 'text', active: 'boolean', position: 'integer' },
   })
+  const executions = await executionCollection(records)
   const t = Date.now() - 3_000
   for (const [id, project, name] of [[alpha, 'alpha', 'Alpha workflow'], [beta, 'beta', 'Private beta workflow']]) {
     const url = 'https://' + project + '.example.test'
@@ -86,6 +88,13 @@ it('interoperates with an SDK client and scopes every workflow read to the assis
     db.prepare(`INSERT INTO n8n_executions
       (connectionId,url,id,workflowId,status,mode,occurredAt,startedAt,stoppedAt,checkedAt,pending)
       VALUES (?, ?, '8', 'workflow', 'success', 'webhook', ?, ?, ?, ?, 0)`).run(id, url, t - 1_000, t - 1_000, t - 990, t)
+    for (const [run, status, at] of [['9', 'error', t], ['8', 'success', t - 1_000]] as const) {
+      await executions.insert({
+        connectionId: id, url, id: run, workflowId: 'workflow', status, mode: 'webhook', occurredAt: at, startedAt: at,
+        stoppedAt: at + 10, waitTill: null, retryOf: null, checkedAt: t, pending: false, unavailable: false,
+        failed: Number(status === 'error'), completed: 1, durationMs: 10,
+      })
+    }
   }
   const collector = await startCollector({ port: 0, ownerAuth, n8n, storage, uiDir: false })
   const client = new Client({ name: 'scope-test', version: '1' })

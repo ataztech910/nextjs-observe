@@ -39,7 +39,13 @@ type Progress = Pick<Job, 'workflowId' | 'url' | 'historyDays' | 'cursor' | 'cut
   connectionId: string; error: string | null
 }
 type FailureEvent = Omit<N8nFailure, 'project' | 'name'>
-type Collections = { progress: Collection<Progress>; failures: Collection<FailureEvent> }
+/** An imported run; `failed`, `completed` (0/1) and `durationMs` are derived when it is written, for the report. */
+export type StoredExecution = {
+  connectionId: string; url: string; id: string; workflowId: string; status: string; mode: string; occurredAt: number
+  startedAt: number | null; stoppedAt: number | null; waitTill: number | null; retryOf: string | null; checkedAt: number
+  pending: boolean; unavailable: boolean; failed: number; completed: number; durationMs: number | null
+}
+type Collections = { progress: Collection<Progress>; failures: Collection<FailureEvent>; executions: Collection<StoredExecution> }
 
 export const syncProgressSchema: CollectionSchema = {
   key: ['connectionId', 'url', 'workflowId'],
@@ -53,11 +59,45 @@ const failureSchema: CollectionSchema = {
   fields: { sourceId: 'text', url: 'text', workflowId: 'text', runId: 'text', failedAt: 'integer' },
 }
 
+const executionSchema: CollectionSchema = {
+  key: ['connectionId', 'url', 'id'], indexes: [['connectionId', 'url', 'workflowId', 'occurredAt'], ['occurredAt']],
+  fields: {
+    connectionId: 'text', url: 'text', id: 'text', workflowId: 'text', status: 'text', mode: 'text', occurredAt: 'integer',
+    startedAt: 'integer', stoppedAt: 'integer', waitTill: 'integer', retryOf: 'text', checkedAt: 'integer',
+    pending: 'boolean', unavailable: 'boolean', failed: 'integer', completed: 'integer', durationMs: 'integer',
+  },
+}
+
+export function executionCollection(store: RecordStore): Promise<Collection<StoredExecution>> {
+  return store.collection<StoredExecution>('n8n_executions', executionSchema)
+}
+
 function collections(store: RecordStore): Promise<Collections> {
   return Promise.all([
     store.collection<Progress>('n8n_sync_progress', syncProgressSchema),
     store.collection<FailureEvent>('n8n_failure_events', failureSchema),
-  ]).then(([progress, failures]) => ({ progress, failures }))
+    executionCollection(store),
+  ]).then(([progress, failures, executions]) => ({ progress, failures, executions }))
+}
+
+function storedExecution(job: Job, run: Execution, checkedAt: number): StoredExecution {
+  const startedAt = run.startedAt ?? null
+  const stoppedAt = run.stoppedAt ?? null
+  const completed = run.status === 'success' || failed.has(run.status)
+  return {
+    connectionId: job.id, url: job.url, id: run.id, workflowId: run.workflowId, status: run.status, mode: run.mode,
+    occurredAt: run.occurredAt, startedAt, stoppedAt, waitTill: run.waitTill ?? null, retryOf: run.retryOf ?? null,
+    checkedAt, pending: pending.has(run.status), unavailable: false, failed: Number(failed.has(run.status)),
+    completed: Number(completed),
+    durationMs: completed && startedAt !== null && stoppedAt !== null && stoppedAt >= startedAt ? stoppedAt - startedAt : null,
+  }
+}
+
+/** Insert, or update the stored copy unless it is already final and this one is still pending. */
+async function upsertExecution(executions: Collection<StoredExecution>, record: StoredExecution) {
+  if (await executions.insert(record)) return
+  const { connectionId, url, id, workflowId: _workflow, occurredAt: _occurred, ...patch } = record
+  await executions.update({ connectionId, url, id, ...(record.pending ? { pending: true } : {}) }, patch)
 }
 
 /** The progress of one monitored workflow; a row from another history period does not count. */
@@ -94,8 +134,8 @@ export const monitoredSql = `
 `
 
 /**
- * A Context of the `RecordStore` Strategy for the sync progress and the queued failure events; the executions stay in
- * the SQLite `db` until they move to the `RecordStore` too.
+ * A Context of the `RecordStore` Strategy for the sync progress, the queued failure events and the imported runs; the
+ * runs are also copied to the SQLite `db` while the Flows report still reads them there.
  */
 export class N8nSync {
   private work?: Promise<void>
@@ -146,13 +186,15 @@ export class N8nSync {
     const synced = connection.workflows.map(item => progressOf(rows, connection, item.id))
     const times = synced.flatMap(row => row?.lastSyncedAt ?? [])
     const errors = synced.flatMap(row => row?.error ?? []).sort()
-    const { executions } = this.db.prepare(`
-      WITH c AS (${monitoredSql})
-      SELECT count(*) AS executions FROM n8n_executions e
-      JOIN c ON c.id = e.connectionId AND c.url = e.url AND c.workflowId = e.workflowId
-      WHERE e.occurredAt >= ? - c.historyDays * ?
-    `).get(monitoredRows([connection]), this.now(), day) as { executions: number }
     const workflows = connection.workflows.length
+    const [counted] = workflows ? await (await this.open()).executions.aggregate({
+      where: {
+        connectionId: connection.id, url: connection.url, workflowId: { in: connection.workflows.map(item => item.id) },
+        occurredAt: { gte: this.now() - connection.historyDays * day },
+      },
+      aggregate: { executions: { count: true } },
+    }) : []
+    const executions = Number(counted?.executions ?? 0)
     return {
       workflows, ready: times.length, executions, error: errors.at(-1) ?? null,
       lastSyncedAt: times.length && times.length === workflows ? Math.min(...times) : null,
@@ -183,7 +225,9 @@ export class N8nSync {
     const now = this.now()
     if (this.lastPrune === undefined || now - this.lastPrune >= day) {
       this.db.prepare('DELETE FROM n8n_executions WHERE occurredAt < ?').run(now - 30 * day)
-      await (await this.open()).failures.delete({ failedAt: { lt: now - day } })
+      const { failures, executions } = await this.open()
+      await executions.delete({ occurredAt: { lt: now - 30 * day } })
+      await failures.delete({ failedAt: { lt: now - day } })
       this.lastPrune = now
     }
     const connections = await this.connections()
@@ -225,9 +269,9 @@ export class N8nSync {
     }))
   }
 
-  // Atomic place #8: a page is committed only while its connection and its progress are unchanged, so once across
-  // observers. The executions still live in SQLite: they are written after the transaction commits, so a failed
-  // SQLite write leaves them missing until the next scan re-reads the last day.
+  // Atomic place #8: a page (its runs, failure events and progress) is committed only while its connection and its
+  // progress are unchanged, so once across observers. Until the Flows report reads the RecordStore, the same runs are
+  // also copied to the SQLite table after the transaction commits.
   private async commit(job: Job, record: (collections: Collections) => Promise<void>, executions?: () => void) {
     const committed = await this.store.transaction(async (store) => {
       const connection = (await this.connections(undefined, store)).find(item => item.id === job.id)
@@ -292,11 +336,13 @@ export class N8nSync {
     }
     for (const run of page.data) if (run.occurredAt >= cutoff) runs.set(run.id, run)
     if (!job.cursor) {
-      const active = this.db.prepare(`
-        SELECT id FROM n8n_executions WHERE connectionId = ? AND url = ? AND workflowId = ?
-          AND pending = 1 AND unavailable = 0 AND occurredAt >= ?
-        ORDER BY checkedAt, id LIMIT 8
-      `).all(job.id, job.url, job.workflowId, oldest) as { id: string }[]
+      const active = await (await this.open()).executions.find({
+        where: {
+          connectionId: job.id, url: job.url, workflowId: job.workflowId, pending: true, unavailable: false,
+          occurredAt: { gte: oldest },
+        },
+        orderBy: [['checkedAt', 'asc'], ['id', 'asc']], limit: 8,
+      })
       for (const { id } of active) {
         if (runs.has(id)) continue
         const run = await detail(id)
@@ -306,14 +352,16 @@ export class N8nSync {
     }
     if (stop.aborted) return
     const syncedAt = this.now()
-    await this.commit(job, async ({ progress, failures }) => {
+    await this.commit(job, async ({ progress, failures, executions }) => {
       // A failed run is queued once: only after the first sync, and only if it was not already recorded as failed.
       for (const run of job.lastSyncedAt === null ? [] : runs.values()) {
-        if (!failed.has(run.status) || this.db.prepare(`
-          SELECT 1 FROM n8n_executions WHERE connectionId = ? AND url = ? AND id = ? AND status IN ('error', 'crashed')
-        `).get(job.id, job.url, run.id)) continue
+        if (!failed.has(run.status)) continue
+        const stored = await executions.get({ connectionId: job.id, url: job.url, id: run.id })
+        if (stored && failed.has(stored.status)) continue
         await failures.insert({ sourceId: job.id, url: job.url, workflowId: job.workflowId, runId: run.id, failedAt: run.stoppedAt ?? run.occurredAt })
       }
+      for (const run of runs.values()) await upsertExecution(executions, storedExecution(job, run, syncedAt))
+      for (const id of missing) await executions.update({ connectionId: job.id, url: job.url, id }, { unavailable: true })
       await progress.put(progressRecord(job, {
         cursor: more ? page.nextCursor : null,
         cutoff: more ? cutoff : null,
