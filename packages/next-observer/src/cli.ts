@@ -385,6 +385,8 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
     throw new CliError('To provision an owner at startup, enable owner authentication and set OBSERVE_OWNER_EMAIL and OBSERVE_OWNER_PASSWORD_FILE.')
   }
   if (args.dataDirectory) await mkdir(args.dataDirectory, { recursive: true, mode: 0o700 })
+  // An app's `.observe/` is git-ignored, so a fresh clone has none: SQLite cannot open a file in a missing folder.
+  for (const file of [args.traceDb, args.semanticDb, args.authDb]) if (file) await mkdir(dirname(file), { recursive: true, mode: 0o700 })
   // The trace database path also locates the board and check configuration when traces use an external backend.
   const boardStore = args.traceDb ? new (await import('./boards/sqlite-store.js')).SqliteBoardStore(args.traceDb) : undefined
   let traces: { close(): void | Promise<void> } | undefined
