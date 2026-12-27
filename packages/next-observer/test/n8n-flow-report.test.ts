@@ -31,7 +31,7 @@ function fixture() {
     insert.run(source, instance, id, workflow, status, time, time, duration === undefined ? null : time + duration, now,
       Number(status === 'running' || status === 'waiting'), retryOf)
   }
-  return { report: new N8nFlowReport(db, loaded, () => now), add }
+  return { report: new N8nFlowReport(db, MemoryRecordStore.open(), loaded, () => now), add }
 }
 
 afterEach(() => {

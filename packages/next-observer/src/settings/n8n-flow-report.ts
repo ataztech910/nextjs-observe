@@ -4,8 +4,9 @@ import { n8nRunDetail } from './n8n-run-detail.js'
 import { SettingsError } from './ai.js'
 import { readN8n } from './n8n-http.js'
 import { flowStatuses, type FlowReport, type FlowRun, type FlowRunPage, type FlowSearch, type FlowSource, type FlowStats, type FlowSummary } from './n8n-flow-types.js'
-import { monitoredRows, monitoredSql } from './n8n-sync.js'
+import { executionCollection, monitoredRows, monitoredSql, type StoredExecution } from './n8n-sync.js'
 import type { N8nConnections, N8nStoredConnection } from './n8n-types.js'
+import type { Collection, Condition, RecordStore } from '../storage/record-store.js'
 
 const day = 86_400_000
 const limit = 25
@@ -87,13 +88,34 @@ export function flowFilters(query: URLSearchParams): FlowSearch {
   return { ...rest, days: days === '1' ? 1 : days === '30' ? 30 : 7 }
 }
 
+/**
+ * A Context of the `RecordStore` Strategy for run detail and the event lookup; the report and the history still read
+ * the SQLite copy in `db`.
+ */
 export class N8nFlowReport {
+  private opened?: Promise<Collection<StoredExecution>>
+
   constructor(
     private readonly db: DatabaseSync,
+    private store: RecordStore,
     private readonly connections: N8nConnections,
     private readonly now = Date.now,
     private readonly request: typeof fetch = fetch,
   ) {}
+
+  setStrategy(store: RecordStore): void {
+    this.store = store
+    this.opened = undefined
+  }
+
+  private open(): Promise<Collection<StoredExecution>> {
+    const store = this.store
+    this.opened ??= executionCollection(store).catch((error) => {
+      if (this.store === store) this.opened = undefined
+      throw error
+    })
+    return this.opened
+  }
 
   async detail(sourceId: string, encodedRunId: string, project?: string) {
     let runId: string
@@ -102,18 +124,16 @@ export class N8nFlowReport {
     if (!z.uuid().safeParse(sourceId).success || !runId || runId.length > 128 || runId === '.' || runId === '..') {
       throw new SettingsError(400, 'Invalid workflow run ID.')
     }
-    const row = this.db.prepare(`
-      WITH m AS (${collections})
-      SELECT e.id, e.connectionId AS sourceId, m.url, m.apiKey, m.project, e.workflowId,
-        m.name, e.status, e.mode, e.occurredAt, e.retryOf,
-        CASE WHEN e.status IN ('success', 'error', 'crashed') AND e.startedAt IS NOT NULL AND e.stoppedAt >= e.startedAt
-          THEN e.stoppedAt - e.startedAt END AS durationMs
-      FROM n8n_executions e JOIN m ON m.sourceId = e.connectionId AND m.url = e.url AND m.workflowId = e.workflowId
-      WHERE m.sourceId = ? AND e.id = ?
-    `).get(monitoredRows(await this.connections(project)), sourceId, runId) as (Omit<FlowRun, 'sourceLabel'> & { url: string; apiKey: string }) | undefined
-    if (!row) throw new SettingsError(404, 'This imported workflow run is unavailable.')
-    const { url, apiKey, ...run } = row
-    return n8nRunDetail(this.request, url, apiKey, { ...run, sourceLabel: label(url) })
+    const connection = (await this.connections(project)).find(item => item.id === sourceId)
+    const row = connection && await (await this.open()).get({ connectionId: sourceId, url: connection.url, id: runId })
+    const workflow = row && connection.workflows.find(item => item.id === row.workflowId)
+    if (!connection || !row || !workflow) throw new SettingsError(404, 'This imported workflow run is unavailable.')
+    const { id, workflowId, status, mode, occurredAt, retryOf, durationMs } = row
+    const run: FlowRun = {
+      id, sourceId, project: connection.project, workflowId, name: workflow.name, status, mode, occurredAt, retryOf,
+      durationMs, sourceLabel: label(connection.url),
+    }
+    return n8nRunDetail(this.request, connection.url, connection.apiKey, run)
   }
 
   /** The imported run whose n8n custom data carries this event_id, started near the time the message arrived. */
@@ -122,13 +142,19 @@ export class N8nFlowReport {
     if (!input.success) throw new SettingsError(400, 'Invalid run lookup.')
     const { project, eventId, at } = input.data
     // n8n returns custom data only with the whole run and cannot filter by it: read the closest candidates one by one.
-    const candidates = this.db.prepare(`
-      WITH m AS (${collections})
-      SELECT e.connectionId AS sourceId, e.id, m.url, m.apiKey
-      FROM n8n_executions e JOIN m ON m.sourceId = e.connectionId AND m.url = e.url AND m.workflowId = e.workflowId
-      WHERE e.occurredAt BETWEEN ? AND ?
-      ORDER BY abs(e.occurredAt - ?), e.id LIMIT ?
-    `).all(monitoredRows(await this.connections(project)), at - eventWindow, at + eventWindow, at, eventCandidates) as { sourceId: string; id: string; url: string; apiKey: string }[]
+    // The closest runs of each connection before and after the message, merged in code (no joins in the RecordStore).
+    const executions = await this.open()
+    const nearest = (connection: N8nStoredConnection, occurredAt: Condition, direction: 'asc' | 'desc') => executions.find({
+      where: {
+        connectionId: connection.id, url: connection.url, workflowId: { in: connection.workflows.map(item => item.id) }, occurredAt,
+      },
+      orderBy: [['occurredAt', direction], ['id', 'asc']], limit: eventCandidates,
+    }).then(rows => rows.map(row => ({ sourceId: connection.id, id: row.id, url: connection.url, apiKey: connection.apiKey, distance: Math.abs(row.occurredAt - at) })))
+    const monitored = (await this.connections(project)).filter(item => item.workflows.length)
+    const candidates = (await Promise.all(monitored.flatMap(connection => [
+      nearest(connection, { gte: at - eventWindow, lte: at }, 'desc'),
+      nearest(connection, { gt: at, lte: at + eventWindow }, 'asc'),
+    ]))).flat().sort((a, b) => a.distance - b.distance || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).slice(0, eventCandidates)
     const signal = AbortSignal.timeout(20_000)
     let failure: SettingsError | undefined
     for (const run of candidates) {

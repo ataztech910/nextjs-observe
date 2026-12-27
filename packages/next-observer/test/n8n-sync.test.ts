@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { N8nSettings } from '../src/settings/n8n.js'
-import { N8nSync, syncProgressSchema } from '../src/settings/n8n-sync.js'
+import { executionCollection, N8nSync, syncProgressSchema } from '../src/settings/n8n-sync.js'
 import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 const day = 86_400_000
@@ -35,8 +35,9 @@ async function fixture() {
     settings.save({ url, project: 'demo', key: 'secret-key', workflowIds: ['one'], historyDays })
   const connection = await connect()
   return {
-    db, settings, request, connection, connect,
+    db, store, settings, request, connection, connect,
     sync, progress,
+    runs: async () => (await executionCollection(store)).find({ orderBy: [['id', 'asc']] }),
     status: async (id = connection.id, worker = sync()) => worker.status((await settings.connections()).find(item => item.id === id)!),
     route: (handler: typeof fetch) => { executions = handler },
     advance: (ms: number) => { now += ms },
@@ -65,7 +66,7 @@ describe('n8n execution synchronization', () => {
     f.advance(30_001)
     await f.sync().runOnce()
     await f.sync().runOnce()
-    expect(f.db.prepare('SELECT id FROM n8n_executions ORDER BY id').all()).toEqual([{ id: '2' }, { id: '3' }])
+    expect((await f.runs()).map(item => item.id)).toEqual(['2', '3'])
     expect(await (await f.progress()).find())
       .toMatchObject([{ cursor: null, scanStartedAt: null, checkpointAt: start + 30_001 }])
   })
@@ -85,14 +86,35 @@ describe('n8n execution synchronization', () => {
       return Response.json({ data: url.searchParams.get('status') === 'running' ? [run('5', 0, 'running')] : [], nextCursor: null })
     })
     await f.sync().runOnce()
-    expect(f.db.prepare('SELECT status, pending FROM n8n_executions').get()).toMatchObject({ status: 'running', pending: 1 })
+    expect(await f.runs()).toMatchObject([{ status: 'running', pending: true }])
     f.advance(31_000)
     f.route(async input => new URL(String(input)).pathname.endsWith('/executions/5')
       ? Response.json({ ...run('5', 0, 'error'), retryOf: 4, stoppedAt: new Date(start + 3000).toISOString() })
       : Response.json({ data: [], nextCursor: null }))
     await f.sync().runOnce()
-    expect(f.db.prepare('SELECT id, status, pending, retryOf FROM n8n_executions').all())
-      .toEqual([{ id: '5', status: 'error', pending: 0, retryOf: '4' }])
+    expect(await f.runs()).toMatchObject([{ id: '5', status: 'error', pending: false, retryOf: '4' }])
+  })
+
+  it('keeps a finished run finished when a stale page still lists it as running', async () => {
+    const f = await fixture()
+    f.route(async () => Response.json({ data: [run('5', 0, 'success')], nextCursor: null }))
+    await f.sync().runOnce()
+    f.advance(31_000)
+    f.route(async () => Response.json({ data: [run('5', 0, 'running')], nextCursor: null }))
+    await f.sync().runOnce()
+    expect(await f.runs()).toMatchObject([{ id: '5', status: 'success', pending: false }])
+  })
+
+  it('opens a run imported by one observer in the run detail of another on the same store', async () => {
+    const f = await fixture()
+    const failed = { ...run('7', 0, 'error'), startedAt: new Date(start).toISOString(), stoppedAt: new Date(start + 250).toISOString() }
+    f.route(async () => Response.json({ data: [failed], nextCursor: null }))
+    await f.sync().runOnce()
+    expect(await f.runs()).toMatchObject([{ id: '7', failed: 1, completed: 1, durationMs: 250 }])
+    const otherDb = new DatabaseSync(':memory:')
+    dbs.push(otherDb)
+    const other = new N8nSettings(f.store, otherDb, f.request)
+    expect((await other.flows.detail(f.connection.id, '7')).run).toMatchObject({ id: '7', status: 'error', name: 'Webhook', durationMs: 250 })
   })
 
   it('queues a newly failed run after the baseline and retries a failed dispatch without duplicating sync events', async () => {
@@ -153,7 +175,7 @@ describe('n8n execution synchronization', () => {
     })
     await f.sync().runOnce()
     expect(moved).toBeDefined()
-    expect(f.db.prepare('SELECT count(*) AS n FROM n8n_executions').get()).toEqual({ n: 0 })
+    expect(await f.runs()).toEqual([])
   })
 
   it('drops a page when another worker advanced the progress while it was fetched', async () => {
@@ -168,7 +190,7 @@ describe('n8n execution synchronization', () => {
     })
     await f.sync().runOnce()
     expect(await (await f.progress()).find()).toEqual([advanced])
-    expect(f.db.prepare('SELECT count(*) AS n FROM n8n_executions').get()).toEqual({ n: 0 })
+    expect(await f.runs()).toEqual([])
   })
 
   it('skips overlapping polls on one worker and isolates execution IDs across sources', async () => {
@@ -187,6 +209,6 @@ describe('n8n execution synchronization', () => {
     expect(f.request).toHaveBeenCalledTimes(4)
     expect((await f.status(other.id, worker)).executions).toBe(1)
     expect((await f.status(f.connection.id, worker)).executions).toBe(1)
-    expect(f.db.prepare('SELECT status FROM n8n_executions ORDER BY status').all()).toEqual([{ status: 'error' }, { status: 'success' }])
+    expect((await f.runs()).map(item => item.status).sort()).toEqual(['error', 'success'])
   })
 })
