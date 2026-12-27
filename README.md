@@ -19,6 +19,7 @@ Next.js app + next-observe ── 'use observe', @vercel/otel, browser OTel ─�
 |---|---|
 | [`packages/next-observe`](packages/next-observe) | instrumentation for the app — see its [README](packages/next-observe/README.md) |
 | [`packages/next-observer`](packages/next-observer) | the observer: collector, UI, detector, agents — see its [README](packages/next-observer/README.md) |
+| [`website`](website) | the documentation site (Docusaurus), published at https://next-observer.vercel.app: `npm ci && npm start` in `website/` to work on it |
 | [Observer workflows](docs/OBSERVER_WORKFLOWS.md) | screenshots and walkthroughs for setup, activation, storage, traffic, sessions, goals, boards, investigations, tasks and synthetic tests |
 | [Flows monitoring plan](docs/specs/flows-monitoring.md) | implementation tasks and status for n8n, MCP, assistant skills and MQTT |
 | [Start Observer with a Playwright runner](docs/OBSERVER_PLAYWRIGHT_RUNNER.md) | systemd setup, standalone TypeScript uploads and schedules |
