@@ -27,14 +27,14 @@ compatibility layer.
   database, like every other database URL. The `@clickhouse/client` 1.26 reads them from the URL and they win over
   the separate options. The check that refused credentials in the URL goes; the HTTP(S) check stays, and its message
   no longer names `OBSERVE_CLICKHOUSE_URL`.
-- `packages/next-observer/src/collector/postgres-storage.ts`, `packages/next-observer/src/auth/postgres-owner-data.ts`:
-  the URL error says "The PostgreSQL URL…" instead of naming `OBSERVE_POSTGRES_URL`. These URLs also come from the
-  settings page, not only from the environment.
+- `packages/next-observer/src/collector/postgres-storage.ts`: the URL error says "The PostgreSQL URL…" instead of
+  naming `OBSERVE_POSTGRES_URL`. These URLs also come from the settings page, not only from the environment.
+- `packages/next-observer/src/auth/postgres-owner-data.ts`: the same message.
 - `packages/next-observer/test/cli.test.ts`: the `OBSERVE_OWNER_STORE` test becomes the Client's errors on
   `collector` and `owner reset-password`: `OBSERVE_STORAGE=postgres` without a URL; `OBSERVE_AUTH_STORAGE=clickhouse`;
   a bad `OBSERVE_RECORDS_STORAGE`. Plus: `migrate-traces` without an external telemetry database names the variables.
-- `packages/next-observer/e2e/postgres-storage.mjs`, `packages/next-observer/e2e/clickhouse-storage.mjs`: read
-  `OBSERVE_TEST_POSTGRES_URL` / `OBSERVE_TEST_CLICKHOUSE_URL`, as the unit tests do. ClickHouse takes its credentials in
+- `packages/next-observer/e2e/postgres-storage.mjs`: reads `OBSERVE_TEST_POSTGRES_URL`, as the unit tests do.
+- `packages/next-observer/e2e/clickhouse-storage.mjs`: reads `OBSERVE_TEST_CLICKHOUSE_URL`, with the credentials in
   that URL.
 - `packages/next-observer/README.md`: the PostgreSQL section, the Docker note and the variable table. The new variables,
   the old ones removed, one example of everything in Supabase. ClickHouse is still not mentioned.
