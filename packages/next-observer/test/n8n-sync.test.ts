@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { N8nSettings } from '../src/settings/n8n.js'
 import { N8nSync } from '../src/settings/n8n-sync.js'
+import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 const day = 86_400_000
 const workflow = { id: 'one', name: 'Webhook', active: true }
@@ -26,7 +27,7 @@ async function fixture() {
   })
   const db = new DatabaseSync(':memory:')
   dbs.push(db)
-  const settings = new N8nSettings(db, request)
+  const settings = new N8nSettings(MemoryRecordStore.open(), db, request)
   const sync = () => new N8nSync(db, project => settings.connections(project), request, () => now)
   const connect = (url = 'https://workflows.example.test', historyDays: 1 | 7 | 30 = 1) =>
     settings.save({ url, project: 'demo', key: 'secret-key', workflowIds: ['one'], historyDays })
