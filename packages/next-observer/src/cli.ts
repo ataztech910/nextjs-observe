@@ -435,8 +435,9 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
     }
     let storage: StorageAdapter = new MemoryStorage()
     const telemetryDb = chosen.telemetry
-    if (ownerAuth && (telemetryDb.storage !== 'sqlite' || args.traceDb)) {
-      telemetry = await ownerAuth.telemetrySettings(deps.env, args.traceDb, args.traceRetentionDays)
+    if (records && (telemetryDb.storage !== 'sqlite' || args.traceDb)) {
+      const { TelemetrySettings } = await import('./settings/telemetry.js')
+      telemetry = await TelemetrySettings.open(records, deps.env, args.traceDb, args.traceRetentionDays)
       storage = telemetry.storage
       metricStorage = telemetry.metrics
       traces = telemetry

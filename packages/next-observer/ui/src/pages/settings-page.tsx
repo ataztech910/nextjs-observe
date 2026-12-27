@@ -42,6 +42,14 @@ export function SettingsPage() {
 }
 
 function DatabaseForm({ initial }: { initial: TelemetrySettingsView }) {
+  if (initial.fixedBy) return <section className={panel}>
+    <h2 className="text-lg font-semibold">Telemetry database</h2>
+    <p className="text-sm text-muted-foreground">Active database is {databases[initial.active]}. Set by <code>{initial.fixedBy}</code> in the server environment: change it there and restart Observer.</p>
+  </section>
+  return <DatabaseSwitch initial={initial} />
+}
+
+function DatabaseSwitch({ initial }: { initial: TelemetrySettingsView }) {
   const cache = useQueryClient()
   const [backend, setBackend] = useState<TelemetrySettingsView['active']>(initial.active)
   const [migrate, setMigrate] = useState(false)
