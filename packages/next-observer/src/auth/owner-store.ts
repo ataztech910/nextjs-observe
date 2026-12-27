@@ -5,6 +5,8 @@ import { N8nSettings } from '../settings/n8n.js'
 import { MqttSettings } from '../settings/mqtt.js'
 import { AiSettings } from '../settings/ai.js'
 import type { Env } from '../agents/model.js'
+import type { McpKeyView } from '../mcp/types.js'
+import type { AuthStore, McpKeyRow } from '../storage/auth-store.js'
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { closeSync, openSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -41,12 +43,61 @@ export interface OwnerData {
   close(): Promise<void>
 }
 
-class SqliteOwnerData implements OwnerData {
+/** The SQLite Concrete Strategy of `AuthStore`. */
+export class SqliteOwnerData implements AuthStore {
   // One process owns the SQLite file, so its memory is the whole picture.
   private failureWindow = 0
   private failureCount = 0
 
   constructor(private readonly db: DatabaseSync) {}
+
+  /** Creates the tables of the owner, its sessions, the installation and the assistant keys in `db`. */
+  static prepare(db: DatabaseSync): SqliteOwnerData {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS instance_owner (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        email TEXT NOT NULL, salt TEXT NOT NULL, password_hash TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS owner_sessions (
+        token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS owner_sessions_expiry ON owner_sessions(expires_at);
+      CREATE TABLE IF NOT EXISTS observer_installation (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        installation_id TEXT UNIQUE NOT NULL, activation_key TEXT
+      );
+      CREATE TABLE IF NOT EXISTS mcp_keys (
+        id TEXT PRIMARY KEY, label TEXT NOT NULL, project TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+      );
+    `)
+    db.prepare('INSERT OR IGNORE INTO observer_installation (id, installation_id) VALUES (1, ?)').run(randomUUID())
+    return new SqliteOwnerData(db)
+  }
+
+  async listKeys(): Promise<McpKeyView[]> {
+    return this.db.prepare(`SELECT id, label, project, created_at AS createdAt, expires_at AS expiresAt
+      FROM mcp_keys ORDER BY created_at DESC, rowid DESC`).all() as McpKeyView[]
+  }
+
+  async keyProject(tokenHash: string, now: number) {
+    const row = this.db.prepare('SELECT project FROM mcp_keys WHERE token_hash = ? AND expires_at > ?').get(tokenHash, now)
+    return typeof row?.project === 'string' ? row.project : undefined
+  }
+
+  async addKey(key: McpKeyRow, now: number, limit: number) {
+    return this.transaction(() => {
+      this.db.prepare('DELETE FROM mcp_keys WHERE expires_at <= ?').run(now)
+      if (Number(this.db.prepare('SELECT count(*) AS count FROM mcp_keys').get()?.count) >= limit) return false
+      this.db.prepare('INSERT INTO mcp_keys (id, label, project, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(key.id, key.label, key.project, key.tokenHash, key.createdAt, key.expiresAt)
+      return true
+    })
+  }
+
+  async deleteKey(id: string) {
+    return Boolean(this.db.prepare('DELETE FROM mcp_keys WHERE id = ?').run(id).changes)
+  }
 
   async failures(now: number, windowMs: number) {
     return now - this.failureWindow < windowMs ? this.failureCount : 0
@@ -206,23 +257,10 @@ export class OwnerAuthStore {
       this.db.exec(`
         PRAGMA journal_mode = WAL;
         PRAGMA busy_timeout = 2000;
-        CREATE TABLE IF NOT EXISTS instance_owner (
-          id INTEGER PRIMARY KEY CHECK (id = 1),
-          email TEXT NOT NULL, salt TEXT NOT NULL, password_hash TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS owner_sessions (
-          token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS owner_sessions_expiry ON owner_sessions(expires_at);
-        CREATE TABLE IF NOT EXISTS observer_installation (
-          id INTEGER PRIMARY KEY CHECK (id = 1),
-          installation_id TEXT UNIQUE NOT NULL, activation_key TEXT
-        );
       `)
-      this.db.prepare('INSERT OR IGNORE INTO observer_installation (id, installation_id) VALUES (1, ?)').run(randomUUID())
+      const sqlite = SqliteOwnerData.prepare(this.db)
       if (data) this.data = data
       else {
-        const sqlite = new SqliteOwnerData(this.db)
         this.data = sqlite
         if (!sqlite.ownerRow()) this.bootstrap = randomBytes(32).toString('base64url')
       }
