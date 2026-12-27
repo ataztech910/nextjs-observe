@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
@@ -270,6 +270,20 @@ describe('run collector with --trace-db', () => {
     expect(await (await fetch(`${second.collectorUrl()}/api/boards`, { headers: { cookie } })).json()).toMatchObject([{ title: 'Kept board' }])
     second.stop()
     expect(await again).toBe(0)
+  })
+
+  it('creates the folders of its database files (an app\'s git-ignored .observe/ on a fresh clone)', async () => {
+    const folder = join(mkdtempSync(join(tmpdir(), 'nxo-fresh-')), 'app', '.observe')
+    const h = harness()
+    h.deps.openOwnerSetup = () => {}
+    const running = run(['collector', '--port', '0', '--trace-db', join(folder, 'traces.db'), '--semantic-db', join(folder, 'semantic.db')], h.deps)
+    try {
+      await until(h.collectorUrl)
+      expect(readdirSync(folder).sort()).toEqual(expect.arrayContaining(['semantic.db', 'traces.db', 'traces.db.auth.sqlite']))
+    } finally {
+      h.stop()
+      expect(await running).toBe(0)
+    }
   })
 
   it('prints the public HTTPS setup link without trying to open a browser on the server', async () => {

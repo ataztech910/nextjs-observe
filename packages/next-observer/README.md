@@ -235,6 +235,8 @@ next-observer collector [--host <h>] [--port <n>] [--api-key <k>] [--ui-password
 `dev` and `collector` both take `--trace-db <file>` (traces kept on disk in SQLite, so a restart does not wipe them;
 `--trace-retention-days <n>`, default 14, is how long — without `--trace-db` they live in memory), `--semantic-db <file>` (semantic sessions, kept in SQLite — the **Semantic** page needs
 it) and `--capture-dir <dir>` (experiment run archives — the **Performance** page appears with it).
+A missing folder of a database file is created on start, so an app's git-ignored `--trace-db .observe/traces.db` works
+on a fresh clone.
 
 Run them with `npx next-observer <command>`; installed globally (`npm i -g next-observer`) the command is also
 available as `nxo`.
