@@ -33,6 +33,15 @@ export interface Query {
   offset?: number
 }
 
+/** Over no rows `count` and `countDistinct` are 0, the others null. Nulls are ignored. */
+export type AggregateOp = { count: true } | { sum: string } | { min: string } | { max: string } | { countDistinct: string }
+
+/** Without `groupBy` the result is one row; `orderBy` may name a group field or an aggregate. */
+export interface Aggregation extends Query {
+  groupBy?: string[]
+  aggregate: Record<string, AggregateOp>
+}
+
 export type FieldType = 'text' | 'integer' | 'real' | 'boolean' | 'json'
 
 export interface CollectionSchema {
@@ -40,18 +49,33 @@ export interface CollectionSchema {
   key: string[]
   /** Every field of a record. A field not set is stored and returned as null. */
   fields: Record<string, FieldType>
+  /** Field sets that no two records share; a set with a null field does not conflict. */
+  unique?: string[][]
   indexes?: string[][]
 }
 
 export interface Collection<T extends object> {
   get(key: Partial<T>): Promise<T | undefined>
   find(query?: Query): Promise<T[]>
-  /** Inserts or replaces by key. */
+  aggregate(query: Aggregation): Promise<Record<string, Value>[]>
+  /** Inserts or replaces by key; throws when another record has the same unique field set. */
   put(record: T): Promise<void>
+  /** False, and nothing changes, when the key or a unique field set already exists. */
+  insert(record: T): Promise<boolean>
+  /** Changes the matching records; returns how many matched. Conditional writes use `where`. A key field throws. */
+  update(where: Where, patch: Partial<T>): Promise<number>
+  /** Adds to numeric fields of the matching records, atomically (null counts as 0); returns how many matched. */
+  increment(where: Where, fields: Partial<Record<keyof T, number>>): Promise<number>
+  delete(where: Where): Promise<number>
 }
 
 export interface RecordStore {
   collection<T extends object>(name: string, schema: CollectionSchema): Promise<Collection<T>>
+  /**
+   * All writes inside commit together or not at all. Transactions are serializable: two concurrent read-then-write
+   * transactions never lose an update. Inside `work` use only the store it is given.
+   */
+  transaction<R>(work: (store: RecordStore) => Promise<R>): Promise<R>
   /** Every later call throws. */
   close(): Promise<void>
 }
