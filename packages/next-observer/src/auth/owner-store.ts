@@ -218,8 +218,8 @@ export class OwnerAuthStore {
 
   mcpKeys() { return new McpKeys(this.data, this.now) }
 
-  /** The connections go to `records`; the n8n executions stay in this file for now. */
-  n8nSettings(records: RecordStore) { return new N8nSettings(records, this.db) }
+  /** All n8n data lives in `records`. */
+  n8nSettings(records: RecordStore) { return new N8nSettings(records) }
 
   mqttSettings() { return new MqttSettings(this.db) }
 

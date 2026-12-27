@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import type { N8nConnection, N8nProbe, N8nStoredConnection, N8nTarget, N8nWorkflow } from './n8n-types.js'
 import { readN8n } from './n8n-http.js'
@@ -55,18 +54,18 @@ function instanceUrl(input: string): string {
 }
 
 /**
- * A Context of the `RecordStore` Strategy: the n8n connections and their selected workflows. The executions, failure
- * events and sync progress stay in the SQLite `db` until they move to the `RecordStore` too.
+ * A Context of the `RecordStore` Strategy: the n8n connections and their selected workflows. The imported runs, the
+ * failure events and the sync progress are in the same store, through `N8nSync` and `N8nFlowReport`.
  */
 export class N8nSettings {
   private readonly sync: N8nSync
   readonly flows: N8nFlowReport
   private opened?: Promise<Collections>
 
-  constructor(private store: RecordStore, db: DatabaseSync, private readonly request: typeof fetch = fetch) {
+  constructor(private store: RecordStore, private readonly request: typeof fetch = fetch) {
     const connections = (project?: string, through?: RecordStore) => this.connections(project, through)
-    this.sync = new N8nSync(db, store, connections, request)
-    this.flows = new N8nFlowReport(db, store, connections, Date.now, request)
+    this.sync = new N8nSync(store, connections, request)
+    this.flows = new N8nFlowReport(store, connections, Date.now, request)
   }
 
   setStrategy(store: RecordStore): void {

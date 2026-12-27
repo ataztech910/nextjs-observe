@@ -1,5 +1,4 @@
-import { DatabaseSync } from 'node:sqlite'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { flowFilters, N8nFlowReport } from '../src/settings/n8n-flow-report.js'
 import { executionCollection } from '../src/settings/n8n-sync.js'
 import { MemoryRecordStore } from './contract/memory-record-store.js'
@@ -9,11 +8,8 @@ const day = 86_400_000
 const first = '00000000-0000-4000-8000-000000000001'
 const second = '00000000-0000-4000-8000-000000000002'
 const url = 'https://workflows.example.test/n8n'
-const dbs: DatabaseSync[] = []
 
 async function fixture() {
-  const db = new DatabaseSync(':memory:')
-  dbs.push(db)
   const store = MemoryRecordStore.open()
   const executions = await executionCollection(store)
   const workflow = (id: string, name: string) => ({ id, name, active: true })
@@ -33,12 +29,8 @@ async function fixture() {
       completed: Number(completed), durationMs: completed && duration !== undefined ? duration : null,
     })
   }
-  return { report: new N8nFlowReport(db, store, loaded, () => now), add }
+  return { report: new N8nFlowReport(store, loaded, () => now), add }
 }
-
-afterEach(() => {
-  for (const db of dbs.splice(0)) db.close()
-})
 
 describe('Flows reports', () => {
   it('uses the same project, workflow, period and status scope for chart, totals and history', async () => {

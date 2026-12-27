@@ -1,12 +1,10 @@
-import { DatabaseSync } from 'node:sqlite'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { N8nFlowReport } from '../src/settings/n8n-flow-report.js'
 import { executionCollection } from '../src/settings/n8n-sync.js'
 import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 const source = '00000000-0000-4000-8000-000000000001'
 const url = 'https://workflows.example.test/n8n'
-const dbs: DatabaseSync[] = []
 
 const graph = {
   id: 'one',
@@ -21,8 +19,6 @@ const graph = {
 }
 
 async function fixture() {
-  const db = new DatabaseSync(':memory:')
-  dbs.push(db)
   const store = MemoryRecordStore.open()
   const executions = await executionCollection(store)
   const connection = { id: source, project: 'alpha', url, apiKey: 'private-key', checkedAt: 1, historyDays: 7 as const, workflows: [{ id: 'one', name: 'Orders', active: true }] }
@@ -33,12 +29,8 @@ async function fixture() {
     failed: Number(status === 'error'), completed: 1, durationMs: 100,
   })
   await add('42')
-  return { add, report: (fetch: typeof globalThis.fetch) => new N8nFlowReport(db, store, loaded, Date.now, fetch) }
+  return { add, report: (fetch: typeof globalThis.fetch) => new N8nFlowReport(store, loaded, Date.now, fetch) }
 }
-
-afterEach(() => {
-  for (const db of dbs.splice(0)) db.close()
-})
 
 describe('n8n workflow run details', () => {
   it('uses the historical snapshot and marks only the output referenced by the recorded attempt', async () => {
