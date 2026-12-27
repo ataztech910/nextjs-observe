@@ -35,6 +35,8 @@ export interface TelemetrySettingsView {
   busy: boolean
   canMigrate: boolean
   sqliteAvailable: boolean
+  /** Set when the environment chooses the telemetry database: the settings page cannot switch it then. */
+  fixedBy?: 'OBSERVE_STORAGE' | 'OBSERVE_TELEMETRY_STORAGE'
 }
 
 export type CatalogProvider = Extract<AiSettingsView['provider'], 'gemini' | 'anthropic' | 'openai'>

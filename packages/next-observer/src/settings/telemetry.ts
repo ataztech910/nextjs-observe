@@ -1,4 +1,3 @@
-import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import type { Env } from '../agents/model.js'
 import { MemoryMetricStorage } from '../collector/metric-storage.js'
@@ -7,6 +6,17 @@ import type { StorageAdapter } from '../collector/types.js'
 import type { TelemetrySettingsView } from './types.js'
 import { SettingsError } from './ai.js'
 import { storageChoice } from '../storage/client.js'
+import type { CollectionSchema, RecordStore } from '../storage/record-store.js'
+
+const savedSchema: CollectionSchema = { key: ['id'], fields: { id: 'integer', value: 'json' } }
+type Saved = { id: number; value: unknown }
+const saved = (store: RecordStore) => store.collection<Saved>('telemetry_settings', savedSchema)
+
+/** The variable that sets the telemetry database, if any: then the Client's configuration wins over the settings page. */
+function fixedBy(env: Env): TelemetrySettingsView['fixedBy'] {
+  if (env.OBSERVE_TELEMETRY_STORAGE?.trim()) return 'OBSERVE_TELEMETRY_STORAGE'
+  if (env.OBSERVE_STORAGE?.trim()) return 'OBSERVE_STORAGE'
+}
 
 const destination = z.discriminatedUnion('backend', [
   z.object({ backend: z.literal('sqlite') }).strict(),
@@ -48,15 +58,19 @@ export async function connectTelemetry(target: Destination, sqlitePath?: string,
   return { storage, metrics: new MemoryMetricStorage(), close: () => storage.close() }
 }
 
+/**
+ * A Context of the `RecordStore` Strategy for its saved choice, and the Context that replaces the telemetry Strategy
+ * while the observer runs (Settings → Database).
+ */
 export class TelemetrySettings {
-  static async open(db: DatabaseSync, env: Env, sqlitePath?: string, retentionDays?: number) {
-    db.exec('CREATE TABLE IF NOT EXISTS telemetry_settings (id INTEGER PRIMARY KEY CHECK(id = 1), value TEXT NOT NULL)')
-    const saved = db.prepare('SELECT value FROM telemetry_settings WHERE id = 1').get()
-    const active = saved ? destination.parse(JSON.parse(String(saved.value))) : telemetryFromEnv(env) ?? { backend: 'sqlite' }
+  static async open(store: RecordStore, env: Env, sqlitePath?: string, retentionDays?: number) {
+    const fixed = fixedBy(env)
+    const row = fixed ? undefined : await (await saved(store)).get({ id: 1 })
+    const active = row ? destination.parse(row.value) : telemetryFromEnv(env) ?? { backend: 'sqlite' }
     const connection = await connectTelemetry(active, sqlitePath, retentionDays).catch(() => {
       throw new SettingsError(503, 'Could not open the configured telemetry database. Check its address and credentials.')
     })
-    return new TelemetrySettings(db, active, Boolean(saved), connection, sqlitePath, retentionDays)
+    return new TelemetrySettings(store, active, Boolean(row), connection, sqlitePath, retentionDays, fixed)
   }
 
   private busy = false
@@ -65,16 +79,19 @@ export class TelemetrySettings {
   private readonly retired = new Set<Promise<void>>()
 
   private constructor(
-    private readonly db: DatabaseSync,
+    private store: RecordStore,
     private active: Destination,
     private configured: boolean,
     private connection: Connection,
     private readonly sqlitePath?: string,
     private readonly retentionDays?: number,
+    private readonly fixed?: TelemetrySettingsView['fixedBy'],
   ) {}
 
+  setStrategy(store: RecordStore): void { this.store = store }
+
   view(): TelemetrySettingsView {
-    return { active: this.active.backend, configured: this.configured, busy: this.busy, sqliteAvailable: Boolean(this.sqlitePath), canMigrate: Boolean(this.sqlitePath && this.active.backend === 'sqlite') }
+    return { active: this.active.backend, configured: this.configured, busy: this.busy, sqliteAvailable: Boolean(this.sqlitePath), canMigrate: Boolean(!this.fixed && this.sqlitePath && this.active.backend === 'sqlite'), ...(this.fixed ? { fixedBy: this.fixed } : {}) }
   }
 
   // Acquire on invocation, including for methods destructured by callers. In-flight reads complete on their old connection.
@@ -105,6 +122,7 @@ export class TelemetrySettings {
   readonly metrics = this.delegate<MetricStorageAdapter>('metrics', new Set(['insertMetrics']))
 
   async change(raw: unknown): Promise<TelemetrySettingsView> {
+    if (this.fixed) throw new SettingsError(409, `The telemetry database is set by ${this.fixed} in the server environment; change it there and restart Observer.`)
     if (this.busy || this.closed) throw new SettingsError(409, 'Another telemetry database update is in progress.')
     const result = request.safeParse(raw)
     if (!result.success) throw new SettingsError(400, 'Enter a destination database and migration mode.')
@@ -149,7 +167,7 @@ export class TelemetrySettings {
         }
       }
       if (this.closed) throw new SettingsError(503, 'Observer is shutting down.')
-      this.db.prepare('INSERT OR REPLACE INTO telemetry_settings (id, value) VALUES (1, ?)').run(JSON.stringify(target))
+      await (await saved(this.store)).put({ id: 1, value: target })
       const previous = this.connection
       this.active = target
       this.configured = true

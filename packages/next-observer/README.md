@@ -433,8 +433,10 @@ and apply a new key.
 
 Sign in as the instance owner and open **Settings → Database**. Switch between the local SQLite trace
 store and PostgreSQL (including a Supabase PostgreSQL connection). Observer initializes its
-telemetry tables in the destination and applies the switch while it is running. The selected connection
-takes precedence over the telemetry environment settings on restart. The UI never returns its credentials.
+telemetry tables in the destination and applies the switch while it is running. The UI never returns its
+credentials. The environment wins: when `OBSERVE_STORAGE` or `OBSERVE_TELEMETRY_STORAGE` is set, the screen only
+shows that choice; change it there and restart. Otherwise the selected connection is saved in the records database
+and used on restart by every instance that shares it.
 
 - **Connect and use the destination as is** starts writing to that database. Use an empty database or
   schema for a fresh start. Observer also reads existing data in a previously configured destination.
