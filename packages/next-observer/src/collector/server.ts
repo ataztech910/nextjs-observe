@@ -70,6 +70,7 @@ import type { InstallationRegistration } from '../registration/client.js'
 import { RegistrationError } from '../registration/protocol.js'
 import { flowFilters } from '../settings/n8n-flow-report.js'
 import type { N8nSettings } from '../settings/n8n.js'
+import type { MqttSettings } from '../settings/mqtt.js'
 import { SettingsError, type AiSettings } from '../settings/ai.js'
 import type { Env } from '../agents/model.js'
 import type { OwnerAuthStore } from '../auth/owner-store.js'
@@ -130,6 +131,8 @@ export interface CollectorOptions {
   aiSettings?: AiSettings
   /** n8n connections, sync and Flows; used only with `ownerAuth`. */
   n8n?: N8nSettings
+  /** MQTT broker connections and their heartbeats; used only with `ownerAuth`. */
+  mqtt?: MqttSettings
   alerts?: TelegramAlerts
   telemetry?: TelemetrySettings
   activateAi?: (env: Env) => Promise<() => void>
@@ -254,7 +257,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const ownerHost = options.host ?? '127.0.0.1'
   const registration = options.registration
   const n8n = ownerAuth ? options.n8n : undefined
-  const mqtt = ownerAuth?.mqttSettings()
+  const mqtt = ownerAuth ? options.mqtt : undefined
   const mcpKeys = ownerAuth?.mcpKeys()
   const alerts = ownerAuth ? options.alerts ?? ownerAuth.telegramAlerts() : undefined
   if (registration && !ownerAuth) throw new Error('Free registration requires owner authentication.')
@@ -756,6 +759,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
         const input = parseSemanticJson((await readBody(req, 8192)).toString('utf8'))
         const flowSources = await n8n?.flows.sources()
+        const brokers = await mqtt?.list()
         return send(res, 200, alerts.changeRules(input, rule => {
           if (!rule.enabled) return
           if (rule.condition.kind === 'external' && !options.apiKey) throw new AlertError(400, 'Set an Observer ingest key to use external rules.')
@@ -768,7 +772,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         }
         if (rule.condition.kind === 'heartbeat') {
           const { connectionId, filter } = rule.condition
-          const connection = mqtt?.list().find(item => item.id === connectionId)
+          const connection = brokers?.find(item => item.id === connectionId)
           if (!connection || (filter !== undefined && !Object.hasOwn(connection.heartbeats, filter))) {
             throw new AlertError(400, 'Choose a connected MQTT broker and a topic filter with a heartbeat.')
           }
@@ -826,7 +830,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       if (mqtt && (url.pathname === '/api/settings/mqtt' || url.pathname === '/api/settings/mqtt/test')) {
         res.setHeader('Cache-Control', 'no-store')
         const test = url.pathname.endsWith('/test')
-        if (!test && req.method === 'GET') return send(res, 200, mqtt.list())
+        if (!test && req.method === 'GET') return send(res, 200, await mqtt.list())
         if (req.method !== 'POST') throw new HttpError(405, 'method not allowed')
         if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
         const input = parseSemanticJson((await readBody(req, 64 * 1024)).toString('utf8'))
@@ -1205,8 +1209,8 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const stopN8n = n8n?.startSync(alerts ? failure => alerts.flowFailure(failure, alertOrigin()) : undefined)
   const stopMqtt = mqtt?.startSync()
   const heartbeatTimer = alerts && mqtt ? setInterval(() => {
-    try { alerts.heartbeatMisses(mqtt.missed(), alertOrigin()) }
-    catch { console.warn('[next-observer] could not check MQTT heartbeats') }
+    void mqtt.missed().then(misses => alerts.heartbeatMisses(misses, alertOrigin()))
+      .catch(() => console.warn('[next-observer] could not check MQTT heartbeats'))
   }, 15_000) : undefined
   heartbeatTimer?.unref()
   const detectorTimer = options.detector || options.checks?.anomalies ? setInterval(onAnomalies, options.detectorIntervalMs ?? 5000) : undefined

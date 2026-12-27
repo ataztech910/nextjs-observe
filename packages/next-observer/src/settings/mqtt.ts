@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { SettingsError } from './ai.js'
 import { MqttSubscriber, type MqttMiss } from './mqtt-subscriber.js'
 import { heartbeatIntervals, type MqttConnection, type MqttHeartbeats } from './mqtt-types.js'
+import type { Collection, CollectionSchema, RecordStore } from '../storage/record-store.js'
 
 /** MQTT topic filter: `+` fills a whole level, `#` only as the last level. */
 function validFilter(filter: string) {
@@ -25,7 +26,16 @@ const target = z.strictObject({
 })
 const configuration = target.extend({ project: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/) })
 
-type Stored = Omit<MqttConnection, 'topics' | 'heartbeats' | 'state' | 'messages' | 'waiting'> & { password: string; topics: string; heartbeats: string }
+type Stored = Omit<MqttConnection, 'heartbeats' | 'state' | 'messages' | 'waiting'> & { password: string; heartbeats: MqttHeartbeats }
+
+const connectionSchema: CollectionSchema = {
+  key: ['id'], unique: [['project', 'url', 'username']],
+  fields: {
+    id: 'text', project: 'text', url: 'text', username: 'text', password: 'text', topics: 'json', checkedAt: 'integer',
+    heartbeats: 'json',
+  },
+}
+const connections = (store: RecordStore) => store.collection<Stored>('mqtt_connections', connectionSchema)
 
 function brokerUrl(input: string): string {
   let url: URL
@@ -71,56 +81,67 @@ async function probe(url: string, username: string, password: string, topics: st
   }
 }
 
+/**
+ * A Context of the `RecordStore` Strategy for the broker connections; the last message per topic stays in the SQLite
+ * `db` of its `MqttSubscriber` until it moves to the `RecordStore` too.
+ */
 export class MqttSettings {
   private readonly subscriber: MqttSubscriber
   private syncing = false
+  private opened?: Promise<Collection<Stored>>
 
-  constructor(private readonly db: DatabaseSync, now: () => number = Date.now) {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS mqtt_connections (
-        id TEXT PRIMARY KEY, project TEXT NOT NULL, url TEXT NOT NULL, username TEXT NOT NULL, password TEXT NOT NULL,
-        topics TEXT NOT NULL, checkedAt INTEGER NOT NULL, heartbeats TEXT NOT NULL DEFAULT '{}', UNIQUE (project, url, username)
-      )
-    `)
-    if (!(db.prepare('PRAGMA table_info(mqtt_connections)').all() as { name: string }[]).some(column => column.name === 'heartbeats')) {
-      db.exec(`ALTER TABLE mqtt_connections ADD COLUMN heartbeats TEXT NOT NULL DEFAULT '{}'`)
-    }
+  constructor(private store: RecordStore, db: DatabaseSync, now: () => number = Date.now) {
     this.subscriber = new MqttSubscriber(db, now)
   }
 
-  /** Stays subscribed to every saved connection until the returned stop is called. */
-  startSync() {
-    this.syncing = true
-    for (const stored of this.db.prepare('SELECT * FROM mqtt_connections').all() as Stored[]) this.subscriber.connect({ ...stored, topics: JSON.parse(stored.topics) })
-    return async () => { this.syncing = false; await this.subscriber.stop() }
+  setStrategy(store: RecordStore): void {
+    this.store = store
+    this.opened = undefined
   }
 
-  private view({ password: _password, topics, heartbeats: rawHeartbeats, ...stored }: Stored): MqttConnection {
+  private open(): Promise<Collection<Stored>> {
+    const store = this.store
+    this.opened ??= connections(store).catch((error) => {
+      if (this.store === store) this.opened = undefined
+      throw error
+    })
+    return this.opened
+  }
+
+  /** Stays subscribed to every saved connection until the returned stop is called; they are loaded in the background. */
+  startSync() {
+    this.syncing = true
+    let stopped = false
+    const loaded = this.open().then(collection => collection.find()).then((saved) => {
+      if (!stopped) for (const stored of saved) this.subscriber.connect(stored)
+    }).catch(error => console.error('[next-observer mqtt]', error))
+    return async () => { stopped = true; this.syncing = false; await loaded; await this.subscriber.stop() }
+  }
+
+  private view({ password: _password, ...stored }: Stored): MqttConnection {
     const state = this.subscriber.state(stored.id)
-    const heartbeats = JSON.parse(rawHeartbeats) as MqttHeartbeats
     return {
-      ...stored, topics: JSON.parse(topics), heartbeats, ...(state ? { state } : {}),
-      messages: this.subscriber.topics(stored.id, heartbeats), waiting: this.subscriber.waiting(stored.id, heartbeats),
+      ...stored, ...(state ? { state } : {}),
+      messages: this.subscriber.topics(stored.id, stored.heartbeats), waiting: this.subscriber.waiting(stored.id, stored.heartbeats),
     }
   }
 
   /** Every topic of every connection whose heartbeat is missed now. */
-  missed(): (MqttMiss & { connectionId: string; project: string })[] {
-    return (this.db.prepare('SELECT id, project, heartbeats FROM mqtt_connections').all() as Pick<Stored, 'id' | 'project' | 'heartbeats'>[])
-      .flatMap(({ id, project, heartbeats }) => this.subscriber.missed(id, JSON.parse(heartbeats) as MqttHeartbeats)
-        .map(miss => ({ ...miss, connectionId: id, project })))
+  async missed(): Promise<(MqttMiss & { connectionId: string; project: string })[]> {
+    return (await (await this.open()).find()).flatMap(({ id, project, heartbeats }) => this.subscriber.missed(id, heartbeats)
+      .map(miss => ({ ...miss, connectionId: id, project })))
   }
 
-  list(project?: string): MqttConnection[] {
-    return (this.db.prepare('SELECT * FROM mqtt_connections WHERE (? IS NULL OR project = ?) ORDER BY project, url')
-      .all(project ?? null, project ?? null) as Stored[]).map(stored => this.view(stored))
+  async list(project?: string): Promise<MqttConnection[]> {
+    return (await (await this.open()).find({ where: project === undefined ? {} : { project }, orderBy: [['project', 'asc'], ['url', 'asc']] }))
+      .map(stored => this.view(stored))
   }
 
   /** The password left empty keeps the saved one, as long as broker and username stay the same. */
-  private resolve(input: z.infer<typeof target>) {
+  private async resolve(input: z.infer<typeof target>) {
     const url = brokerUrl(input.url)
     const username = input.username ?? ''
-    const previous = input.id ? this.db.prepare('SELECT * FROM mqtt_connections WHERE id = ?').get(input.id) as Stored | undefined : undefined
+    const previous = input.id ? await (await this.open()).get({ id: input.id }) : undefined
     if (input.id && !previous) throw new SettingsError(404, 'This MQTT connection no longer exists.')
     const same = previous?.url === url && previous.username === username
     const password = input.password || (same ? previous.password : '')
@@ -134,23 +155,31 @@ export class MqttSettings {
   async test(raw: unknown) {
     const input = target.safeParse(raw)
     if (!input.success) throw new SettingsError(400, 'Enter a valid broker URL and at least one valid topic filter.')
-    const { url, username, password, topics } = this.resolve(input.data)
+    const { url, username, password, topics } = await this.resolve(input.data)
     return { checkedAt: await probe(url, username, password, topics) }
   }
 
   async save(raw: unknown): Promise<MqttConnection> {
     const input = configuration.safeParse(raw)
     if (!input.success) throw new SettingsError(400, 'Enter a project ID, a valid broker URL and at least one valid topic filter.')
-    const { url, username, password, previous, topics, heartbeats } = this.resolve(input.data)
+    const { url, username, password, previous, topics, heartbeats } = await this.resolve(input.data)
     const { project } = input.data
     const checkedAt = await probe(url, username, password, topics)
-    const collision = this.db.prepare('SELECT id FROM mqtt_connections WHERE project = ? AND url = ? AND username = ?').get(project, url, username)
-    if (collision && collision.id !== previous?.id) throw new SettingsError(409, 'This broker and user are already connected to that project.')
-    const id = previous?.id ?? randomUUID()
-    const row = [project, url, username, password, JSON.stringify(topics), checkedAt, JSON.stringify(heartbeats)]
-    if (previous) this.db.prepare('UPDATE mqtt_connections SET project = ?, url = ?, username = ?, password = ?, topics = ?, checkedAt = ?, heartbeats = ? WHERE id = ?').run(...row, id)
-    else this.db.prepare('INSERT INTO mqtt_connections (project, url, username, password, topics, checkedAt, heartbeats, id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(...row, id)
-    if (this.syncing) this.subscriber.connect({ id, url, username, password, topics })
-    return this.view(this.db.prepare('SELECT * FROM mqtt_connections WHERE id = ?').get(id) as Stored)
+    const record: Stored = { id: previous?.id ?? randomUUID(), project, url, username, password, topics, checkedAt, heartbeats }
+    const taken = new SettingsError(409, 'This broker and user are already connected to that project.')
+    // A new connection relies on the unique (project, url, username): of two concurrent saves, one insert wins.
+    await this.store.transaction(async (store) => {
+      const collection = await connections(store)
+      if (!previous) {
+        if (!await collection.insert(record)) throw taken
+        return
+      }
+      const [collision] = await collection.find({ where: { project, url, username }, limit: 1 })
+      if (collision && collision.id !== previous.id) throw taken
+      const { id: _id, ...changes } = record
+      await collection.update({ id: previous.id }, changes)
+    })
+    if (this.syncing) this.subscriber.connect(record)
+    return this.view(record)
   }
 }

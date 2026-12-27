@@ -221,7 +221,8 @@ export class OwnerAuthStore {
   /** All n8n data lives in `records`. */
   n8nSettings(records: RecordStore) { return new N8nSettings(records) }
 
-  mqttSettings() { return new MqttSettings(this.db) }
+  /** The connections go to `records`; the last message per topic stays in this file for now. */
+  mqttSettings(records: RecordStore) { return new MqttSettings(records, this.db) }
 
   /** With `postgresUrl` the owner, its sessions and the installation live in PostgreSQL; the settings stay at `path`. */
   static async open(path: string, { postgresUrl, now = Date.now }: { postgresUrl?: string; now?: () => number } = {}): Promise<OwnerAuthStore> {
