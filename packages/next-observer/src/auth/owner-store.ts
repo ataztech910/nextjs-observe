@@ -17,9 +17,9 @@ const MAX_ATTEMPTS = 12
 const TOKEN = /^[A-Za-z0-9_-]{43}$/
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
 
-type OwnerRow = { email: string; salt: string; password_hash: string }
-type Installation = { id: string; activationKey: string | null }
-type NewSession = { tokenHash: string; expiresAt: number; now: number; replaceHash?: string }
+export type OwnerRow = { email: string; salt: string; password_hash: string }
+export type Installation = { id: string; activationKey: string | null }
+export type NewSession = { tokenHash: string; expiresAt: number; now: number; replaceHash?: string }
 
 /** Where the owner account, its sessions and the installation live. Async, so it can also be a network database. */
 export interface OwnerData {
@@ -34,6 +34,7 @@ export interface OwnerData {
   /** Sets a new password and ends every session. */
   resetPassword(salt: string, passwordHash: string): Promise<void>
   endSession(tokenHash: string): Promise<void>
+  close(): Promise<void>
 }
 
 class SqliteOwnerData implements OwnerData {
@@ -86,6 +87,9 @@ class SqliteOwnerData implements OwnerData {
   async endSession(tokenHash: string) {
     this.db.prepare('DELETE FROM owner_sessions WHERE token_hash = ?').run(tokenHash)
   }
+
+  /** The database is the store's own; OwnerAuthStore closes it. */
+  async close() {}
 
   private insertSession({ tokenHash, expiresAt, now, replaceHash }: NewSession) {
     if (replaceHash) this.db.prepare('DELETE FROM owner_sessions WHERE token_hash = ?').run(replaceHash)
@@ -155,7 +159,23 @@ export class OwnerAuthStore {
     return TelemetrySettings.open(this.db, env, traceDb, retentionDays)
   }
 
-  constructor(path: string, private readonly now: () => number = Date.now) {
+  /** With `postgresUrl` the owner, its sessions and the installation live in PostgreSQL; the settings stay at `path`. */
+  static async open(path: string, { postgresUrl, now = Date.now }: { postgresUrl?: string; now?: () => number } = {}): Promise<OwnerAuthStore> {
+    if (!postgresUrl) return new OwnerAuthStore(path, now)
+    const { PostgresOwnerData } = await import('./postgres-owner-data.js')
+    const data = await PostgresOwnerData.connect(postgresUrl)
+    let store: OwnerAuthStore | undefined
+    try {
+      store = new OwnerAuthStore(path, now, data)
+      if (!await data.owner()) store.bootstrap = randomBytes(32).toString('base64url')
+      return store
+    } catch (error) {
+      await (store ? store.close() : data.close())
+      throw error
+    }
+  }
+
+  constructor(path: string, private readonly now: () => number = Date.now, data?: OwnerData) {
     if (path !== ':memory:') {
       try { closeSync(openSync(path, 'wx', 0o600)) } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
@@ -180,9 +200,12 @@ export class OwnerAuthStore {
         );
       `)
       this.db.prepare('INSERT OR IGNORE INTO observer_installation (id, installation_id) VALUES (1, ?)').run(randomUUID())
-      const data = new SqliteOwnerData(this.db)
-      this.data = data
-      if (!data.ownerRow()) this.bootstrap = randomBytes(32).toString('base64url')
+      if (data) this.data = data
+      else {
+        const sqlite = new SqliteOwnerData(this.db)
+        this.data = sqlite
+        if (!sqlite.ownerRow()) this.bootstrap = randomBytes(32).toString('base64url')
+      }
     } catch (error) {
       this.db.close()
       throw error
@@ -197,7 +220,10 @@ export class OwnerAuthStore {
 
   get setupCode(): string | undefined { return this.bootstrap }
 
-  close(): void { this.db.close() }
+  close(): Promise<void> {
+    this.db.close()
+    return this.data.close()
+  }
 
   async status(token?: string): Promise<{ setupRequired: boolean; email?: string }> {
     const owner = await this.data.owner()
@@ -225,7 +251,11 @@ export class OwnerAuthStore {
   }
 
   async setup(code: unknown, emailInput: unknown, passwordInput: unknown, replace?: string): Promise<string> {
-    if (await this.data.owner()) throw new OwnerAuthError(409, 'The instance owner already exists.')
+    if (await this.data.owner()) {
+      // Another instance on a shared database may have created the owner since this one started.
+      this.bootstrap = undefined
+      throw new OwnerAuthError(409, 'The instance owner already exists.')
+    }
     const email = validEmail(emailInput)
     const password = validNewPassword(passwordInput)
     this.beginAttempt()
@@ -239,6 +269,7 @@ export class OwnerAuthStore {
       const key = await passwordHash(password, salt)
       const { token, session } = this.newSession(replace)
       if (!await this.data.createOwner({ email, salt, password_hash: key.toString('hex') }, session)) {
+        this.bootstrap = undefined
         throw new OwnerAuthError(409, 'The instance owner already exists.')
       }
       this.bootstrap = undefined

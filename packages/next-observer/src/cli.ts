@@ -369,7 +369,18 @@ async function boardModelFor(deps: CliDeps) {
   })
 }
 
+/** OBSERVE_OWNER_STORE=postgres keeps the owner in the OBSERVE_POSTGRES_URL database; sqlite (the default) in the auth file. */
+function ownerPostgresUrl(env: Env): string | undefined {
+  const store = env.OBSERVE_OWNER_STORE?.trim() || 'sqlite'
+  if (store === 'sqlite') return undefined
+  if (store !== 'postgres') throw new CliError('OBSERVE_OWNER_STORE must be sqlite or postgres.')
+  const url = env.OBSERVE_POSTGRES_URL?.trim()
+  if (!url) throw new CliError('OBSERVE_OWNER_STORE=postgres needs OBSERVE_POSTGRES_URL.')
+  return url
+}
+
 async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collector; chatLine: string; setupUrl?: string; stop: () => Promise<void> }> {
+  const ownerPostgres = ownerPostgresUrl(deps.env)
   if (args.authDb) {
     try { ownerTransport(args.host, args.publicUrl, args.apiKey) }
     catch (error) { throw new CliError((error as Error).message) }
@@ -397,7 +408,7 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
   try {
     if (args.authDb) {
       const { OwnerAuthStore } = await import('./auth/owner-store.js')
-      ownerAuth = new OwnerAuthStore(args.authDb)
+      ownerAuth = await OwnerAuthStore.open(args.authDb, { postgresUrl: ownerPostgres })
       const registrationUrl = issuerUrl ?? (args.command === 'start' ? DEFAULT_REGISTRATION_URL : undefined)
       if (registrationUrl) {
         const { InstallationRegistration } = await import('./registration/client.js')
@@ -413,8 +424,9 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
           const session = await ownerAuth.setup(code, ownerEmail, password.replace(/\r?\n$/, ''))
           await ownerAuth.signOut(session)
         } catch (error) {
-          if (error instanceof OwnerAuthError) throw new CliError(`Could not provision the first owner. ${error.message}`)
-          throw error
+          // 409: another instance on the same database created the owner a moment earlier.
+          if (!(error instanceof OwnerAuthError)) throw error
+          if (error.status !== 409) throw new CliError(`Could not provision the first owner. ${error.message}`)
         }
       }
     }
@@ -444,7 +456,7 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
     const label = backend === 'clickhouse' ? 'ClickHouse' : backend === 'postgres' ? 'PostgreSQL' : args.traceDb
     return await startWith(storage, args, deps, traces, boardStore, label, metricStorage, ownerAuth, registration, telemetry)
   } catch (error) {
-    ownerAuth?.close()
+    await ownerAuth?.close()
     await traces?.close()
     boardStore?.close()
     throw error
@@ -591,7 +603,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
         stopWatching()
         stopDemo?.()
         current.runner?.stop()
-        try { await collector.close() } finally { ownerAuth?.close(); semantic?.close(); await traces?.close(); boardStore?.close?.() }
+        try { await collector.close() } finally { await ownerAuth?.close(); semantic?.close(); await traces?.close(); boardStore?.close?.() }
       },
     }
   } catch (error) {
@@ -732,19 +744,24 @@ export async function run(argv: string[], deps: CliDeps): Promise<number> {
     if (argv[0] === 'owner') {
       if (argv[1] !== 'reset-password') throw new CliError('expected owner reset-password')
       const { values } = parseArgs({ args: argv.slice(2), options: { 'auth-db': { type: 'string' } } })
-      const authDb = values['auth-db'] ?? deps.env.OBSERVE_AUTH_DB
-      if (!authDb) throw new CliError('Set OBSERVE_AUTH_DB or pass --auth-db for the existing owner database.')
-      const path = resolve(deps.cwd, authDb)
-      if (!existsSync(path)) throw new CliError('The specified owner database does not exist.')
+      const postgresUrl = ownerPostgresUrl(deps.env)
+      // With the owner in PostgreSQL no local file is needed: the settings it would hold are not touched here.
+      let path = ':memory:'
+      if (!postgresUrl) {
+        const authDb = values['auth-db'] ?? deps.env.OBSERVE_AUTH_DB
+        if (!authDb) throw new CliError('Set OBSERVE_AUTH_DB or pass --auth-db for the existing owner database.')
+        path = resolve(deps.cwd, authDb)
+        if (!existsSync(path)) throw new CliError('The specified owner database does not exist.')
+      }
       if (!deps.readOwnerPassword) throw new CliError('Pipe the new password to this command.')
       const { OwnerAuthStore } = await import('./auth/owner-store.js')
-      const owner = new OwnerAuthStore(path)
+      const owner = await OwnerAuthStore.open(path, { postgresUrl })
       try {
         await owner.resetPassword(await deps.readOwnerPassword())
       } catch (error) {
         throw new CliError((error as Error).message)
       } finally {
-        owner.close()
+        await owner.close()
       }
       deps.log('Owner password updated. Existing sessions were revoked.')
       return 0
