@@ -64,14 +64,15 @@ export class N8nSettings {
   private opened?: Promise<Collections>
 
   constructor(private store: RecordStore, db: DatabaseSync, private readonly request: typeof fetch = fetch) {
-    const connections = (project?: string) => this.connections(project)
-    this.sync = new N8nSync(db, connections, request)
+    const connections = (project?: string, through?: RecordStore) => this.connections(project, through)
+    this.sync = new N8nSync(db, store, connections, request)
     this.flows = new N8nFlowReport(db, connections, Date.now, request)
   }
 
   setStrategy(store: RecordStore): void {
     this.store = store
     this.opened = undefined
+    this.sync.setStrategy(store)
   }
 
   private open(): Promise<Collections> {
@@ -86,8 +87,8 @@ export class N8nSettings {
   startSync(onFailure?: (event: N8nFailure) => Promise<void>) { return this.sync.start(onFailure) }
 
   /** The saved connections with their selected workflows, ordered by project and URL. Sync and Flows read them here. */
-  async connections(project?: string): Promise<N8nStoredConnection[]> {
-    const [connections, workflows] = await this.open()
+  async connections(project?: string, store?: RecordStore): Promise<N8nStoredConnection[]> {
+    const [connections, workflows] = store ? await collections(store) : await this.open()
     const rows = await connections.find({ where: project === undefined ? {} : { project }, orderBy: [['project', 'asc'], ['url', 'asc']] })
     const selected = rows.length
       ? await workflows.find({ where: { connectionId: { in: rows.map(row => row.id) } }, orderBy: [['position', 'asc']] })
@@ -99,7 +100,7 @@ export class N8nSettings {
   }
 
   async list(project?: string): Promise<N8nConnection[]> {
-    return (await this.connections(project)).map(({ apiKey, ...connection }) => ({ ...connection, sync: this.sync.status({ ...connection, apiKey }) }))
+    return Promise.all((await this.connections(project)).map(async ({ apiKey, ...connection }) => ({ ...connection, sync: await this.sync.status({ ...connection, apiKey }) })))
   }
 
   private async resolve(input: N8nTarget) {
@@ -176,6 +177,6 @@ export class N8nSettings {
       }
     })
     const connection = { id, project, url, checkedAt, historyDays, workflows: matching }
-    return { ...connection, sync: this.sync.status({ ...connection, apiKey: key }) }
+    return { ...connection, sync: await this.sync.status({ ...connection, apiKey: key }) }
   }
 }

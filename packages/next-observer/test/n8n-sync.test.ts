@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { N8nSettings } from '../src/settings/n8n.js'
-import { N8nSync } from '../src/settings/n8n-sync.js'
+import { N8nSync, syncProgressSchema } from '../src/settings/n8n-sync.js'
 import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 const day = 86_400_000
@@ -27,14 +27,16 @@ async function fixture() {
   })
   const db = new DatabaseSync(':memory:')
   dbs.push(db)
-  const settings = new N8nSettings(MemoryRecordStore.open(), db, request)
-  const sync = () => new N8nSync(db, project => settings.connections(project), request, () => now)
+  const store = MemoryRecordStore.open()
+  const settings = new N8nSettings(store, db, request)
+  const sync = () => new N8nSync(db, store, (project, through) => settings.connections(project, through), request, () => now)
+  const progress = () => store.collection<Record<string, unknown>>('n8n_sync_progress', syncProgressSchema)
   const connect = (url = 'https://workflows.example.test', historyDays: 1 | 7 | 30 = 1) =>
     settings.save({ url, project: 'demo', key: 'secret-key', workflowIds: ['one'], historyDays })
   const connection = await connect()
   return {
     db, settings, request, connection, connect,
-    sync,
+    sync, progress,
     status: async (id = connection.id, worker = sync()) => worker.status((await settings.connections()).find(item => item.id === id)!),
     route: (handler: typeof fetch) => { executions = handler },
     advance: (ms: number) => { now += ms },
@@ -64,8 +66,8 @@ describe('n8n execution synchronization', () => {
     await f.sync().runOnce()
     await f.sync().runOnce()
     expect(f.db.prepare('SELECT id FROM n8n_executions ORDER BY id').all()).toEqual([{ id: '2' }, { id: '3' }])
-    expect(f.db.prepare('SELECT cursor, scanStartedAt, checkpointAt FROM n8n_sync_progress').get())
-      .toMatchObject({ cursor: null, scanStartedAt: null, checkpointAt: start + 30_001 })
+    expect(await (await f.progress()).find())
+      .toMatchObject([{ cursor: null, scanStartedAt: null, checkpointAt: start + 30_001 }])
   })
 
   it('preserves the import window if an existing connection is saved without a new period', async () => {
@@ -128,8 +130,8 @@ describe('n8n execution synchronization', () => {
     await f.sync().runOnce()
     f.route(async () => Response.json({ error: 'private upstream body' }, { status: 429 }))
     await f.sync().runOnce()
-    expect(f.db.prepare('SELECT cursor, lastSyncedAt FROM n8n_sync_progress').get())
-      .toMatchObject({ cursor: 'keep-this', lastSyncedAt: null })
+    expect(await (await f.progress()).find())
+      .toMatchObject([{ cursor: 'keep-this', lastSyncedAt: null }])
     expect((await f.status()).error).toMatch(/rate limiting/)
     f.advance(60_001)
     f.route(async input => {
@@ -151,6 +153,21 @@ describe('n8n execution synchronization', () => {
     })
     await f.sync().runOnce()
     expect(moved).toBeDefined()
+    expect(f.db.prepare('SELECT count(*) AS n FROM n8n_executions').get()).toEqual({ n: 0 })
+  })
+
+  it('drops a page when another worker advanced the progress while it was fetched', async () => {
+    const f = await fixture()
+    const advanced = {
+      connectionId: f.connection.id, url: f.connection.url, workflowId: 'one', historyDays: 1, cursor: null, cutoff: null,
+      lastSyncedAt: start, scanStartedAt: null, checkpointAt: start, dueAt: start + 30_000, error: null,
+    }
+    f.route(async () => {
+      await (await f.progress()).put(advanced)
+      return Response.json({ data: [run('1', 0)], nextCursor: null })
+    })
+    await f.sync().runOnce()
+    expect(await (await f.progress()).find()).toEqual([advanced])
     expect(f.db.prepare('SELECT count(*) AS n FROM n8n_executions').get()).toEqual({ n: 0 })
   })
 
