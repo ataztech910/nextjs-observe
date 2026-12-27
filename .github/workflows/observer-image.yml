@@ -1,0 +1,114 @@
+name: observer-image
+
+# Publishes ghcr.io/ataztech910/next-observer from deploy/observer for the current npm version of next-observer.
+# npm is published by hand, so instead of waiting for a release the workflow asks npm every hour and builds a version
+# that has no image yet. A push that changes deploy/observer, or a manual run, rebuilds. Pull requests only build and
+# smoke-test the image; nothing is pushed.
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths: ['deploy/observer/**', '.github/workflows/observer-image.yml']
+  pull_request:
+    paths: ['deploy/observer/**', '.github/workflows/observer-image.yml']
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: observer-image-${{ github.ref }}
+
+env:
+  IMAGE: ghcr.io/ataztech910/next-observer
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Version on npm
+        id: version
+        run: |
+          version=$(npm view next-observer version)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "minor=${version%.*}" >> "$GITHUB_OUTPUT"
+          echo "next-observer $version on npm"
+
+      - uses: docker/login-action@v4
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Already published?
+        id: check
+        run: |
+          if [ "${{ github.event_name }}" = schedule ] && docker manifest inspect "$IMAGE:${{ steps.version.outputs.version }}" > /dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "$IMAGE:${{ steps.version.outputs.version }} is already published"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: docker/setup-qemu-action@v4
+        if: steps.check.outputs.skip != 'true'
+      - uses: docker/setup-buildx-action@v4
+        if: steps.check.outputs.skip != 'true'
+
+      - name: Build for the smoke test
+        if: steps.check.outputs.skip != 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: deploy/observer
+          platforms: linux/amd64
+          load: true
+          tags: observer:smoke
+          build-args: NEXT_OBSERVER_VERSION=${{ steps.version.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # The same start a platform does: its PORT, a public HTTPS origin, the ingest key and a provisioned owner.
+      - name: Smoke test
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          key=$(openssl rand -hex 16); password="$(openssl rand -hex 12)Aa1"
+          echo "::add-mask::$key"; echo "::add-mask::$password"
+          docker run -d --name smoke -p 127.0.0.1:4318:10000 -e PORT=10000 -e OBSERVE_PUBLIC_URL=https://observer.test \
+            -e OBSERVE_API_KEY="$key" -e OBSERVE_OWNER_EMAIL=owner@example.com -e OBSERVE_OWNER_PASSWORD="$password" observer:smoke
+          for _ in $(seq 1 60); do curl -sf http://127.0.0.1:4318/health > /dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:4318/health > /dev/null || { docker logs smoke; exit 1; }
+          now=$(date +%s%N)
+          trace=$(printf '{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"smoke"}}]},"scopeSpans":[{"spans":[{"traceId":"%s","spanId":"%s","name":"GET /smoke","kind":2,"startTimeUnixNano":"%s","endTimeUnixNano":"%s","status":{}}]}]}]}' \
+            "$(openssl rand -hex 16)" "$(openssl rand -hex 8)" "$now" "$((now + 1000000))")
+          post() { curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' "$@" --data "$trace" http://127.0.0.1:4318/v1/traces; }
+          test "$(post -H "x-api-key: $key")" = 200 || { echo "trace with the key was not accepted"; docker logs smoke; exit 1; }
+          test "$(post)" = 401 || { echo "trace without the key was not refused"; exit 1; }
+          test "$(curl -s http://127.0.0.1:4318/health | jq .spans)" -ge 1 || { echo "trace not stored"; exit 1; }
+          test "$(docker exec smoke awk '/^Uid/{print $2}' /proc/1/status)" = 1000 || { echo "observer does not run as node"; exit 1; }
+          docker rm -f smoke > /dev/null
+          echo "smoke test passed"
+
+      - name: Push amd64 and arm64
+        if: steps.check.outputs.skip != 'true' && github.event_name != 'pull_request'
+        uses: docker/build-push-action@v7
+        with:
+          context: deploy/observer
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: NEXT_OBSERVER_VERSION=${{ steps.version.outputs.version }}
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
+            ${{ env.IMAGE }}:${{ steps.version.outputs.minor }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.description=next-observer, the observer for next-observe: traces, errors and AI agents for Next.js
+            org.opencontainers.image.licenses=MIT
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

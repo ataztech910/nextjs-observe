@@ -284,17 +284,20 @@ recording its feedback. The ingest key stays on the app's server.
 
 ### With Docker
 
-[`deploy/observer`](https://github.com/ataztech910/nextjs-observe/tree/master/deploy/observer) builds an image with the newest 0.3.x from npm. It listens on the platform's
-`PORT` (Render, Railway) or on 4318, takes the public origin from `RENDER_EXTERNAL_URL` or `RAILWAY_PUBLIC_DOMAIN`
-unless `OBSERVE_PUBLIC_URL` is set, and runs as the unprivileged `node` user.
+The image `ghcr.io/ataztech910/next-observer` (amd64 and arm64) is published for every npm release, tagged with the
+version, `0.3` and `latest`. It is built from
+[`deploy/observer`](https://github.com/ataztech910/nextjs-observe/tree/master/deploy/observer). It listens on the
+platform's `PORT` (Render, Railway) or on 4318, takes the public origin from `RENDER_EXTERNAL_URL` or
+`RAILWAY_PUBLIC_DOMAIN` unless `OBSERVE_PUBLIC_URL` is set, and runs as the unprivileged `node` user.
 
 ```bash
-docker build -t next-observer deploy/observer
 docker run -p 4318:4318 -v observer-data:/data \
   -e OBSERVE_PUBLIC_URL=https://observer.example.com -e OBSERVE_API_KEY=replace-with-ingest-key \
   -e OBSERVE_OWNER_EMAIL=you@example.com -e OBSERVE_OWNER_PASSWORD=replace-with-initial-password \
-  next-observer
+  ghcr.io/ataztech910/next-observer
 ```
+
+To build it yourself from a clone: `docker build -t next-observer deploy/observer`.
 
 `OBSERVE_OWNER_PASSWORD` creates the owner on the first start, so nobody else can claim the public address. The image
 writes it to a 0600 file for `OBSERVE_OWNER_PASSWORD_FILE` and removes the variable from the observer's environment.
