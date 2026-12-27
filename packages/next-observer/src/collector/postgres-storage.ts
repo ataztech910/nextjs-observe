@@ -65,8 +65,8 @@ export class PostgresStorage implements StorageAdapter {
 
   static async connect({ url, retentionDays = 14, migration = false }: PostgresStorageOptions): Promise<PostgresStorage> {
     let endpoint: URL
-    try { endpoint = new URL(url) } catch { throw new Error('OBSERVE_POSTGRES_URL must be a PostgreSQL connection URL.') }
-    if (!['postgres:', 'postgresql:'].includes(endpoint.protocol)) throw new Error('OBSERVE_POSTGRES_URL must be a PostgreSQL connection URL.')
+    try { endpoint = new URL(url) } catch { throw new Error('The PostgreSQL URL must be a PostgreSQL connection URL.') }
+    if (!['postgres:', 'postgresql:'].includes(endpoint.protocol)) throw new Error('The PostgreSQL URL must be a PostgreSQL connection URL.')
     if (!Number.isSafeInteger(retentionDays) || retentionDays < 1) throw new Error('PostgreSQL trace retention must be a positive whole number of days.')
     const pool = new Pool({ connectionString: endpoint.toString(), max: 8, connectionTimeoutMillis: 10_000, statement_timeout: 60_000 })
     pool.on('error', () => console.warn('[next-observer] PostgreSQL closed an idle connection.'))

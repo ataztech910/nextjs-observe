@@ -6,6 +6,7 @@ import type { MetricStorageAdapter } from '../collector/metric-types.js'
 import type { StorageAdapter } from '../collector/types.js'
 import type { TelemetrySettingsView } from './types.js'
 import { SettingsError } from './ai.js'
+import { storageChoice } from '../storage/client.js'
 
 const destination = z.discriminatedUnion('backend', [
   z.object({ backend: z.literal('sqlite') }).strict(),
@@ -24,12 +25,10 @@ type Connection = {
   close(): void | Promise<void>
 }
 
+/** The telemetry database the Client chose (OBSERVE_TELEMETRY_STORAGE or OBSERVE_STORAGE); undefined for SQLite. */
 export function telemetryFromEnv(env: Env): Destination | undefined {
-  const ch = env.OBSERVE_CLICKHOUSE_URL?.trim()
-  const pg = env.OBSERVE_POSTGRES_URL?.trim()
-  if (pg && ch) throw new Error('Choose one telemetry backend: OBSERVE_CLICKHOUSE_URL or OBSERVE_POSTGRES_URL.')
-  if (pg) return { backend: 'postgres', url: pg }
-  if (ch) return { backend: 'clickhouse', url: ch, database: env.OBSERVE_CLICKHOUSE_DATABASE, username: env.OBSERVE_CLICKHOUSE_USER, password: env.OBSERVE_CLICKHOUSE_PASSWORD }
+  const chosen = storageChoice(env).telemetry
+  if (chosen.storage !== 'sqlite') return { backend: chosen.storage, url: chosen.url }
 }
 
 export async function connectTelemetry(target: Destination, sqlitePath?: string, retentionDays?: number, migration = false): Promise<Connection> {

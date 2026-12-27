@@ -191,11 +191,12 @@ describe('standalone owner setup', () => {
     expect(h.logs.join('')).not.toContain('short-test')
   })
 
-  it('explains an owner store setting it cannot use', async () => {
+  it('stops on a storage choice without a Concrete Strategy, naming the variable', async () => {
     const home = mkdtempSync(join(tmpdir(), 'nxo-owner-store-'))
     for (const [env, message] of [
-      [{ OBSERVE_OWNER_STORE: 'postgres' }, 'OBSERVE_OWNER_STORE=postgres needs OBSERVE_POSTGRES_URL.'],
-      [{ OBSERVE_OWNER_STORE: 'redis', OBSERVE_POSTGRES_URL: 'postgres://db.example.test/observer' }, 'OBSERVE_OWNER_STORE must be sqlite or postgres.'],
+      [{ OBSERVE_STORAGE: 'postgres' }, 'OBSERVE_STORAGE=postgres needs OBSERVE_AUTH_DATABASE_URL or OBSERVE_DATABASE_URL.'],
+      [{ OBSERVE_AUTH_STORAGE: 'clickhouse', OBSERVE_AUTH_DATABASE_URL: 'https://ch.example.test' }, 'OBSERVE_AUTH_STORAGE must be sqlite or postgres. ClickHouse keeps telemetry only.'],
+      [{ OBSERVE_RECORDS_STORAGE: 'redis' }, 'OBSERVE_RECORDS_STORAGE must be sqlite or postgres.'],
     ] as const) {
       const h = harness(env)
       expect(await run(['collector', '--port', '0', '--auth-db', join(home, 'owner.sqlite')], h.deps)).toBe(1)
@@ -204,6 +205,17 @@ describe('standalone owner setup', () => {
       expect(await run(['owner', 'reset-password'], reset.deps)).toBe(1)
       expect(reset.logs.join('')).toContain(message)
     }
+  })
+
+  it('migrates traces only to an external telemetry database chosen by the Client', async () => {
+    for (const env of [{}, { OBSERVE_STORAGE: 'postgres', OBSERVE_DATABASE_URL: 'postgres://db.example.test/observer', OBSERVE_TELEMETRY_STORAGE: 'sqlite' }]) {
+      const h = harness(env)
+      expect(await run(['migrate-traces', '--from', 'traces.sqlite'], h.deps)).toBe(1)
+      expect(h.logs.join('')).toContain('migrate-traces requires --from and OBSERVE_TELEMETRY_STORAGE (or OBSERVE_STORAGE) set to postgres or clickhouse.')
+    }
+    const h = harness({ OBSERVE_POSTGRES_URL: 'postgres://db.example.test/observer' })
+    expect(await run(['migrate-traces', '--from', 'traces.sqlite'], h.deps)).toBe(1)
+    expect(h.logs.join('')).toContain('migrate-traces requires --from')
   })
 
   it('provisions a public owner with a mounted password file before serving requests', async () => {

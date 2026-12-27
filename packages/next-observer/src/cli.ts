@@ -22,6 +22,7 @@ import type { InstallationRegistration } from './registration/client.js'
 import { DEFAULT_REGISTRATION_PUBLIC_KEY, DEFAULT_REGISTRATION_URL } from './registration/default-issuer.js'
 import type { TelemetrySettings } from './settings/telemetry.js'
 import type { OwnerAuthStore } from './auth/owner-store.js'
+import { storageChoice, type StorageChoice } from './storage/client.js'
 import { InvestigationBudget, parseBudget } from './collector/budget.js'
 
 // Type-only: the agents module (and @google/adk behind it) is loaded lazily, so `next-observer --help` stays instant.
@@ -369,18 +370,14 @@ async function boardModelFor(deps: CliDeps) {
   })
 }
 
-/** OBSERVE_OWNER_STORE=postgres keeps the owner in the OBSERVE_POSTGRES_URL database; sqlite (the default) in the auth file. */
-function ownerPostgresUrl(env: Env): string | undefined {
-  const store = env.OBSERVE_OWNER_STORE?.trim() || 'sqlite'
-  if (store === 'sqlite') return undefined
-  if (store !== 'postgres') throw new CliError('OBSERVE_OWNER_STORE must be sqlite or postgres.')
-  const url = env.OBSERVE_POSTGRES_URL?.trim()
-  if (!url) throw new CliError('OBSERVE_OWNER_STORE=postgres needs OBSERVE_POSTGRES_URL.')
-  return url
+/** The Client's choice of database for each Strategy: OBSERVE_STORAGE, or OBSERVE_<AUTH|RECORDS|TELEMETRY>_STORAGE. */
+function chooseStorage(env: Env): StorageChoice {
+  try { return storageChoice(env) } catch (error) { throw new CliError((error as Error).message) }
 }
 
 async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collector; chatLine: string; setupUrl?: string; stop: () => Promise<void> }> {
-  const ownerPostgres = ownerPostgresUrl(deps.env)
+  const chosen = chooseStorage(deps.env)
+  const ownerPostgres = chosen.auth.storage === 'postgres' ? chosen.auth.url : undefined
   if (args.authDb) {
     try { ownerTransport(args.host, args.publicUrl, args.apiKey) }
     catch (error) { throw new CliError((error as Error).message) }
@@ -431,20 +428,20 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
       }
     }
     let storage: StorageAdapter = new MemoryStorage()
-    const { clickhouseUrl, postgresUrl } = externalStorageUrls(deps.env)
-    if (ownerAuth && (clickhouseUrl || postgresUrl || args.traceDb)) {
+    const telemetryDb = chosen.telemetry
+    if (ownerAuth && (telemetryDb.storage !== 'sqlite' || args.traceDb)) {
       telemetry = await ownerAuth.telemetrySettings(deps.env, args.traceDb, args.traceRetentionDays)
       storage = telemetry.storage
       metricStorage = telemetry.metrics
       traces = telemetry
-    } else if (clickhouseUrl) {
+    } else if (telemetryDb.storage === 'clickhouse') {
       const { ClickHouseStorage } = await import('./collector/clickhouse-storage.js')
-      const external = await ClickHouseStorage.connect(clickHouseOptions(deps.env, clickhouseUrl, args.traceRetentionDays))
+      const external = await ClickHouseStorage.connect({ url: telemetryDb.url, retentionDays: args.traceRetentionDays })
       storage = traces = external
       metricStorage = external.metrics
-    } else if (postgresUrl) {
+    } else if (telemetryDb.storage === 'postgres') {
       const { PostgresStorage } = await import('./collector/postgres-storage.js')
-      const external = await PostgresStorage.connect({ url: postgresUrl, retentionDays: args.traceRetentionDays })
+      const external = await PostgresStorage.connect({ url: telemetryDb.url, retentionDays: args.traceRetentionDays })
       storage = traces = external
       metricStorage = external.metrics
     } else if (args.traceDb) {
@@ -452,7 +449,7 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
       const local = new SqliteStorage(args.traceDb, { retentionDays: args.traceRetentionDays })
       storage = traces = local
     }
-    const backend = telemetry?.view().active ?? (clickhouseUrl ? 'clickhouse' : postgresUrl ? 'postgres' : 'sqlite')
+    const backend = telemetry?.view().active ?? telemetryDb.storage
     const label = backend === 'clickhouse' ? 'ClickHouse' : backend === 'postgres' ? 'PostgreSQL' : args.traceDb
     return await startWith(storage, args, deps, traces, boardStore, label, metricStorage, ownerAuth, registration, telemetry)
   } catch (error) {
@@ -722,18 +719,6 @@ async function runInit(args: CliArgs, deps: CliDeps): Promise<number> {
   return 0
 }
 
-function externalStorageUrls(env: Env) {
-  const clickhouseUrl = env.OBSERVE_CLICKHOUSE_URL?.trim()
-  const postgresUrl = env.OBSERVE_POSTGRES_URL?.trim()
-  if (clickhouseUrl && postgresUrl) throw new CliError('Choose one telemetry backend: OBSERVE_CLICKHOUSE_URL or OBSERVE_POSTGRES_URL.')
-  return { clickhouseUrl, postgresUrl }
-}
-
-function clickHouseOptions(env: Env, url: string, retentionDays?: number) {
-  return { url, database: env.OBSERVE_CLICKHOUSE_DATABASE, username: env.OBSERVE_CLICKHOUSE_USER,
-    password: env.OBSERVE_CLICKHOUSE_PASSWORD, retentionDays }
-}
-
 export async function run(argv: string[], deps: CliDeps): Promise<number> {
   try {
     if (argv[0] === 'registration-server') {
@@ -744,7 +729,8 @@ export async function run(argv: string[], deps: CliDeps): Promise<number> {
     if (argv[0] === 'owner') {
       if (argv[1] !== 'reset-password') throw new CliError('expected owner reset-password')
       const { values } = parseArgs({ args: argv.slice(2), options: { 'auth-db': { type: 'string' } } })
-      const postgresUrl = ownerPostgresUrl(deps.env)
+      const auth = chooseStorage(deps.env).auth
+      const postgresUrl = auth.storage === 'postgres' ? auth.url : undefined
       // With the owner in PostgreSQL no local file is needed: the settings it would hold are not touched here.
       let path = ':memory:'
       if (!postgresUrl) {
@@ -768,18 +754,20 @@ export async function run(argv: string[], deps: CliDeps): Promise<number> {
     }
     if (argv[0] === 'migrate-traces') {
       const { values } = parseArgs({ args: argv.slice(1), options: { from: { type: 'string' } } })
-      const { clickhouseUrl, postgresUrl } = externalStorageUrls(deps.env)
-      if (!values.from || (!clickhouseUrl && !postgresUrl)) throw new CliError('migrate-traces requires --from and an external telemetry URL')
+      const telemetry = chooseStorage(deps.env).telemetry
+      if (!values.from || telemetry.storage === 'sqlite') {
+        throw new CliError('migrate-traces requires --from and OBSERVE_TELEMETRY_STORAGE (or OBSERVE_STORAGE) set to postgres or clickhouse.')
+      }
       const retention = deps.env.OBSERVE_TRACE_RETENTION_DAYS
       const retentionDays = retention === undefined ? undefined : Number(retention)
       const { migrateSqliteTracesTo } = await import('./collector/migrate-traces.js')
       const counts = await migrateSqliteTracesTo(resolve(deps.cwd, values.from), retentionDays, async () => {
-        if (clickhouseUrl) {
+        if (telemetry.storage === 'clickhouse') {
           const { ClickHouseStorage } = await import('./collector/clickhouse-storage.js')
-          return ClickHouseStorage.connect(clickHouseOptions(deps.env, clickhouseUrl, retentionDays))
+          return ClickHouseStorage.connect({ url: telemetry.url, retentionDays })
         }
         const { PostgresStorage } = await import('./collector/postgres-storage.js')
-        return PostgresStorage.connect({ url: postgresUrl!, retentionDays, migration: true })
+        return PostgresStorage.connect({ url: telemetry.url, retentionDays, migration: true })
       })
       deps.log(`Read ${counts.read} spans, copied ${counts.copied}, already present ${counts.read - counts.copied}.`)
       return 0

@@ -44,16 +44,16 @@ self-hosted issuer can send its own plain-text activation message.
 | Configuration | Traces | Metrics |
 | --- | --- | --- |
 | Local standalone defaults | SQLite | In memory |
-| `OBSERVE_POSTGRES_URL` | PostgreSQL, including Supabase Postgres | PostgreSQL |
-| `OBSERVE_CLICKHOUSE_URL` | ClickHouse | ClickHouse |
+| `OBSERVE_STORAGE=postgres`, `OBSERVE_DATABASE_URL` | PostgreSQL, including Supabase Postgres | PostgreSQL |
+| `OBSERVE_TELEMETRY_STORAGE=postgres`, `OBSERVE_TELEMETRY_DATABASE_URL` | PostgreSQL, telemetry only | PostgreSQL |
 
-Use one external telemetry backend per instance. Supabase can use the Session pooler on an IPv4-only
-host. Use TLS with certificate verification, and keep the connection URL in the service's secret
-environment. [PostgreSQL setup](../packages/next-observer/README.md#use-your-own-postgresql)
-and [ClickHouse setup](../packages/next-observer/README.md#use-your-own-clickhouse) cover retention
-and migration from a SQLite trace snapshot.
+Supabase can use the Session pooler on an IPv4-only host. Use TLS with certificate verification, and keep the
+connection URL in the service's secret environment.
+[PostgreSQL setup](../packages/next-observer/README.md#use-your-own-postgresql) covers the layers, retention and
+migration from a SQLite trace snapshot.
 
-Owner accounts, sign-in sessions and activation remain in the owner SQLite file. Boards and their
+Owner accounts, sign-in sessions and activation stay in the owner SQLite file, or in PostgreSQL with
+`OBSERVE_STORAGE=postgres` (or `OBSERVE_AUTH_STORAGE=postgres`). Settings stay in the owner SQLite file. Boards and their
 chat history use the trace SQLite path, synthetic test configuration uses that path's sidecar file,
 and recorded sessions, goals, feedback and tasks use the semantic SQLite file. The external
 telemetry backends leave those paths in use. Supabase Auth is not currently an Observer login provider.
