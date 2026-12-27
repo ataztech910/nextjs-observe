@@ -411,7 +411,7 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
         })
         try {
           const session = await ownerAuth.setup(code, ownerEmail, password.replace(/\r?\n$/, ''))
-          ownerAuth.signOut(session)
+          await ownerAuth.signOut(session)
         } catch (error) {
           if (error instanceof OwnerAuthError) throw new CliError(`Could not provision the first owner. ${error.message}`)
           throw error
