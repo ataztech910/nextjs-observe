@@ -5,7 +5,7 @@ import type { N8nFailure } from '../settings/n8n-flow-types.js'
 import { matches, type MqttMiss } from '../settings/mqtt-subscriber.js'
 import type { HeartbeatSeconds } from '../settings/mqtt-types.js'
 import type { Anomaly } from '../debug/detector.js'
-import type { RecordStore } from '../storage/record-store.js'
+import type { Collection, CollectionSchema, RecordStore } from '../storage/record-store.js'
 import type { AlertCondition, AlertDelivery, AlertRule, AlertRuleInput, AlertSettingsView, AlertSource } from './types.js'
 import { AlertError, AlertRules, appName, cooled } from './rules.js'
 export { AlertError } from './rules.js'
@@ -37,6 +37,7 @@ const INTERVALS: Record<HeartbeatSeconds, string> = { 60: '1 min', 300: '5 min',
 type Outcome = Pick<AlertDelivery, 'status' | 'detail' | 'messageId'>
 
 const MAX_IN_FLIGHT = 4
+const settingsTable: CollectionSchema = { key: ['id'], fields: { id: 'text', settings: 'json' } }
 const SELECT_DELIVERY = 'id, source, title, status, started_at AS startedAt, completed_at AS completedAt, detail, message_id AS messageId, rule'
 const TITLES: Partial<Record<Anomaly['type'], string>> = {
   high_error_rate: 'Error rate increased',
@@ -46,15 +47,16 @@ const TITLES: Partial<Record<Anomaly['type'], string>> = {
   check_failed: 'Synthetic check failed',
 }
 
+/** A Context of the `RecordStore` Strategy for the Telegram settings and (through `rules`) the rules. */
 export class TelegramAlerts {
   readonly rules: AlertRules
   private closing = false
   private readonly inFlight = new Set<Promise<AlertDelivery>>()
+  private opened?: Promise<Collection<{ id: string; settings: Settings }>>
 
-  /** The rules go to `records`; the settings and deliveries stay in `db` for now. */
-  constructor(private readonly db: DatabaseSync, records: RecordStore, private readonly transport: typeof fetch = fetch) {
+  /** The settings and rules go to `store`; the deliveries stay in `db` for now. */
+  constructor(private readonly db: DatabaseSync, private store: RecordStore, private readonly transport: typeof fetch = fetch) {
     db.exec(`
-      CREATE TABLE IF NOT EXISTS alert_settings (id INTEGER PRIMARY KEY CHECK(id = 1), value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS alert_deliveries (
         id TEXT PRIMARY KEY, source TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
         started_at INTEGER NOT NULL, completed_at INTEGER, detail TEXT, message_id INTEGER, rule TEXT
@@ -64,20 +66,35 @@ export class TelegramAlerts {
     if (!db.prepare('PRAGMA table_info(alert_deliveries)').all().some(column => column.name === 'rule')) {
       db.exec('ALTER TABLE alert_deliveries ADD COLUMN rule TEXT')
     }
-    this.rules = new AlertRules(records)
+    this.rules = new AlertRules(store)
   }
 
-  private persist(config: Settings) {
-    this.db.prepare('INSERT OR REPLACE INTO alert_settings (id, value) VALUES (1, ?)').run(JSON.stringify(config))
+  setStrategy(store: RecordStore): void {
+    this.store = store
+    this.opened = undefined
+    this.rules.setStrategy(store)
   }
 
-  private read(): Settings {
-    const row = this.db.prepare('SELECT value FROM alert_settings WHERE id = 1').get()
-    return row ? storedSettings.parse(JSON.parse(String(row.value))) : { enabled: false, chatId: '' }
+  private open() {
+    const store = this.store
+    this.opened ??= store.collection<{ id: string; settings: Settings }>('alert_settings', settingsTable).catch((error) => {
+      if (this.store === store) this.opened = undefined
+      throw error
+    })
+    return this.opened
+  }
+
+  private async persist(config: Settings) {
+    await (await this.open()).put({ id: 'telegram', settings: config })
+  }
+
+  private async read(): Promise<Settings> {
+    const row = await (await this.open()).get({ id: 'telegram' })
+    return row ? storedSettings.parse(row.settings) : { enabled: false, chatId: '' }
   }
 
   async view(externalAvailable: boolean): Promise<AlertSettingsView> {
-    const { botToken, enabled, chatId } = this.read()
+    const { botToken, enabled, chatId } = await this.read()
     const active = (await this.rules.list()).filter(rule => rule.enabled)
     return { enabled, chatId, incidents: active.some(rule => rule.condition.kind === 'incident'),
       external: active.some(rule => rule.condition.kind === 'external'), hasBotToken: Boolean(botToken), externalAvailable }
@@ -87,12 +104,12 @@ export class TelegramAlerts {
     const update = settings.safeParse(raw)
     if (!update.success) throw new AlertError(400, 'Enter a valid Telegram bot token and chat ID.')
     const next = update.data
-    if (next.botToken === undefined) next.botToken = this.read().botToken
+    if (next.botToken === undefined) next.botToken = (await this.read()).botToken
     if (next.enabled && (!next.botToken || !next.chatId)) throw new AlertError(400, 'Save a bot token and chat ID before enabling delivery.')
     if (next.external && !externalAvailable) throw new AlertError(400, 'Configure an Observer ingest key to enable external alerts.')
     if (next.incidents !== undefined) await this.rules.legacy('incident', next.incidents)
     if (next.external !== undefined) await this.rules.legacy('external', next.external)
-    this.persist({ ...next, incidents: undefined, external: undefined, rulesMigrated: true })
+    await this.persist({ ...next, incidents: undefined, external: undefined, rulesMigrated: true })
     return await this.view(externalAvailable)
   }
 
@@ -118,7 +135,7 @@ export class TelegramAlerts {
   }
 
   async incident(anomaly: Anomaly, origin: string): Promise<void> {
-    const config = this.read()
+    const config = await this.read()
     if (!config.enabled || this.closing) return
     const scope = anomaly.subject ?? anomaly.operations[0]
     const now = Date.now()
@@ -144,7 +161,7 @@ export class TelegramAlerts {
   async external(raw: unknown, origin: string): Promise<AlertDelivery> {
     const data = externalSchema.safeParse(raw)
     if (!data.success) throw new AlertError(400, 'Invalid external alert event.')
-    const config = this.read()
+    const config = await this.read()
     const { app, id } = data.data
     // Keep old, unscoped event IDs compatible while isolating ID spaces of named apps.
     const eventId = app ? `${app}/${id}` : id
@@ -162,7 +179,7 @@ export class TelegramAlerts {
   }
 
   async flowFailure(failure: N8nFailure, origin: string): Promise<void> {
-    const config = this.read()
+    const config = await this.read()
     const matches = (await this.rules.entries()).filter(rule => {
       const match = rule.condition
       return rule.enabled && match.kind === 'flow' && match.sourceId === failure.sourceId &&
@@ -183,7 +200,7 @@ export class TelegramAlerts {
 
   /** One message per silence: a topic and its last live message. Waits for the next check when deliveries pile up. */
   async heartbeatMisses(misses: HeartbeatMiss[], origin: string): Promise<void> {
-    const config = this.read()
+    const config = await this.read()
     if (!config.enabled || !misses.length) return
     // Read once: `fire` re-checks the cooldown in the store, so a stale copy only costs a skipped delivery.
     const entries = await this.rules.entries()
@@ -209,7 +226,7 @@ export class TelegramAlerts {
   }
 
   async evaluateGoals(origin: string, sample: (condition: GoalCondition, from: number, to: number) => GoalSample | undefined, now = Date.now()): Promise<void> {
-    const config = this.read()
+    const config = await this.read()
     if (!config.enabled || this.closing) return
     for (const rule of await this.rules.entries()) {
       if (this.inFlight.size >= MAX_IN_FLIGHT) break
@@ -245,8 +262,8 @@ export class TelegramAlerts {
     return Boolean(this.db.prepare('SELECT 1 FROM alert_deliveries WHERE id = ?').get(`${source}:${id}`))
   }
 
-  test(origin: string): Promise<AlertDelivery> {
-    return this.send({ id: randomUUID(), source: 'test', title: 'Observer test alert', body: 'This message verifies your Telegram destination.' }, origin, this.read())
+  async test(origin: string): Promise<AlertDelivery> {
+    return this.send({ id: randomUUID(), source: 'test', title: 'Observer test alert', body: 'This message verifies your Telegram destination.' }, origin, await this.read())
   }
 
   private async send(alert: Alert, origin: string, config: Settings, skip?: string): Promise<AlertDelivery> {
