@@ -1,4 +1,14 @@
-import type { Collection, CollectionSchema, Condition, Query, RecordStore, Value, Where } from '../../src/storage/record-store.js'
+import type {
+  AggregateOp,
+  Aggregation,
+  Collection,
+  CollectionSchema,
+  Condition,
+  Query,
+  RecordStore,
+  Value,
+  Where,
+} from '../../src/storage/record-store.js'
 
 // The in-memory Concrete Strategy of `RecordStore`. It exists to prove the contract suite and is not offered to users.
 
@@ -10,7 +20,7 @@ class State {
   closed = false
   private tail: Promise<unknown> = Promise.resolve()
 
-  /** Runs `work` after every call queued before it. */
+  /** Runs `work` after everything queued before it: each call outside a transaction, and each transaction whole. */
   queue<R>(work: () => R | Promise<R>): Promise<R> {
     const result = this.tail.then(work)
     this.tail = result.catch(() => undefined)
@@ -26,19 +36,38 @@ class State {
 }
 
 export class MemoryRecordStore implements RecordStore {
-  private constructor(private readonly state: State) {}
+  private constructor(
+    private readonly state: State,
+    private readonly inTransaction: boolean,
+  ) {}
 
   static open(): MemoryRecordStore {
-    return new MemoryRecordStore(new State())
+    return new MemoryRecordStore(new State(), false)
+  }
+
+  private run<R>(work: () => R): Promise<R> {
+    return this.inTransaction ? Promise.resolve().then(work) : this.state.queue(work)
   }
 
   collection<T extends object>(name: string, schema: CollectionSchema): Promise<Collection<T>> {
-    return this.state.queue(() => {
+    return this.run(() => {
       this.state.table(name)
       if (!this.state.schemas.has(name)) this.state.schemas.set(name, structuredClone(schema))
-      return new MemoryCollection<T>(this.state.schemas.get(name)!, () => this.state.table(name), (work) =>
-        this.state.queue(work),
-      )
+      return new MemoryCollection<T>(this.state.schemas.get(name)!, () => this.state.table(name), (work) => this.run(work))
+    })
+  }
+
+  transaction<R>(work: (store: RecordStore) => Promise<R>): Promise<R> {
+    if (this.inTransaction) return work(this)
+    return this.state.queue(async () => {
+      if (this.state.closed) throw new Error('RecordStore is closed')
+      const snapshot = structuredClone(this.state.rows)
+      try {
+        return await work(new MemoryRecordStore(this.state, true))
+      } catch (error) {
+        this.state.rows = snapshot
+        throw error
+      }
     })
   }
 
@@ -70,10 +99,78 @@ class MemoryCollection<T extends object> implements Collection<T> {
     })
   }
 
+  aggregate(query: Aggregation): Promise<Record<string, Value>[]> {
+    return this.run(() => {
+      const groupBy = query.groupBy ?? []
+      groupBy.forEach((field) => this.queried(field))
+      const groups = new Map<string, Row[]>()
+      for (const row of this.select(query.where)) {
+        const id = JSON.stringify(groupBy.map((field) => row[field]))
+        groups.set(id, [...(groups.get(id) ?? []), row])
+      }
+      if (groupBy.length === 0 && groups.size === 0) groups.set('[]', [])
+      const result = [...groups.values()].map((group) => {
+        const out: Row = {}
+        for (const field of groupBy) out[field] = group[0][field]
+        for (const [name, op] of Object.entries(query.aggregate)) out[name] = this.compute(op, group)
+        return out
+      })
+      return page(result, query) as Record<string, Value>[]
+    })
+  }
+
   put(record: T): Promise<void> {
     return this.run(() => {
       const row = this.normalize(record as Row)
-      this.table().set(this.keyOf(row), row)
+      const key = this.keyOf(row)
+      if (this.clashes(row, key)) throw new Error('unique conflict')
+      this.table().set(key, row)
+    })
+  }
+
+  insert(record: T): Promise<boolean> {
+    return this.run(() => {
+      const row = this.normalize(record as Row)
+      const key = this.keyOf(row)
+      if (this.table().has(key) || this.clashes(row, key)) return false
+      this.table().set(key, row)
+      return true
+    })
+  }
+
+  update(where: Where, patch: Partial<T>): Promise<number> {
+    return this.run(() => {
+      const changes = Object.entries(patch).filter(([, value]) => value !== undefined)
+      for (const [field] of changes) {
+        this.known(field)
+        if (this.schema.key.includes(field)) throw new Error(`key field ${field} cannot change`)
+      }
+      const changed = this.select(where).map((row) => ({ ...row, ...structuredClone(Object.fromEntries(changes)) }))
+      const after = new Map(this.table())
+      for (const row of changed) after.set(this.keyOf(row), row)
+      for (const row of changed) if (this.clashes(row, this.keyOf(row), after)) throw new Error('unique conflict')
+      for (const row of changed) this.table().set(this.keyOf(row), row)
+      return changed.length
+    })
+  }
+
+  increment(where: Where, fields: Partial<Record<keyof T, number>>): Promise<number> {
+    return this.run(() => {
+      const entries = Object.entries(fields) as [string, number][]
+      for (const [field] of entries) {
+        if (!['integer', 'real'].includes(this.queried(field))) throw new Error(`${field} is not numeric`)
+      }
+      const matched = this.select(where)
+      for (const row of matched) for (const [field, by] of entries) row[field] = ((row[field] as number | null) ?? 0) + by
+      return matched.length
+    })
+  }
+
+  delete(where: Where): Promise<number> {
+    return this.run(() => {
+      const matched = this.select(where)
+      for (const row of matched) this.table().delete(this.keyOf(row))
+      return matched.length
     })
   }
 
@@ -112,6 +209,25 @@ class MemoryCollection<T extends object> implements Collection<T> {
     )
   }
 
+  private clashes(row: Row, key: string, table = this.table()): boolean {
+    return (this.schema.unique ?? []).some(
+      (fields) =>
+        fields.every((field) => row[field] !== null) &&
+        [...table].some(([other, existing]) => other !== key && fields.every((field) => existing[field] === row[field])),
+    )
+  }
+
+  private compute(op: AggregateOp, group: Row[]): Value {
+    if ('count' in op) return group.length
+    const field = 'sum' in op ? op.sum : 'min' in op ? op.min : 'max' in op ? op.max : op.countDistinct
+    this.queried(field)
+    const values = group.map((row) => row[field] as Value).filter((value) => value !== null)
+    if ('countDistinct' in op) return new Set(values).size
+    if (values.length === 0) return null
+    if ('sum' in op) return values.reduce<number>((sum, value) => sum + (value as number), 0)
+    const sorted = values.sort(compare)
+    return 'min' in op ? sorted[0] : sorted[sorted.length - 1]
+  }
 }
 
 function matches(value: Value, condition: Condition): boolean {

@@ -17,6 +17,7 @@ interface Item {
 const items: CollectionSchema = {
   key: ['id'],
   fields: { id: 'text', name: 'text', n: 'integer', price: 'real', active: 'boolean', data: 'json', tag: 'text' },
+  unique: [['tag']],
   indexes: [['n']],
 }
 
@@ -31,12 +32,16 @@ export function recordStoreContract(name: string, open: () => Promise<RecordStor
   describe(`RecordStore contract: ${name}`, () => {
     let store: RecordStore
     let c: Collection<Item>
+    let closed: boolean
 
     beforeEach(async () => {
       store = await open()
+      closed = false
       c = await store.collection<Item>('items', items)
     })
-    afterEach(() => store.close())
+    afterEach(async () => {
+      if (!closed) await store.close()
+    })
 
     const seed = async () => {
       for (const row of rows) await c.put(row)
@@ -85,5 +90,107 @@ export function recordStoreContract(name: string, open: () => Promise<RecordStor
       await expect(c.find({ where: { data: null } })).rejects.toThrow()
     })
 
+    it('aggregates with and without groups', async () => {
+      await seed()
+      const all = { rows: { count: true }, total: { sum: 'n' }, low: { min: 'price' }, high: { max: 'n' } } as const
+      expect(await c.aggregate({ aggregate: { ...all, kinds: { countDistinct: 'active' } } })).toEqual([
+        { rows: 4, total: 6, low: 0.5, high: 3, kinds: 2 },
+      ])
+      expect(
+        await c.aggregate({
+          where: { active: { isNull: false } },
+          groupBy: ['active'],
+          aggregate: { rows: { count: true }, total: { sum: 'price' } },
+          orderBy: [['rows', 'desc']],
+        }),
+      ).toEqual([
+        { active: true, rows: 2, total: 4 },
+        { active: false, rows: 1, total: null },
+      ])
+      const none = { where: { id: 'none' } }
+      expect(await c.aggregate({ ...none, aggregate: { ...all, kinds: { countDistinct: 'n' } } })).toEqual([
+        { rows: 0, total: null, low: null, high: null, kinds: 0 },
+      ])
+      expect(await c.aggregate({ ...none, groupBy: ['active'], aggregate: { rows: { count: true } } })).toEqual([])
+    })
+
+    it('puts by key and inserts only without a key or unique conflict', async () => {
+      await seed()
+      await c.put({ ...rows[0], name: 'Again' })
+      expect((await c.get({ id: 'a' }))!.name).toBe('Again')
+      await expect(c.put({ ...rows[2], id: 'e', tag: 't1' })).rejects.toThrow()
+      expect(await c.insert({ ...rows[0], tag: 'new' })).toBe(false)
+      expect(await c.insert({ ...rows[2], id: 'e', tag: 't2' })).toBe(false)
+      expect(await c.insert({ ...rows[2], id: 'e', tag: 't3' })).toBe(true)
+      expect(await c.find()).toHaveLength(5)
+      expect((await c.get({ id: 'a' }))!.tag).toBe('t1')
+    })
+
+    it('updates, increments and deletes, returning how many records matched', async () => {
+      await seed()
+      expect(await c.update({ active: true }, { tag: null, name: 'on' })).toBe(2)
+      expect(await ids({ name: 'on' })).toEqual(['a', 'c'])
+      expect(await c.update({ id: 'zzz' }, { name: 'x' })).toBe(0)
+      await expect(c.update({ id: 'a' }, { id: 'z' })).rejects.toThrow()
+      await expect(c.update({ active: true }, { tag: 'same' })).rejects.toThrow()
+      expect(await ids({ tag: 'same' })).toEqual([])
+      expect(await c.increment({ id: { in: ['a', 'd'] } }, { n: 5, price: 0.25 })).toBe(2)
+      expect(await c.get({ id: 'a' })).toMatchObject({ n: 6, price: 1.75 })
+      expect(await c.get({ id: 'd' })).toMatchObject({ n: 5, price: 0.75 })
+      expect(await c.delete({ active: false })).toBe(1)
+      expect(await c.delete({})).toBe(3)
+    })
+
+    it('keeps single writes atomic under concurrency', async () => {
+      const inserted = await Promise.all([c.insert(rows[0]), c.insert({ ...rows[0], name: 'other' })])
+      expect(inserted.filter(Boolean)).toHaveLength(1)
+      const updated = await Promise.all([c.update({ id: 'a', n: 1 }, { n: 2 }), c.update({ id: 'a', n: 1 }, { n: 3 })])
+      expect(updated[0] + updated[1]).toBe(1)
+      await Promise.all(Array.from({ length: 20 }, () => c.increment({ id: 'a' }, { price: 1 })))
+      expect((await c.get({ id: 'a' }))!.price).toBe(21.5)
+    })
+
+    it('commits a transaction whole and rolls all of it back on a throw', async () => {
+      expect(await store.transaction(async () => 7)).toBe(7)
+      await store.transaction(async (tx) => {
+        const t = await tx.collection<Item>('items', items)
+        await t.put(rows[0])
+        await t.put(rows[1])
+      })
+      expect(await c.find()).toHaveLength(2)
+      const failed = store.transaction(async (tx) => {
+        const t = await tx.collection<Item>('items', items)
+        await t.put(rows[2])
+        await t.update({ id: 'a' }, { name: 'changed' })
+        await t.delete({ id: 'b' })
+        throw new Error('stop')
+      })
+      await expect(failed).rejects.toThrow('stop')
+      expect((await c.find({ orderBy: [['id', 'asc']] })).map((row) => [row.id, row.name])).toEqual([
+        ['a', 'Alpha'],
+        ['b', 'beta 50%'],
+      ])
+    })
+
+    it('serializes concurrent read-then-write transactions', async () => {
+      await c.put({ ...rows[0], n: 0 })
+      const bump = () =>
+        store.transaction(async (tx) => {
+          const t = await tx.collection<Item>('items', items)
+          const n = (await t.get({ id: 'a' }))!.n!
+          await new Promise((resolve) => setTimeout(resolve, 20))
+          await t.update({ id: 'a' }, { n: n + 1 })
+        })
+      await Promise.all([bump(), bump()])
+      expect((await c.get({ id: 'a' }))!.n).toBe(2)
+    })
+
+    it('refuses every call after close', async () => {
+      await store.close()
+      closed = true
+      await expect(c.find()).rejects.toThrow()
+      await expect(store.collection<Item>('items', items)).rejects.toThrow()
+      await expect(store.transaction(async () => 1)).rejects.toThrow()
+    })
   })
 }
