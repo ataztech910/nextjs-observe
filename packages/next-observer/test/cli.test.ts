@@ -191,6 +191,21 @@ describe('standalone owner setup', () => {
     expect(h.logs.join('')).not.toContain('short-test')
   })
 
+  it('explains an owner store setting it cannot use', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'nxo-owner-store-'))
+    for (const [env, message] of [
+      [{ OBSERVE_OWNER_STORE: 'postgres' }, 'OBSERVE_OWNER_STORE=postgres needs OBSERVE_POSTGRES_URL.'],
+      [{ OBSERVE_OWNER_STORE: 'redis', OBSERVE_POSTGRES_URL: 'postgres://db.example.test/observer' }, 'OBSERVE_OWNER_STORE must be sqlite or postgres.'],
+    ] as const) {
+      const h = harness(env)
+      expect(await run(['collector', '--port', '0', '--auth-db', join(home, 'owner.sqlite')], h.deps)).toBe(1)
+      expect(h.logs.join('')).toContain(message)
+      const reset = harness(env)
+      expect(await run(['owner', 'reset-password'], reset.deps)).toBe(1)
+      expect(reset.logs.join('')).toContain(message)
+    }
+  })
+
   it('provisions a public owner with a mounted password file before serving requests', async () => {
     const home = mkdtempSync(join(tmpdir(), 'nxo-provisioned-owner-'))
     const passwordPath = join(home, 'password')

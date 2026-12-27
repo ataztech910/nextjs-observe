@@ -450,7 +450,10 @@ credentials, use TLS and a database account with permission to initialize Observ
 ## Use your own PostgreSQL
 
 Set `OBSERVE_POSTGRES_URL` to store incoming traces and metrics in PostgreSQL, including a Supabase
-Postgres database. Owner accounts and sessions continue to use Observer's local SQLite database. Observer
+Postgres database. Owner accounts and sessions continue to use Observer's local SQLite database, unless
+`OBSERVE_OWNER_STORE=postgres` moves the owner, its sessions and the installation id to the `observer_auth`
+schema of the same database, shared by every instance (for hosts without a persistent disk). Settings stay in
+the local SQLite file for now. Switching starts with a new owner: provision it again. Observer
 creates its telemetry tables and indexes in the `observer_telemetry` schema. The role
 needs permission to create that schema on first start, or to create and modify tables and indexes in
 an existing schema. Use a dedicated schema owner or application role.
@@ -878,6 +881,7 @@ investigated. Questions you ask are not counted. `GET /api/chat` shows how much 
 | `OBSERVE_TRACE_RETENTION_DAYS` | `14` | how long traces are kept on disk (`--trace-retention-days`) |
 | `OBSERVE_UI_PASSWORD` | — | shared browser password when an authentication database is not configured |
 | `OBSERVE_AUTH_DB` | — | persistent SQLite file for owner setup and browser sessions (`--auth-db`) |
+| `OBSERVE_OWNER_STORE` | `sqlite` | `postgres` keeps the owner, its sessions and the installation id in the `OBSERVE_POSTGRES_URL` database |
 | `OBSERVE_PUBLIC_URL` | — | external HTTPS origin for owner authentication on a public installation |
 | `OBSERVE_REGISTRATION_URL` | — | HTTPS origin of the registration issuer |
 | `OBSERVE_REGISTRATION_PUBLIC_KEY_FILE` | — | local public key PEM file. Set with the issuer URL to require free activation |
