@@ -4,7 +4,7 @@ import { OwnerAuthStore } from '../src/auth/owner-store.js'
 import { MemoryStorage } from '../src/collector/memory-storage.js'
 import { startCollector } from '../src/collector/server.js'
 import { N8nFlowReport } from '../src/settings/n8n-flow-report.js'
-import { N8nSettings } from '../src/settings/n8n.js'
+import { N8nSync } from '../src/settings/n8n-sync.js'
 
 const at = Date.UTC(2026, 11, 25, 10)
 const minute = 60_000
@@ -18,10 +18,13 @@ afterEach(() => { for (const db of dbs.splice(0)) db.close() })
 function fixture(runs: { id: string; source?: string; offset: number; eventId?: string; workflow?: string; status?: number }[]) {
   const db = new DatabaseSync(':memory:')
   dbs.push(db)
-  new N8nSettings(db)
-  const source = db.prepare(`INSERT INTO n8n_connections (id, project, url, apiKey, checkedAt, selection, historyDays) VALUES (?, ?, ?, ?, ?, ?, 7)`)
-  source.run(alpha, 'shop', url, 'alpha-key', at, JSON.stringify([{ id: 'devices', name: 'Device events', active: true }]))
-  source.run(beta, 'other', url, 'beta-key', at, JSON.stringify([{ id: 'devices', name: 'Device events', active: true }]))
+  new N8nSync(db, async () => [])
+  const workflows = [{ id: 'devices', name: 'Device events', active: true }]
+  const connections = [
+    { id: alpha, project: 'shop', url, apiKey: 'alpha-key', checkedAt: at, historyDays: 7 as const, workflows },
+    { id: beta, project: 'other', url, apiKey: 'beta-key', checkedAt: at, historyDays: 7 as const, workflows },
+  ]
+  const loaded = async (project?: string) => connections.filter(item => !project || item.project === project)
   const insert = db.prepare(`
     INSERT INTO n8n_executions (connectionId, url, id, workflowId, status, mode, occurredAt, startedAt, checkedAt, pending)
     VALUES (?, ?, ?, ?, 'success', 'trigger', ?, ?, ?, 0)
@@ -34,7 +37,7 @@ function fixture(runs: { id: string; source?: string; offset: number; eventId?: 
     return Response.json({ id, workflowId: run.workflow ?? 'devices', customData: run.eventId ? { event_id: run.eventId } : {} })
   })
   const looked = () => transport.mock.calls.map(([input]) => /\/executions\/([^?]+)/.exec(String(input))![1])
-  return { report: new N8nFlowReport(db, () => at, transport), transport, looked }
+  return { report: new N8nFlowReport(db, loaded, () => at, transport), transport, looked }
 }
 
 it('opens the run whose custom data carries the event_id, not the closest run', async () => {

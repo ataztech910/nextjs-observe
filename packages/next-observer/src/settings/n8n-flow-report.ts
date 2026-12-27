@@ -4,6 +4,8 @@ import { n8nRunDetail } from './n8n-run-detail.js'
 import { SettingsError } from './ai.js'
 import { readN8n } from './n8n-http.js'
 import { flowStatuses, type FlowReport, type FlowRun, type FlowRunPage, type FlowSearch, type FlowSource, type FlowStats, type FlowSummary } from './n8n-flow-types.js'
+import { monitoredRows, monitoredSql } from './n8n-sync.js'
+import type { N8nConnections, N8nStoredConnection } from './n8n-types.js'
 
 const day = 86_400_000
 const limit = 25
@@ -31,20 +33,17 @@ const customData = z.object({
 })
 const cursorSchema = z.tuple([z.number().int().nonnegative(), z.uuid(), z.string().min(1).max(128)])
 const collections = `
-  SELECT c.id AS sourceId, c.url, c.project, c.historyDays,
-    json_extract(w.value, '$.id') AS workflowId, json_extract(w.value, '$.name') AS name,
-    json_extract(w.value, '$.active') AS active
-  FROM n8n_connections c JOIN json_each(c.selection) w
-  WHERE (? IS NULL OR c.project = ?) AND (? IS NULL OR c.id = ?)
-    AND (? IS NULL OR json_extract(w.value, '$.id') = ?)
+  SELECT id AS sourceId, url, apiKey, project, historyDays, workflowId, name, active FROM (${monitoredSql})
 `
 const totals = `
   count(*) AS runs, coalesce(sum(failed), 0) AS failures, coalesce(sum(completed), 0) AS completed,
   max(occurredAt) AS lastRunMs
 `
 
-function select(search: FlowSearch, now: number) {
-  const { project = null, source = null, workflow = null } = search
+function select(search: FlowSearch, now: number, connections: N8nStoredConnection[]) {
+  const { project, source, workflow } = search
+  const monitored = connections.filter(item => (!project || item.project === project) && (!source || item.id === source))
+    .map(item => ({ ...item, workflows: item.workflows.filter(selected => !workflow || selected.id === workflow) }))
   const days = search.days ?? 7
   const from = now - days * day
   const statuses = search.status ? executionStatuses[search.status] : []
@@ -62,7 +61,7 @@ function select(search: FlowSearch, now: number) {
     )
   `
   return {
-    days, from, data, params: [project, project, source, source, workflow, workflow, from, now, day, now, ...statuses],
+    days, from, data, params: [monitoredRows(monitored), from, now, day, now, ...statuses],
   }
 }
 
@@ -89,9 +88,14 @@ export function flowFilters(query: URLSearchParams): FlowSearch {
 }
 
 export class N8nFlowReport {
-  constructor(private readonly db: DatabaseSync, private readonly now = Date.now, private readonly request: typeof fetch = fetch) {}
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly connections: N8nConnections,
+    private readonly now = Date.now,
+    private readonly request: typeof fetch = fetch,
+  ) {}
 
-  detail(sourceId: string, encodedRunId: string, project?: string) {
+  async detail(sourceId: string, encodedRunId: string, project?: string) {
     let runId: string
     try { runId = decodeURIComponent(encodedRunId) }
     catch { throw new SettingsError(400, 'Invalid workflow run ID.') }
@@ -99,14 +103,14 @@ export class N8nFlowReport {
       throw new SettingsError(400, 'Invalid workflow run ID.')
     }
     const row = this.db.prepare(`
-      SELECT e.id, e.connectionId AS sourceId, c.url, c.apiKey, c.project, e.workflowId,
-        json_extract(w.value, '$.name') AS name, e.status, e.mode, e.occurredAt, e.retryOf,
+      WITH m AS (${collections})
+      SELECT e.id, e.connectionId AS sourceId, m.url, m.apiKey, m.project, e.workflowId,
+        m.name, e.status, e.mode, e.occurredAt, e.retryOf,
         CASE WHEN e.status IN ('success', 'error', 'crashed') AND e.startedAt IS NOT NULL AND e.stoppedAt >= e.startedAt
           THEN e.stoppedAt - e.startedAt END AS durationMs
-      FROM n8n_executions e JOIN n8n_connections c ON c.id = e.connectionId AND c.url = e.url
-      JOIN json_each(c.selection) w ON e.workflowId = json_extract(w.value, '$.id')
-      WHERE c.id = ? AND e.id = ? AND (? IS NULL OR c.project = ?)
-    `).get(sourceId, runId, project ?? null, project ?? null) as (Omit<FlowRun, 'sourceLabel'> & { url: string; apiKey: string }) | undefined
+      FROM n8n_executions e JOIN m ON m.sourceId = e.connectionId AND m.url = e.url AND m.workflowId = e.workflowId
+      WHERE m.sourceId = ? AND e.id = ?
+    `).get(monitoredRows(await this.connections(project)), sourceId, runId) as (Omit<FlowRun, 'sourceLabel'> & { url: string; apiKey: string }) | undefined
     if (!row) throw new SettingsError(404, 'This imported workflow run is unavailable.')
     const { url, apiKey, ...run } = row
     return n8nRunDetail(this.request, url, apiKey, { ...run, sourceLabel: label(url) })
@@ -119,12 +123,12 @@ export class N8nFlowReport {
     const { project, eventId, at } = input.data
     // n8n returns custom data only with the whole run and cannot filter by it: read the closest candidates one by one.
     const candidates = this.db.prepare(`
-      SELECT e.connectionId AS sourceId, e.id, c.url, c.apiKey
-      FROM n8n_executions e JOIN n8n_connections c ON c.id = e.connectionId AND c.url = e.url
-      WHERE c.project = ? AND e.occurredAt BETWEEN ? AND ?
-        AND EXISTS (SELECT 1 FROM json_each(c.selection) w WHERE json_extract(w.value, '$.id') = e.workflowId)
+      WITH m AS (${collections})
+      SELECT e.connectionId AS sourceId, e.id, m.url, m.apiKey
+      FROM n8n_executions e JOIN m ON m.sourceId = e.connectionId AND m.url = e.url AND m.workflowId = e.workflowId
+      WHERE e.occurredAt BETWEEN ? AND ?
       ORDER BY abs(e.occurredAt - ?), e.id LIMIT ?
-    `).all(project, at - eventWindow, at + eventWindow, at, eventCandidates) as { sourceId: string; id: string; url: string; apiKey: string }[]
+    `).all(monitoredRows(await this.connections(project)), at - eventWindow, at + eventWindow, at, eventCandidates) as { sourceId: string; id: string; url: string; apiKey: string }[]
     const signal = AbortSignal.timeout(20_000)
     let failure: SettingsError | undefined
     for (const run of candidates) {
@@ -140,15 +144,13 @@ export class N8nFlowReport {
     throw failure ?? new SettingsError(404, 'No n8n run with this event_id was found within 10 minutes of the message.')
   }
 
-  sources(): FlowSource[] {
-    const rows = this.db.prepare('SELECT id, project, url, historyDays, selection FROM n8n_connections ORDER BY project, url').all() as
-      (Omit<FlowSource, 'label' | 'workflows'> & { url: string; selection: string })[]
-    return rows.map(({ url, selection, ...row }) => ({ ...row, label: label(url), workflows: JSON.parse(selection) }))
+  async sources(): Promise<FlowSource[]> {
+    return (await this.connections()).map(({ id, project, url, historyDays, workflows }) => ({ id, project, historyDays, label: label(url), workflows }))
   }
 
-  report(search: FlowSearch): FlowReport {
+  async report(search: FlowSearch): Promise<FlowReport> {
     const now = this.now()
-    const { days, from, data, params } = select(search, now)
+    const { days, from, data, params } = select(search, now, await this.connections())
     const total = this.stats({ days, from, data, params })
 
     const rows = this.db.prepare(`${data}, grouped AS (
@@ -196,19 +198,19 @@ export class N8nFlowReport {
     return series
   }
 
-  metrics(search: FlowSearch) {
-    return this.stats(select(search, this.now()))
+  async metrics(search: FlowSearch) {
+    return this.stats(select(search, this.now(), await this.connections()))
   }
 
-  trend(search: FlowSearch) {
+  async trend(search: FlowSearch) {
     const toMs = this.now()
-    const scope = select(search, toMs)
+    const scope = select(search, toMs, await this.connections())
     return { fromMs: scope.from, toMs, series: this.series(scope) }
   }
 
-  history(search: FlowSearch, rawCursor: string | null): FlowRunPage {
-    const { data, params } = select(search, this.now())
+  async history(search: FlowSearch, rawCursor: string | null): Promise<FlowRunPage> {
     const cursor = readCursor(rawCursor)
+    const { data, params } = select(search, this.now(), await this.connections())
     const rows = this.db.prepare(`${data}
       SELECT id, connectionId AS sourceId, url, project, workflowId, name,
         status, mode, occurredAt, durationMs, retryOf

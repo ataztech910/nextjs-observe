@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import type { N8nConnection, N8nProbe, N8nTarget, N8nWorkflow } from './n8n-types.js'
+import type { N8nConnection, N8nProbe, N8nStoredConnection, N8nTarget, N8nWorkflow } from './n8n-types.js'
 import { readN8n } from './n8n-http.js'
 import type { N8nFailure } from './n8n-flow-types.js'
 import { N8nFlowReport } from './n8n-flow-report.js'
@@ -34,10 +34,6 @@ function instanceUrl(input: string): string {
   return url.origin + url.pathname.replace(/\/+$/, '').replace(/\/api\/v1$/, '')
 }
 
-function connectionView({ id, project, url, checkedAt, selection, historyDays }: StoredConnection, sync: N8nSync): N8nConnection {
-  return { id, project, url, checkedAt, historyDays, workflows: z.array(workflow).parse(JSON.parse(selection)), sync: sync.status(id) }
-}
-
 export class N8nSettings {
   private readonly sync: N8nSync
   readonly flows: N8nFlowReport
@@ -52,14 +48,21 @@ export class N8nSettings {
     if (!db.prepare('PRAGMA table_info(n8n_connections)').all().some(column => column.name === 'historyDays')) {
       db.exec('ALTER TABLE n8n_connections ADD COLUMN historyDays INTEGER NOT NULL DEFAULT 7')
     }
-    this.sync = new N8nSync(db, request)
-    this.flows = new N8nFlowReport(db, Date.now, request)
+    const connections = (project?: string) => this.connections(project)
+    this.sync = new N8nSync(db, connections, request)
+    this.flows = new N8nFlowReport(db, connections, Date.now, request)
   }
 
   startSync(onFailure?: (event: N8nFailure) => Promise<void>) { return this.sync.start(onFailure) }
 
-  list(project?: string): N8nConnection[] {
-    return (this.db.prepare('SELECT * FROM n8n_connections WHERE (? IS NULL OR project = ?) ORDER BY project, url').all(project ?? null, project ?? null) as StoredConnection[]).map(connection => connectionView(connection, this.sync))
+  /** The saved connections with their selected workflows, ordered by project and URL. Sync and Flows read them here. */
+  async connections(project?: string): Promise<N8nStoredConnection[]> {
+    return (this.db.prepare('SELECT * FROM n8n_connections WHERE (? IS NULL OR project = ?) ORDER BY project, url').all(project ?? null, project ?? null) as StoredConnection[])
+      .map(({ selection, ...connection }) => ({ ...connection, workflows: z.array(workflow).parse(JSON.parse(selection)) }))
+  }
+
+  async list(project?: string): Promise<N8nConnection[]> {
+    return (await this.connections(project)).map(({ apiKey, ...connection }) => ({ ...connection, sync: this.sync.status({ ...connection, apiKey }) }))
   }
 
   private resolve(input: N8nTarget) {
@@ -132,6 +135,7 @@ export class N8nSettings {
     } else {
       this.db.prepare('INSERT INTO n8n_connections (id, project, url, apiKey, checkedAt, selection, historyDays) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, project, url, key, checkedAt, selection, historyDays)
     }
-    return { id, project, url, checkedAt, historyDays, workflows: matching, sync: this.sync.status(id) }
+    const connection = { id, project, url, checkedAt, historyDays, workflows: matching }
+    return { ...connection, sync: this.sync.status({ ...connection, apiKey: key }) }
   }
 }
