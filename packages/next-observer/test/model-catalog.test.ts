@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite'
+import { SqliteRecordStore } from '../src/storage/sqlite-record-store.js'
 import { expect, it, vi } from 'vitest'
 import { AiSettings } from '../src/settings/ai.js'
 import { ModelCatalog } from '../src/settings/model-catalog.js'
@@ -33,7 +33,7 @@ it('attaches reference prices per million to available chat models without shari
 })
 
 it('queries successive Anthropic pages on the same origin and uses only the provider’s credential', async () => {
-  const db = new DatabaseSync(':memory:')
+  const db = SqliteRecordStore.open(':memory:')
   const environmentFixture = 'from-environment'
   const request = vi.fn<typeof fetch>().mockImplementation(async (raw, options) => {
     const url = new URL(String(raw))
@@ -55,7 +55,7 @@ it('queries successive Anthropic pages on the same origin and uses only the prov
       { id: 'another-model', name: 'another-model', rates: undefined },
     ])
     expect(JSON.stringify(result)).not.toContain('from-environment')
-  } finally { db.close() }
+  } finally { await db.close() }
 })
 
 it('falls back to public suggestions when a key is rejected', async () => {

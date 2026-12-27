@@ -1,4 +1,3 @@
-import { DatabaseSync } from 'node:sqlite'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import type { LlmResponse } from '@google/adk'
@@ -6,6 +5,7 @@ import { z } from 'zod'
 import type { AiSettingsView, UsageReport, UsageRow, UsageScope } from './types.js'
 import { catalogInput, ModelCatalog } from './model-catalog.js'
 import type { Env } from '../agents/model.js'
+import type { Collection, CollectionSchema, RecordStore, Where } from '../storage/record-store.js'
 
 const rate = z.number().finite().min(0).max(1_000_000)
 const settingsInput = z.object({
@@ -32,47 +32,71 @@ export class SettingsError extends Error {
   constructor(public readonly status: number, message: string) { super(message) }
 }
 
+// The collections keep the names and fields of the former SQLite tables. A table from before 0.3.72 (without `app`,
+// `trace_id`, `estimated`) is not migrated: there are no installations to carry over.
+const settingsSchema: CollectionSchema = { key: ['id'], fields: { id: 'integer', value: 'json' } }
+const usageSchema: CollectionSchema = {
+  key: ['id'],
+  fields: {
+    id: 'text', reference: 'text', scope: 'text', question: 'text', started: 'integer', input: 'integer', output: 'integer',
+    tokens: 'integer', usd: 'real', calls: 'integer', measured: 'integer', priced: 'integer', app: 'text', trace_id: 'text',
+    estimated: 'integer',
+  },
+  indexes: [['started'], ['scope', 'reference', 'started'], ['app', 'started']],
+}
+type SavedSettings = { id: number; value: unknown }
+type Counters = Pick<UsageRow, 'input' | 'output' | 'tokens' | 'usd' | 'calls' | 'measured' | 'priced'>
+type UsageRecord = Omit<UsageRow, 'traceId' | 'app' | 'estimated'> & { app: string | null; trace_id: string | null; estimated: number }
+type Collections = { settings: Collection<SavedSettings>; turns: Collection<UsageRecord> }
+const counterFields = ['input', 'output', 'tokens', 'usd', 'calls', 'measured', 'priced'] as const
+
+/** A Context of the `RecordStore` Strategy: the AI model settings and the usage report. */
 export class AiSettings {
-  constructor(private readonly db: DatabaseSync, private readonly env: Env, private readonly catalog = new ModelCatalog()) {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS ai_settings (id INTEGER PRIMARY KEY CHECK(id = 1), value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS ai_usage_turns (
-        id TEXT PRIMARY KEY, reference TEXT NOT NULL, scope TEXT NOT NULL, question TEXT NOT NULL,
-        started INTEGER NOT NULL, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0,
-        tokens INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0,
-        calls INTEGER NOT NULL DEFAULT 0, measured INTEGER NOT NULL DEFAULT 0, priced INTEGER NOT NULL DEFAULT 0,
-        app TEXT, trace_id TEXT, estimated INTEGER NOT NULL DEFAULT 0
-      );
-      CREATE INDEX IF NOT EXISTS ai_usage_start ON ai_usage_turns(started DESC);
-      CREATE INDEX IF NOT EXISTS ai_usage_scope ON ai_usage_turns(scope, reference, started DESC);
-    `)
-    const columns = new Set(db.prepare('PRAGMA table_info(ai_usage_turns)').all().map(row => row.name))
-    if (!columns.has('app')) db.exec('ALTER TABLE ai_usage_turns ADD COLUMN app TEXT')
-    if (!columns.has('trace_id')) db.exec('ALTER TABLE ai_usage_turns ADD COLUMN trace_id TEXT')
-    if (!columns.has('estimated')) db.exec('ALTER TABLE ai_usage_turns ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0')
-    db.exec('CREATE INDEX IF NOT EXISTS ai_usage_app ON ai_usage_turns(app, started DESC)')
+  private collections?: Promise<Collections>
 
+  constructor(private store: RecordStore, private readonly env: Env, private readonly catalog = new ModelCatalog()) {}
+
+  setStrategy(store: RecordStore): void {
+    this.store = store
+    this.collections = undefined
   }
 
-  private read(): Input {
-    const row = this.db.prepare('SELECT value FROM ai_settings WHERE id = 1').get()
-    return row ? settingsInput.parse(JSON.parse(String(row.value))) : { provider: 'environment', model: '' }
+  private open(): Promise<Collections> {
+    const store = this.store
+    this.collections ??= Promise.all([
+      store.collection<SavedSettings>('ai_settings', settingsSchema),
+      store.collection<UsageRecord>('ai_usage_turns', usageSchema),
+    ]).then(([settings, turns]) => ({ settings, turns }), (error) => {
+      if (this.store === store) this.collections = undefined
+      throw error
+    })
+    return this.collections
   }
 
-  view(): AiSettingsView {
-    const { key, ...view } = this.read()
+  private async read(): Promise<Input> {
+    const row = await (await this.open()).settings.get({ id: 1 })
+    return row ? settingsInput.parse(row.value) : { provider: 'environment', model: '' }
+  }
+
+  async view(): Promise<AiSettingsView> {
+    const { key, ...view } = await this.read()
     return { ...view, hasKey: Boolean(key || this.environmentKey(view.provider)) }
   }
 
-  modelCatalog(raw: unknown) {
+  async modelCatalog(raw: unknown) {
     const result = catalogInput.safeParse(raw)
     if (!result.success) throw new SettingsError(400, 'Choose an API provider and enter a valid key.')
     const { provider, key } = result.data
-    const saved = this.read()
+    const saved = await this.read()
     return this.catalog.list(provider, key || (saved.provider === provider ? saved.key : undefined) || this.environmentKey(provider))
   }
 
-  modelEnv(input = this.read()): Env {
+  /** The model environment of the saved settings. */
+  async currentEnv(): Promise<Env> {
+    return this.modelEnv(await this.read())
+  }
+
+  modelEnv(input: Input): Env {
     const rates = input.rates
     const base = { ...this.env, OBSERVE_UI_RATES: rates ? JSON.stringify(rates) : undefined }
     if (input.provider === 'environment') return base
@@ -100,7 +124,7 @@ export class AiSettings {
     const result = settingsInput.safeParse(raw)
     if (!result.success) throw new SettingsError(400, 'Enter a provider, its model and valid rates.')
     const data = result.data
-    const previous = this.read()
+    const previous = await this.read()
     if (!data.key && previous.provider === data.provider) data.key = previous.key
     if (['gemini', 'openai', 'anthropic'].includes(data.provider) && !(data.key || this.environmentKey(data.provider))) {
       throw new SettingsError(400, 'Enter an API key for this provider.')
@@ -109,44 +133,52 @@ export class AiSettings {
     this.saving = true
     try {
       const commit = await activate(this.modelEnv(data)).catch(() => { throw new SettingsError(422, 'Could not initialize the selected AI model.') })
-      this.db.prepare('INSERT OR REPLACE INTO ai_settings (id, value) VALUES (1, ?)').run(JSON.stringify(data))
+      await (await this.open()).settings.put({ id: 1, value: data })
       commit()
       return this.view()
     } finally { this.saving = false }
   }
 
+  /** Runs one question; the usage of its model calls is written before an async `task` settles. */
   run<T>(scope: UsageScope, reference: string, question: string, task: () => T): T {
-    return usageContext.run({ db: this.db, scope, reference, question, id: randomUUID(), started: Date.now() }, task)
+    const turn = { turns: () => this.open().then(open => open.turns), scope, reference, question, id: randomUUID(), started: Date.now(), writes: new Set<Promise<void>>() }
+    const result = usageContext.run(turn, task)
+    if (!(result instanceof Promise)) return result
+    return result.finally(async () => { while (turn.writes.size) await Promise.all(turn.writes) }) as T
   }
 
-  ingest(raw: unknown): { stored: boolean } {
+  async ingest(raw: unknown): Promise<{ stored: boolean }> {
     const input = appUsageEvent.safeParse(raw)
     if (!input.success || input.data.started > Date.now() + 300_000) throw new SettingsError(400, 'Invalid application AI usage event.')
     const { id, app, operation, started, input: inputTokens, output, usd, estimated, calls, traceId } = input.data
-    const saved = this.db.prepare(`
-      INSERT INTO ai_usage_turns (id, reference, scope, question, started, input, output, tokens, usd, calls, measured, priced, app, trace_id, estimated)
-      VALUES (?, ?, 'applications', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO NOTHING
-    `).run(`app:${app}:${id}`, id, operation, started, inputTokens, output, inputTokens + output,
-      usd ?? 0, calls, calls, usd === undefined ? 0 : calls, app, traceId ?? null, Number(estimated))
-    return { stored: Boolean(saved.changes) }
+    const stored = await (await this.open()).turns.insert({
+      id: `app:${app}:${id}`, reference: id, scope: 'applications', question: operation, started, input: inputTokens, output,
+      tokens: inputTokens + output, usd: usd ?? 0, calls, measured: calls, priced: usd === undefined ? 0 : calls, app,
+      trace_id: traceId ?? null, estimated: Number(estimated),
+    })
+    return { stored }
   }
 
-  report(days: number, scope?: UsageScope, reference?: string, app?: string): UsageReport {
+  async report(days: number, scope?: UsageScope, reference?: string, app?: string): Promise<UsageReport> {
     const since = Date.now() - days * 86_400_000
-    const where = 'started >= ? AND (? IS NULL OR scope = ?) AND (? IS NULL OR reference = ?) AND (? IS NULL OR app = ?)'
-    const values = [since, scope ?? null, scope ?? null, reference ?? null, reference ?? null, app ?? null, app ?? null]
-    const rows = this.db.prepare(`SELECT id, reference, scope, question, started, input, output, tokens, usd,
-      calls, measured, priced, app, trace_id AS traceId, estimated FROM ai_usage_turns
-      WHERE ${where} ORDER BY started DESC LIMIT 100`).all(...values)
-    const totals = this.db.prepare(`SELECT count(*) AS questions, ${['input', 'output', 'tokens', 'usd', 'calls', 'measured', 'priced'].map(column => `coalesce(sum(${column}), 0) AS ${column}`).join(', ')} FROM ai_usage_turns WHERE ${where}`).get(...values)
-    const apps = this.db.prepare('SELECT DISTINCT app FROM ai_usage_turns WHERE app IS NOT NULL AND started >= ? ORDER BY app LIMIT 200')
-      .all(since).map(row => String(row.app))
+    const where: Where = { started: { gte: since }, ...(scope ? { scope } : {}), ...(reference ? { reference } : {}), ...(app ? { app } : {}) }
+    const { turns } = await this.open()
+    const rows = (await turns.find({ where, orderBy: [['started', 'desc']], limit: 100 }))
+      .map(({ trace_id, ...row }) => ({ ...row, traceId: trace_id }))
+    const [sums] = await turns.aggregate({
+      where, aggregate: { questions: { count: true }, ...Object.fromEntries(counterFields.map(field => [field, { sum: field }])) },
+    })
+    const totals = Object.fromEntries(Object.entries(sums).map(([field, value]) => [field, Number(value ?? 0)]))
+    const apps = (await turns.aggregate({
+      where: { app: { isNull: false }, started: { gte: since } }, groupBy: ['app'], orderBy: [['app', 'asc']], limit: 200,
+      aggregate: { records: { count: true } },
+    })).map(row => String(row.app))
     return { rows, totals, apps } as unknown as UsageReport
   }
 }
 
-const usageContext = new AsyncLocalStorage<Pick<UsageRow, 'id' | 'reference' | 'scope' | 'question' | 'started'> & { db: DatabaseSync }>()
+type Turn = Pick<UsageRow, 'id' | 'reference' | 'scope' | 'question' | 'started'> & { turns: () => Promise<Collection<UsageRecord>>; writes: Set<Promise<void>> }
+const usageContext = new AsyncLocalStorage<Turn>()
 
 export function recordCall(metadata: LlmResponse['usageMetadata'], rates?: Rates) {
   const turn = usageContext.getStore()
@@ -159,17 +191,16 @@ export function recordCall(metadata: LlmResponse['usageMetadata'], rates?: Rates
   const measured = Number(input !== undefined || output !== undefined || metadata?.totalTokenCount !== undefined)
   const priced = Number(Boolean(rates && input !== undefined && output !== undefined && (cached === 0 || rates.cached !== undefined)))
   const usd = rates && priced ? ((input! - cached) * rates.input + cached * (rates.cached ?? 0) + billableOutput * rates.output) / 1_000_000 : 0
-  try {
-    turn.db.prepare(`
-      INSERT INTO ai_usage_turns (id, reference, scope, question, started, input, output, tokens, usd, calls, measured, priced)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET input = input + excluded.input, output = output + excluded.output,
-        tokens = tokens + excluded.tokens, usd = usd + excluded.usd, calls = calls + 1,
-        measured = measured + excluded.measured, priced = priced + excluded.priced
-    `).run(turn.id, turn.reference, turn.scope, turn.question, turn.started, input ?? 0, billableOutput, tokens, usd, measured, priced)
-  } catch (error) {
-    console.warn('[next-observer] could not save AI usage', (error as Error).message)
-  }
+  const counters: Counters = { input: input ?? 0, output: billableOutput, tokens, usd, calls: 1, measured, priced }
+  // The first call of a turn inserts it, the next ones add to its counters: both are atomic in every Concrete Strategy.
+  const write = (async () => {
+    const turns = await turn.turns()
+    const { id, reference, scope, question, started } = turn
+    if (await turns.insert({ id, reference, scope, question, started, ...counters, app: null, trace_id: null, estimated: 0 })) return
+    await turns.increment({ id }, counters)
+  })().catch(error => console.warn('[next-observer] could not save AI usage', (error as Error).message))
+  turn.writes.add(write)
+  void write.finally(() => turn.writes.delete(write))
 }
 
 export function usageRates(env: Env): Rates | undefined {

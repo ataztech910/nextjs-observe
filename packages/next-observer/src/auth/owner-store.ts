@@ -3,7 +3,6 @@ import { TelegramAlerts } from '../alerts/telegram.js'
 import { TelemetrySettings } from '../settings/telemetry.js'
 import { N8nSettings } from '../settings/n8n.js'
 import { MqttSettings } from '../settings/mqtt.js'
-import { AiSettings } from '../settings/ai.js'
 import type { Env } from '../agents/model.js'
 import type { McpKeyView } from '../mcp/types.js'
 import type { AuthStore, McpKeyRow } from '../storage/auth-store.js'
@@ -223,8 +222,6 @@ export class OwnerAuthStore {
   n8nSettings() { return new N8nSettings(this.db) }
 
   mqttSettings() { return new MqttSettings(this.db) }
-
-  aiSettings(env: Env): AiSettings { return new AiSettings(this.db, env) }
 
   telemetrySettings(env: Env, traceDb?: string, retentionDays?: number) {
     return TelemetrySettings.open(this.db, env, traceDb, retentionDays)
