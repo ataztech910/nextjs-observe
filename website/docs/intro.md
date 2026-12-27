@@ -31,7 +31,7 @@ Next.js app + next-observe ── server, browser and 'use observe' spans (OTLP)
 
 1. **next-observe** instruments the app: requests and rendering on the server, page loads and requests in the
    browser, and the functions you mark with `'use observe'`. Each span carries the file it came from.
-2. **next-observer** stores the traces (in memory, SQLite, PostgreSQL or ClickHouse) and shows them.
+2. **next-observer** stores the traces (in memory, SQLite or PostgreSQL) and shows them.
 3. The **anomaly detector** watches incoming traces. When errors or latency jump, the **AI agents** start an
    investigation by themselves. You can also ask them in the chat. They get facts only from tools over your telemetry.
    The evidence cards under each report are built by code from those tool results, not written by the model.
