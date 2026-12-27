@@ -230,7 +230,7 @@ snapshot). The PostgreSQL tables `observer_auth.owner`, `observer_auth.sessions`
 | `n8n_failure_events` | `settings/n8n-sync.ts` | `RecordStore` | `(sourceId, url, runId)` | insert once, find, delete | — |
 | `n8n_sync_progress` | `settings/n8n-sync.ts` | `RecordStore` | `(connectionId, url, workflowId)` | put, find, conditional commit (8) | — |
 | `mqtt_connections` | `settings/mqtt.ts` | `RecordStore` | `id`, unique `(project, url, username)` | list, get, insert, update | — |
-| `mqtt_topics` | `settings/mqtt-subscriber.ts` | `RecordStore` | `(connectionId, topic)` | put, find; "liveAt = at where not retained" at start becomes find + update per row in code | — |
+| `mqtt_topics` | `settings/mqtt-subscriber.ts` | `RecordStore` | `(connectionId, topic)` | insert else update, find, delete beyond the 500 newest; written through the `TopicWrites` Strategy (in memory: newest message per topic, every 2 s) | — |
 | `alert_settings` | `alerts/telegram.ts` | `RecordStore` | singleton | get, put | — |
 | `alert_deliveries` | `alerts/telegram.ts` | `RecordStore` | `id` | insert once, update status, find recent | — |
 | `alert_rules` | `alerts/rules.ts` | `RecordStore` | `id` | find, insert once, update, delete | — |
@@ -266,6 +266,10 @@ Each step is one PR with its own spec, unit tests and a mutation check.
    a cron endpoint).
 6. **Acceptance:** an e2e that saves every kind of data through the API on two instances sharing one database,
    recreates them and finds everything; then the observer deployed on Vercel with Supabase, checked the same way.
+7. **BullMQ for the Docker version:** a Concrete Strategy of `TopicWrites` on Redis, selected by `OBSERVE_REDIS_URL`.
+   One job per topic with BullMQ deduplication (`replace`, 2 s) and a worker that writes to the `RecordStore`, so
+   several observers write a message once; writes survive a restart and are retried. `deploy/observer` gets a compose
+   file with Redis.
 
 ## Not now
 

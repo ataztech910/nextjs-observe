@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import type { DatabaseSync } from 'node:sqlite'
 import mqtt from 'mqtt'
 import { z } from 'zod'
 import { SettingsError } from './ai.js'
@@ -81,22 +80,20 @@ async function probe(url: string, username: string, password: string, topics: st
   }
 }
 
-/**
- * A Context of the `RecordStore` Strategy for the broker connections; the last message per topic stays in the SQLite
- * `db` of its `MqttSubscriber` until it moves to the `RecordStore` too.
- */
+/** A Context of the `RecordStore` Strategy for the broker connections; its `MqttSubscriber` keeps the topics in the same store. */
 export class MqttSettings {
   private readonly subscriber: MqttSubscriber
   private syncing = false
   private opened?: Promise<Collection<Stored>>
 
-  constructor(private store: RecordStore, db: DatabaseSync, now: () => number = Date.now) {
-    this.subscriber = new MqttSubscriber(db, now)
+  constructor(private store: RecordStore, now: () => number = Date.now) {
+    this.subscriber = new MqttSubscriber(store, now)
   }
 
   setStrategy(store: RecordStore): void {
     this.store = store
     this.opened = undefined
+    this.subscriber.setStrategy(store)
   }
 
   private open(): Promise<Collection<Stored>> {
@@ -118,23 +115,24 @@ export class MqttSettings {
     return async () => { stopped = true; this.syncing = false; await loaded; await this.subscriber.stop() }
   }
 
-  private view({ password: _password, ...stored }: Stored): MqttConnection {
+  private async view({ password: _password, ...stored }: Stored): Promise<MqttConnection> {
     const state = this.subscriber.state(stored.id)
     return {
       ...stored, ...(state ? { state } : {}),
-      messages: this.subscriber.topics(stored.id, stored.heartbeats), waiting: this.subscriber.waiting(stored.id, stored.heartbeats),
+      messages: await this.subscriber.topics(stored.id, stored.heartbeats), waiting: await this.subscriber.waiting(stored.id, stored.heartbeats),
     }
   }
 
   /** Every topic of every connection whose heartbeat is missed now. */
   async missed(): Promise<(MqttMiss & { connectionId: string; project: string })[]> {
-    return (await (await this.open()).find()).flatMap(({ id, project, heartbeats }) => this.subscriber.missed(id, heartbeats)
-      .map(miss => ({ ...miss, connectionId: id, project })))
+    const saved = await (await this.open()).find()
+    return (await Promise.all(saved.map(async ({ id, project, heartbeats }) => (await this.subscriber.missed(id, heartbeats))
+      .map(miss => ({ ...miss, connectionId: id, project }))))).flat()
   }
 
   async list(project?: string): Promise<MqttConnection[]> {
-    return (await (await this.open()).find({ where: project === undefined ? {} : { project }, orderBy: [['project', 'asc'], ['url', 'asc']] }))
-      .map(stored => this.view(stored))
+    return Promise.all((await (await this.open()).find({ where: project === undefined ? {} : { project }, orderBy: [['project', 'asc'], ['url', 'asc']] }))
+      .map(stored => this.view(stored)))
   }
 
   /** The password left empty keeps the saved one, as long as broker and username stay the same. */
@@ -180,6 +178,6 @@ export class MqttSettings {
       await collection.update({ id: previous.id }, changes)
     })
     if (this.syncing) this.subscriber.connect(record)
-    return this.view(record)
+    return await this.view(record)
   }
 }

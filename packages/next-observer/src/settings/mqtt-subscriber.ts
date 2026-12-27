@@ -1,15 +1,57 @@
 import { randomUUID } from 'node:crypto'
-import type { DatabaseSync } from 'node:sqlite'
 import mqtt, { type MqttClient } from 'mqtt'
 import type { HeartbeatSeconds, MqttConnection, MqttHeartbeat, MqttHeartbeats, MqttState, MqttTopic } from './mqtt-types.js'
+import type { Collection, CollectionSchema, RecordStore } from '../storage/record-store.js'
 
 /** Wildcard filters can name any number of topics: keep the ones that spoke last. */
 export const topicLimit = 500
 
 export type MqttTarget = { id: string; url: string; username: string; password: string; topics: string[] }
 export type MqttMiss = { topic: string; liveAt: number | null; expectedSeconds: HeartbeatSeconds }
-type StoredTopic = { topic: string; at: number; size: number; retained: number; eventId: string | null; traceId: string | null; liveAt: number | null }
+/** The last message of a topic; `liveAt` is null when no live (not retained) message came since the last write. */
+export type TopicEntry = { connectionId: string; topic: string; at: number; size: number; retained: boolean; eventId: string | null; traceId: string | null; liveAt: number | null }
 type Entry = { client: MqttClient; state: MqttState; subscribedAt?: number }
+
+const topicSchema: CollectionSchema = {
+  key: ['connectionId', 'topic'], indexes: [['connectionId', 'at']],
+  fields: { connectionId: 'text', topic: 'text', at: 'integer', size: 'integer', retained: 'boolean', eventId: 'text', traceId: 'text', liveAt: 'integer' },
+}
+
+/** A Strategy for how the last message per topic reaches the `RecordStore`. */
+export interface TopicWrites {
+  record(entry: TopicEntry): void
+  /** Resolves once every entry recorded before the call is written (or its write failed and was logged). */
+  flushed(): Promise<void>
+  stop(): Promise<void>
+}
+
+/** Keeps the newest message per topic in memory and writes them every window, one write at a time. */
+export class MemoryTopicWrites implements TopicWrites {
+  private readonly pending = new Map<string, TopicEntry>()
+  private writing = Promise.resolve()
+  private timer?: NodeJS.Timeout
+
+  constructor(private readonly write: (entries: TopicEntry[]) => Promise<void>, private readonly windowMs = 2_000) {}
+
+  record(entry: TopicEntry) {
+    const key = JSON.stringify([entry.connectionId, entry.topic])
+    this.pending.set(key, { ...entry, liveAt: entry.liveAt ?? this.pending.get(key)?.liveAt ?? null })
+    this.timer ??= setTimeout(() => void this.flushed(), this.windowMs).unref()
+  }
+
+  flushed() {
+    clearTimeout(this.timer)
+    this.timer = undefined
+    const entries = [...this.pending.values()]
+    this.pending.clear()
+    // A failed write loses its window: the next message of the topic is written again.
+    this.writing = this.writing.then(() => entries.length ? this.write(entries) : undefined)
+      .catch(error => console.error('[next-observer mqtt]', error))
+    return this.writing
+  }
+
+  stop() { return this.flushed() }
+}
 
 const identifier = (value: unknown) => typeof value === 'string' && value.length > 0 && value.length <= 200 ? value : null
 
@@ -35,31 +77,63 @@ export function matches(filter: string, topic: string) {
   return want.length === got.length
 }
 
+/** A Context of the `RecordStore` Strategy for the last message per topic, written through a `TopicWrites` Strategy. */
 export class MqttSubscriber {
   private readonly clients = new Map<string, Entry>()
   // Every observer on one database subscribes to a shared connection: a broker drops a client whose ID connects again.
   private readonly instance = randomUUID().slice(0, 8)
+  private readonly writes: TopicWrites
+  private opened?: Promise<Collection<TopicEntry>>
+  private forgotten = Promise.resolve()
 
-  constructor(private readonly db: DatabaseSync, private readonly now: () => number = Date.now, private readonly reconnectMs = 5_000) {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS mqtt_topics (
-        connectionId TEXT NOT NULL, topic TEXT NOT NULL, at INTEGER NOT NULL, size INTEGER NOT NULL,
-        retained INTEGER NOT NULL, eventId TEXT, traceId TEXT, liveAt INTEGER, PRIMARY KEY (connectionId, topic)
-      )
-    `)
-    // 0.3.75 stored no live time: a message that was not retained was a live one.
-    if (!(db.prepare('PRAGMA table_info(mqtt_topics)').all() as { name: string }[]).some(column => column.name === 'liveAt')) {
-      db.exec('ALTER TABLE mqtt_topics ADD COLUMN liveAt INTEGER')
-      db.exec('UPDATE mqtt_topics SET liveAt = at WHERE retained = 0')
+  constructor(private store: RecordStore, private readonly now: () => number = Date.now, private readonly reconnectMs = 5_000, windowMs?: number) {
+    this.writes = new MemoryTopicWrites(entries => this.write(entries), windowMs)
+  }
+
+  setStrategy(store: RecordStore): void {
+    this.store = store
+    this.opened = undefined
+  }
+
+  private open(): Promise<Collection<TopicEntry>> {
+    const store = this.store
+    this.opened ??= store.collection<TopicEntry>('mqtt_topics', topicSchema).catch((error) => {
+      if (this.store === store) this.opened = undefined
+      throw error
+    })
+    return this.opened
+  }
+
+  private async write(entries: TopicEntry[]) {
+    const collection = await this.open()
+    const grown = new Set<string>()
+    for (const { connectionId, topic, liveAt, ...message } of entries) {
+      // A retained message the broker re-sends on subscribe says nothing about the device: it keeps the live time.
+      if (await collection.insert({ connectionId, topic, ...message, liveAt })) grown.add(connectionId)
+      else await collection.update({ connectionId, topic }, liveAt === null ? message : { ...message, liveAt })
     }
+    for (const connectionId of grown) {
+      const old = await collection.find({ where: { connectionId }, orderBy: [['at', 'desc'], ['topic', 'asc']], offset: topicLimit })
+      for (const { topic } of old) await collection.delete({ connectionId, topic })
+    }
+  }
+
+  /** The topics of a connection once the writes and the cleanups queued so far are done. */
+  private async read(connectionId: string) {
+    await this.forgotten
+    await this.writes.flushed()
+    return (await (await this.open()).find({ where: { connectionId } })).sort((a, b) => a.topic < b.topic ? -1 : a.topic > b.topic ? 1 : 0)
   }
 
   /** (Re)subscribes one connection; topics no filter matches any more are forgotten. */
   connect(target: MqttTarget) {
     this.disconnect(target.id)
-    for (const { topic } of this.db.prepare('SELECT topic FROM mqtt_topics WHERE connectionId = ?').all(target.id) as { topic: string }[]) {
-      if (!target.topics.some(filter => matches(filter, topic))) this.db.prepare('DELETE FROM mqtt_topics WHERE connectionId = ? AND topic = ?').run(target.id, topic)
-    }
+    this.forgotten = this.forgotten.then(() => this.writes.flushed()).then(async () => {
+      const collection = await this.open()
+      for (const { topic } of await collection.find({ where: { connectionId: target.id } })) {
+        if (!target.topics.some(filter => matches(filter, topic))) await collection.delete({ connectionId: target.id, topic })
+      }
+    }).catch(error => console.error('[next-observer mqtt]', error))
     const client = mqtt.connect(target.url, {
       clientId: `observer-${target.id}-${this.instance}`, clean: true, resubscribe: false, reconnectPeriod: this.reconnectMs, connectTimeout: 10_000,
       ...(target.username ? { username: target.username, password: target.password } : {}),
@@ -91,16 +165,7 @@ export class MqttSubscriber {
   private record(connectionId: string, topic: string, payload: Buffer, retained: boolean) {
     const { eventId, traceId } = identifiers(payload)
     const now = this.now()
-    // A retained message the broker re-sends on subscribe says nothing about the device: it keeps the live time.
-    this.db.prepare(`
-      INSERT INTO mqtt_topics (connectionId, topic, at, size, retained, eventId, traceId, liveAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT (connectionId, topic) DO UPDATE SET at = excluded.at, size = excluded.size, retained = excluded.retained,
-        eventId = excluded.eventId, traceId = excluded.traceId, liveAt = COALESCE(excluded.liveAt, mqtt_topics.liveAt)
-    `).run(connectionId, topic, now, payload.length, retained ? 1 : 0, eventId, traceId, retained ? null : now)
-    this.db.prepare(`
-      DELETE FROM mqtt_topics WHERE connectionId = ? AND topic NOT IN
-        (SELECT topic FROM mqtt_topics WHERE connectionId = ? ORDER BY at DESC, rowid DESC LIMIT ?)
-    `).run(connectionId, connectionId, topicLimit)
+    this.writes.record({ connectionId, topic, at: now, size: payload.length, retained, eventId, traceId, liveAt: retained ? null : now })
   }
 
   state(connectionId: string): MqttState | undefined {
@@ -108,29 +173,27 @@ export class MqttSubscriber {
     return state && { ...state }
   }
 
-  topics(connectionId: string, heartbeats: MqttHeartbeats = {}): MqttTopic[] {
-    return (this.db.prepare('SELECT topic, at, size, retained, eventId, traceId, liveAt FROM mqtt_topics WHERE connectionId = ? ORDER BY topic')
-      .all(connectionId) as StoredTopic[])
-      .map(({ retained, eventId, traceId, liveAt, ...topic }) => {
-        const expected = Object.entries(heartbeats).filter(([filter]) => matches(filter, topic.topic)).map(([, seconds]) => seconds)
-        return {
-          ...topic, retained: retained === 1, ...(eventId ? { eventId } : {}), ...(traceId ? { traceId } : {}),
-          ...(expected.length ? { heartbeat: this.heartbeat(connectionId, liveAt ?? undefined, Math.min(...expected) as HeartbeatSeconds) } : {}),
-        }
-      })
+  async topics(connectionId: string, heartbeats: MqttHeartbeats = {}): Promise<MqttTopic[]> {
+    return (await this.read(connectionId)).map(({ connectionId: _id, eventId, traceId, liveAt, ...topic }) => {
+      const expected = Object.entries(heartbeats).filter(([filter]) => matches(filter, topic.topic)).map(([, seconds]) => seconds)
+      return {
+        ...topic, ...(eventId ? { eventId } : {}), ...(traceId ? { traceId } : {}),
+        ...(expected.length ? { heartbeat: this.heartbeat(connectionId, liveAt ?? undefined, Math.min(...expected) as HeartbeatSeconds) } : {}),
+      }
+    })
   }
 
   /** Filters without wildcards that are watched but have not sent anything yet. */
-  waiting(connectionId: string, heartbeats: MqttHeartbeats = {}): MqttConnection['waiting'] {
-    const seen = new Set((this.db.prepare('SELECT topic FROM mqtt_topics WHERE connectionId = ?').all(connectionId) as { topic: string }[]).map(row => row.topic))
+  async waiting(connectionId: string, heartbeats: MqttHeartbeats = {}, rows?: TopicEntry[]): Promise<MqttConnection['waiting']> {
+    const seen = new Set((rows ?? await this.read(connectionId)).map(row => row.topic))
     return Object.entries(heartbeats).filter(([filter]) => !/[+#]/.test(filter) && !seen.has(filter)).sort(([a], [b]) => a.localeCompare(b))
       .map(([topic, seconds]) => ({ topic, heartbeat: this.heartbeat(connectionId, undefined, seconds) }))
   }
 
   /** Topics and waiting filters whose heartbeat is missed now, with their last live message (null: none so far). */
-  missed(connectionId: string, heartbeats: MqttHeartbeats): MqttMiss[] {
-    const rows = this.db.prepare('SELECT topic, liveAt FROM mqtt_topics WHERE connectionId = ?').all(connectionId) as { topic: string; liveAt: number | null }[]
-    const waiting = this.waiting(connectionId, heartbeats).map(({ topic }) => ({ topic, liveAt: null }))
+  async missed(connectionId: string, heartbeats: MqttHeartbeats): Promise<MqttMiss[]> {
+    const rows = await this.read(connectionId)
+    const waiting = (await this.waiting(connectionId, heartbeats, rows)).map(({ topic }) => ({ topic, liveAt: null }))
     return [...rows, ...waiting].flatMap(({ topic, liveAt }) => {
       const expected = Object.entries(heartbeats).filter(([filter]) => matches(filter, topic)).map(([, seconds]) => seconds)
       if (!expected.length) return []
@@ -155,5 +218,7 @@ export class MqttSubscriber {
     const clients = [...this.clients.values()].map(({ client }) => client)
     this.clients.clear()
     await Promise.all(clients.map(client => new Promise<void>(resolve => client.end(true, {}, () => resolve()))))
+    await this.forgotten
+    await this.writes.stop()
   }
 }

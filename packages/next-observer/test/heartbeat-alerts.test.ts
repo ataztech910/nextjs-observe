@@ -99,7 +99,7 @@ it('finds a silent device on the broker once, also after Observer restarts', asy
   const db = new DatabaseSync(':memory:')
   const clock = { now: 1_000_000 }
   const records = MemoryRecordStore.open()
-  let settings = new MqttSettings(records, db, () => clock.now)
+  let settings = new MqttSettings(records, () => clock.now)
   let stop = settings.startSync()
   const saved = await settings.save({ project: 'shop', url, topics: ['devices/+/beat', 'gate/main'], heartbeats: { 'devices/+/beat': 60, 'gate/main': 300 } })
   const connected = () => vi.waitFor(async () => expect((await settings.list())[0].state?.state).toBe('connected'))
@@ -118,7 +118,7 @@ it('finds a silent device on the broker once, also after Observer restarts', asy
   expect(transport).toHaveBeenCalledTimes(2)
 
   await stop()
-  settings = new MqttSettings(records, db, () => clock.now)
+  settings = new MqttSettings(records, () => clock.now)
   stop = settings.startSync()
   await connected()
   clock.now += 301_000
@@ -129,8 +129,7 @@ it('finds a silent device on the broker once, also after Observer restarts', asy
 
 it('accepts a heartbeat rule only for a saved connection and a filter with a heartbeat', async () => {
   const ownerAuth = new OwnerAuthStore(':memory:')
-  const db = new DatabaseSync(':memory:')
-  const mqtt = new MqttSettings(MemoryRecordStore.open(), db)
+  const mqtt = new MqttSettings(MemoryRecordStore.open())
   const collector = await startCollector({ port: 0, ownerAuth, mqtt, storage: new MemoryStorage(), uiDir: false })
   try {
     const base = collector.url
@@ -150,6 +149,6 @@ it('accepts a heartbeat rule only for a saved connection and a filter with a hea
     expect((await create({ connectionId: saved.id, filter: 'devices/+/beat' })).status).toBe(200)
     expect((await create({ connectionId: saved.id })).status).toBe(200)
   } finally {
-    await collector.close(); ownerAuth.close(); db.close()
+    await collector.close(); ownerAuth.close()
   }
 })
