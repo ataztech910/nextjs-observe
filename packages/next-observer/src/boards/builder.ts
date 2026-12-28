@@ -127,17 +127,17 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
     const step = (tool: string) => emit({ type: 'step', tool })
     const changed = (board: Board) => emit({ type: 'board', board })
     /** What the Overview tab shows now, for the model to say. */
-    const overviewNow = () => {
-      const home = boards.home()
+    const overviewNow = async () => {
+      const home = await boards.home()
       if (!home) return 'the standard overview alone'
       const here = home.boards.findIndex((b) => b.id === boardId)
       return `${home.boards.length} board(s), ${home.mode}; this board ${here < 0 ? 'is not there' : `is number ${here + 1}`}`
     }
     // Every change is one Boards.change: validated in full, a new version. Items are applied one by one, so one bad
     // block does not cost the good ones; its error goes back to the model.
-    function apply(change: (board: Board) => unknown): { error?: string } {
+    async function apply(change: (board: Board) => unknown): Promise<{ error?: string }> {
       try {
-        const { board } = boards.change(boardId, change(boards.get(boardId)))
+        const { board } = await boards.change(boardId, change(await boards.get(boardId)))
         changed(board)
         return {}
       } catch (error) {
@@ -213,10 +213,11 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
       parameters: z.object({ updates: z.array(z.object({ id: z.string(), patch: loose })).min(1).max(MAX_BLOCKS) }),
       execute: async ({ updates }) => {
         step('update_blocks')
-        const errors = updates.flatMap(({ id, patch }) => {
-          const { error } = apply(() => ({ action: 'update', id, patch: mode === 'layout' ? { layout: patch.layout } : patch }))
-          return error ? [`${id}: ${error}`] : []
-        })
+        const errors: string[] = []
+        for (const { id, patch } of updates) {
+          const { error } = await apply(() => ({ action: 'update', id, patch: mode === 'layout' ? { layout: patch.layout } : patch }))
+          if (error) errors.push(`${id}: ${error}`)
+        }
         return { updated: updates.length - errors.length, errors }
       },
     })
@@ -247,15 +248,15 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
           step('add_blocks')
           const added: string[] = []
           const errors: string[] = []
-          blocks.forEach((block, i) => {
+          for (const [i, block] of blocks.entries()) {
             try {
-              const result = boards.change(boardId, { action: 'add', blocks: [block] })
+              const result = await boards.change(boardId, { action: 'add', blocks: [block] })
               added.push(...result.added)
               changed(result.board)
             } catch (error) {
               errors.push(`block ${i + 1}: ${(error as Error).message}`)
             }
-          })
+          }
           return { added, errors }
         },
       }),
@@ -276,12 +277,12 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
         execute: async ({ on, mode }) => {
           step('set_home')
           try {
-            boards.changeHome(on ? { add: boardId, mode } : { remove: boardId, mode })
+            await boards.changeHome(on ? { add: boardId, mode } : { remove: boardId, mode })
           } catch (error) {
-            if (error instanceof BoardError) return { error: error.message, overview: overviewNow() }
+            if (error instanceof BoardError) return { error: error.message, overview: await overviewNow() }
             throw error
           }
-          return { overview: overviewNow() }
+          return { overview: await overviewNow() }
         },
       }),
       new FunctionTool({
@@ -292,11 +293,11 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
           step('set_board')
           const errors: string[] = []
           if (title !== undefined || description !== undefined) {
-            const { error } = apply((board) => ({ action: 'rename', title: title ?? board.title, ...(description !== undefined ? { description } : {}) }))
+            const { error } = await apply((board) => ({ action: 'rename', title: title ?? board.title, ...(description !== undefined ? { description } : {}) }))
             if (error) errors.push(error)
           }
           if (theme) {
-            const { error } = apply(() => ({ action: 'theme', theme }))
+            const { error } = await apply(() => ({ action: 'theme', theme }))
             if (error) errors.push(error)
           }
           return { errors }
@@ -310,16 +311,16 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
       const text = message.trim()
       if (!text) throw new BoardError(400, 'say what the board should show')
       if (text.length > MAX_MESSAGE) throw new BoardError(400, `a request is at most ${MAX_MESSAGE} characters`)
-      const board = boards.get(boardId)
-      // Reserved before any await: two requests about one board would change it over each other.
+      const board = await boards.get(boardId)
+      // Reserved before any later await: two requests about one board would change it over each other.
       if (busy.has(boardId)) throw new BoardError(409, 'the board is being changed by an earlier request — wait for it to finish')
       busy.add(boardId)
       try {
-        const history = boards.store.messages(boardId).filter((entry) => entry.role !== 'assistant' || !isBoardToolReply(entry.text)).slice(-CONTEXT_MESSAGES)
+        const history = (await boards.messages(boardId)).filter((entry) => entry.role !== 'assistant' || !isBoardToolReply(entry.text)).slice(-CONTEXT_MESSAGES)
         const source = goalSource ?? history.findLast((entry) => entry.goalSource)?.goalSource
         const evidence = source && options.goalEvidence?.(source)
         if (goalSource && !evidence) throw new BoardError(404, 'The attached session or event is no longer available.')
-        boards.store.addMessage(boardId, { role: 'user', text, atMs: Date.now(), ...(goalSource ? { goalSource } : {}) })
+        await boards.addMessage(boardId, { role: 'user', text, atMs: Date.now(), ...(goalSource ? { goalSource } : {}) })
         const prompt = [
           describeBoard(board),
           source && evidence ? `Recorded example for the goal (use for this request or a related follow-up): ${JSON.stringify({ ...source, ...evidence })}` : '',
@@ -343,8 +344,8 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
         }
 
         // Check the saved coordinates. A prose reply or a successful tool call may still leave them unchanged.
-        function layoutChanged() {
-          const current = boards.get(boardId)
+        async function layoutChanged() {
+          const current = await boards.get(boardId)
           return board.blocks.some((before) => {
             const after = current.blocks.find((block) => block.id === before.id)
             return after && (after.layout.x !== before.layout.x || after.layout.y !== before.layout.y ||
@@ -361,15 +362,15 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
         if (signal?.aborted) return emit({ type: 'error', message: 'stopped' })
 
         const badReply = isBoardToolReply(reply) || isBoardToolReply(failure ?? '') || (!reply && !failure)
-        const needsLayout = editLayout && !layoutChanged()
+        const needsLayout = editLayout && !await layoutChanged()
         if (needsLayout && (!failure || badReply)) {
           // Coordinates are still unchanged. Retry only block updates and omit the conversation that may have asked for advice.
-          const retry = await answer(`${describeBoard(boards.get(boardId))}\n\nRequest: ${text}\n\n${move}`, 'layout')
+          const retry = await answer(`${describeBoard(await boards.get(boardId))}\n\nRequest: ${text}\n\n${move}`, 'layout')
           reply = retry.reply
           failure = retry.failure
         } else if (badReply && !editLayout) {
           // Other malformed calls are retried for prose without repeating mutations.
-          const retry = await answer(`${prompt}\n\nCurrent state after the first attempt:\n${describeBoard(boards.get(boardId))}\n\n${readOnly ? advice : 'Summarize what was applied and what is pending in plain language. This follow-up is read-only.'}`, 'advice')
+          const retry = await answer(`${prompt}\n\nCurrent state after the first attempt:\n${describeBoard(await boards.get(boardId))}\n\n${readOnly ? advice : 'Summarize what was applied and what is pending in plain language. This follow-up is read-only.'}`, 'advice')
           reply = retry.reply
           failure = retry.failure
         }
@@ -379,20 +380,20 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
         if (isBoardToolReply(failure ?? '')) failure = undefined
         if (editLayout) {
           const russian = /[а-яё]/i.test(text)
-          if (layoutChanged()) {
+          if (await layoutChanged()) {
             reply = russian ? 'Расположение блоков обновлено.' : 'Updated the block layout.'
           } else if (!failure && (reply.length > 180 || !reply.endsWith('?'))) {
             reply = russian ? 'Расположение блоков не изменилось.' : 'The block layout is unchanged.'
           }
         }
         if (!reply && !failure) reply = INCOMPLETE_REPLY
-        const version = boards.get(boardId).version
+        const version = (await boards.get(boardId)).version
         if (failure && !reply) {
           emit({ type: 'error', message: failure })
-          boards.store.addMessage(boardId, { role: 'assistant', text: `Could not finish: ${failure}`, atMs: Date.now(), version })
+          await boards.addMessage(boardId, { role: 'assistant', text: `Could not finish: ${failure}`, atMs: Date.now(), version })
           return
         }
-        boards.store.addMessage(boardId, { role: 'assistant', text: reply.trim(), atMs: Date.now(), version })
+        await boards.addMessage(boardId, { role: 'assistant', text: reply.trim(), atMs: Date.now(), version })
         emit({ type: 'reply', text: reply.trim() })
       } finally {
         busy.delete(boardId)

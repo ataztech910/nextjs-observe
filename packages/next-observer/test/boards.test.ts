@@ -68,52 +68,52 @@ const stores: [string, () => BoardStore][] = [
 ]
 
 describe.each(stores)('%s board store', (_name, make) => {
-  it('creates, lists newest first, changes and deletes boards', () => {
+  it('creates, lists newest first, changes and deletes boards', async () => {
     let clock = NOW
     const boards = new Boards(make(), () => clock++)
-    const first = boards.create({ title: 'Markets' })
-    const second = boards.create({ title: 'Checks', description: 'what the robots see' })
-    expect(boards.list().map((b) => b.title)).toEqual(['Checks', 'Markets'])
-    const { board, added } = boards.change(first.id, { action: 'add', blocks: [{ title: 'p95', source: operation }, { title: 'Note', source: { kind: 'note', text: 'hello' } }] })
+    const first = await boards.create({ title: 'Markets' })
+    const second = await boards.create({ title: 'Checks', description: 'what the robots see' })
+    expect((await boards.list()).map((b) => b.title)).toEqual(['Checks', 'Markets'])
+    const { board, added } = await boards.change(first.id, { action: 'add', blocks: [{ title: 'p95', source: operation }, { title: 'Note', source: { kind: 'note', text: 'hello' } }] })
     expect(added).toHaveLength(2)
     expect(board.version).toBe(2)
-    expect(boards.list()[0]).toMatchObject({ id: first.id, blocks: 2 })
-    const renamed = boards.change(first.id, { action: 'rename', title: 'Market health' }, 2).board
+    expect((await boards.list())[0]).toMatchObject({ id: first.id, blocks: 2 })
+    const renamed = (await boards.change(first.id, { action: 'rename', title: 'Market health' }, 2)).board
     expect(renamed).toMatchObject({ title: 'Market health', version: 3 })
-    const moved = boards.change(first.id, { action: 'update', id: added[0], patch: { layout: { x: 6, y: 0, w: 6, h: 3 }, style: { size: 'XL', accent: 'red' } } }).board
+    const moved = (await boards.change(first.id, { action: 'update', id: added[0], patch: { layout: { x: 6, y: 0, w: 6, h: 3 }, style: { size: 'XL', accent: 'red' } } })).board
     expect(moved.blocks[0]).toMatchObject({ layout: { x: 6, y: 0, w: 6, h: 3 }, style: { size: 'XL', accent: 'red' } })
-    expect(boards.change(first.id, { action: 'theme', theme: { scale: 'L' } }).board.theme).toEqual({ mode: 'auto', density: 'comfortable', scale: 'L' })
-    expect(boards.change(first.id, { action: 'remove', ids: [added[1]] }).board.blocks.map((b) => b.id)).toEqual([added[0]])
-    expect(boards.store.versions(first.id).map((b) => b.version)).toEqual([6, 5, 4, 3, 2, 1])
-    boards.remove(second.id)
-    expect(() => boards.get(second.id)).toThrow('board not found')
-    expect(boards.store.versions(second.id)).toEqual([])
+    expect((await boards.change(first.id, { action: 'theme', theme: { scale: 'L' } })).board.theme).toEqual({ mode: 'auto', density: 'comfortable', scale: 'L' })
+    expect((await boards.change(first.id, { action: 'remove', ids: [added[1]] })).board.blocks.map((b) => b.id)).toEqual([added[0]])
+    expect((await boards.versions(first.id)).map((b) => b.version)).toEqual([6, 5, 4, 3, 2, 1])
+    await boards.remove(second.id)
+    await expect(boards.get(second.id)).rejects.toThrow('board not found')
+    expect(await boards.versions(second.id)).toEqual([])
   })
 
-  it('saves a resized block and its displaced neighbors in one version', () => {
+  it('saves a resized block and its displaced neighbors in one version', async () => {
     const boards = new Boards(make())
-    const { id } = boards.create({ title: 'Layout' })
-    const { board, added: [left, right, bottom] } = boards.change(id, { action: 'add', blocks: [
+    const { id } = await boards.create({ title: 'Layout' })
+    const { board, added: [left, right, bottom] } = await boards.change(id, { action: 'add', blocks: [
       { title: 'Left', source: operation, layout: { x: 0, y: 0, w: 4, h: 2 } },
       { title: 'Right', source: operation, layout: { x: 4, y: 0, w: 4, h: 2 } },
       { title: 'Bottom', source: operation, layout: { x: 0, y: 2, w: 12, h: 2 } },
     ] })
-    const first = boards.change(id, { action: 'layout', id: left, layout: { x: 0, y: 0, w: 8, h: 2 } }, board.version).board
+    const first = (await boards.change(id, { action: 'layout', id: left, layout: { x: 0, y: 0, w: 8, h: 2 } }, board.version)).board
     expect(first.version).toBe(board.version + 1)
     expect(first.blocks.find((block) => block.id === right)?.layout).toEqual({ x: 8, y: 0, w: 4, h: 2 })
     expect(first.blocks.find((block) => block.id === bottom)).toEqual(board.blocks[2])
 
     const resize = { action: 'layout', id: left, layout: { x: 0, y: 0, w: 12, h: 2 } }
-    expect(() => boards.change(id, resize, board.version)).toThrow('the board changed')
-    const second = boards.change(id, resize, first.version).board
+    await expect(boards.change(id, resize, board.version)).rejects.toThrow('the board changed')
+    const second = (await boards.change(id, resize, first.version)).board
     expect(second.blocks.find((block) => block.id === right)?.layout).toEqual({ x: 8, y: 4, w: 4, h: 2 })
-    expect(boards.change(id, resize, second.version).board).toEqual(second)
+    expect((await boards.change(id, resize, second.version)).board).toEqual(second)
   })
 
-  it('accepts a complete, nonoverlapping layout and rejects missing, duplicate or overlapping blocks', () => {
+  it('accepts a complete, nonoverlapping layout and rejects missing, duplicate or overlapping blocks', async () => {
     const boards = new Boards(make())
-    const { id } = boards.create({ title: 'Board' })
-    const { board, added: [left, right] } = boards.change(id, { action: 'add', blocks: [
+    const { id } = await boards.create({ title: 'Board' })
+    const { board, added: [left, right] } = await boards.change(id, { action: 'add', blocks: [
       { title: 'Left', source: operation, layout: { x: 0, y: 0, w: 4, h: 2 } },
       { title: 'Right', source: operation, layout: { x: 4, y: 0, w: 4, h: 2 } },
     ] })
@@ -121,76 +121,76 @@ describe.each(stores)('%s board store', (_name, make) => {
       { id: left, layout: { x: 4, y: 0, w: 4, h: 2 } },
       { id: right, layout: { x: 0, y: 0, w: 4, h: 2 } },
     ]
-    const save = (next = positions, version = board.version) => boards.change(id, { action: 'set_layout', positions: next }, version).board
-    expect(() => save([positions[0]])).toThrow('each existing block')
-    expect(() => save([positions[0], positions[0]])).toThrow('each existing block')
-    expect(() => save([positions[0], { ...positions[1], layout: positions[0].layout }])).toThrow('cannot overlap')
-    const saved = save()
+    const save = async (next = positions, version = board.version) => (await boards.change(id, { action: 'set_layout', positions: next }, version)).board
+    await expect(save([positions[0]])).rejects.toThrow('each existing block')
+    await expect(save([positions[0], positions[0]])).rejects.toThrow('each existing block')
+    await expect(save([positions[0], { ...positions[1], layout: positions[0].layout }])).rejects.toThrow('cannot overlap')
+    const saved = await save()
     expect(saved.version).toBe(board.version + 1)
     expect(saved.blocks).toEqual(board.blocks.map((block, index) => ({ ...block, layout: positions[index].layout })))
-    expect(() => save()).toThrow('the board changed')
+    await expect(save()).rejects.toThrow('the board changed')
   })
 
-  it('refuses a change made on an older version, a block that is not there, and a new id', () => {
+  it('refuses a change made on an older version, a block that is not there, and a new id', async () => {
     const boards = new Boards(make())
-    const board = boards.create({ title: 'B' })
-    const { added } = boards.change(board.id, { action: 'add', blocks: [{ title: 'p95', source: operation }] })
-    expect(() => boards.change(board.id, { action: 'rename', title: 'C' }, 1)).toThrow(expect.objectContaining({ status: 409 }))
-    expect(() => boards.change(board.id, { action: 'remove', ids: ['b-nope'] })).toThrow(expect.objectContaining({ status: 404 }))
-    expect(() => boards.change(board.id, { action: 'update', id: added[0], patch: { id: 'b-other' } })).toThrow('keeps its id')
-    expect(() => boards.change(board.id, { action: 'update', id: added[0], patch: { view: 'table' } })).toThrow('shown as stat')
-    expect(() => boards.change(board.id, { action: 'paint', color: 'pink' })).toThrow(expect.objectContaining({ status: 400 }))
-    expect(() => boards.create({ title: '' })).toThrow(expect.objectContaining({ status: 400 }))
-    expect(boards.get(board.id).version).toBe(2)
+    const board = await boards.create({ title: 'B' })
+    const { added } = await boards.change(board.id, { action: 'add', blocks: [{ title: 'p95', source: operation }] })
+    await expect(boards.change(board.id, { action: 'rename', title: 'C' }, 1)).rejects.toThrow(expect.objectContaining({ status: 409 }))
+    await expect(boards.change(board.id, { action: 'remove', ids: ['b-nope'] })).rejects.toThrow(expect.objectContaining({ status: 404 }))
+    await expect(boards.change(board.id, { action: 'update', id: added[0], patch: { id: 'b-other' } })).rejects.toThrow('keeps its id')
+    await expect(boards.change(board.id, { action: 'update', id: added[0], patch: { view: 'table' } })).rejects.toThrow('shown as stat')
+    await expect(boards.change(board.id, { action: 'paint', color: 'pink' })).rejects.toThrow(expect.objectContaining({ status: 400 }))
+    await expect(boards.create({ title: '' })).rejects.toThrow(expect.objectContaining({ status: 400 }))
+    expect((await boards.get(board.id)).version).toBe(2)
   })
 
-  it('keeps the chat of a board in order, the latest lines only, and forgets it with the board', () => {
+  it('keeps the chat of a board in order, the latest lines only, and forgets it with the board', async () => {
     const boards = new Boards(make())
-    const board = boards.create({ title: 'Talk' })
-    const other = boards.create({ title: 'Other' })
-    for (let i = 0; i < KEPT_MESSAGES + 3; i++) boards.store.addMessage(board.id, { role: i % 2 ? 'assistant' : 'user', text: `line ${i}`, atMs: i, ...(i % 2 ? { version: i } : {}) })
-    boards.store.addMessage(other.id, { role: 'user', text: 'elsewhere', atMs: 0 })
-    const lines = boards.store.messages(board.id)
+    const board = await boards.create({ title: 'Talk' })
+    const other = await boards.create({ title: 'Other' })
+    for (let i = 0; i < KEPT_MESSAGES + 3; i++) await boards.addMessage(board.id, { role: i % 2 ? 'assistant' : 'user', text: `line ${i}`, atMs: i, ...(i % 2 ? { version: i } : {}) })
+    await boards.addMessage(other.id, { role: 'user', text: 'elsewhere', atMs: 0 })
+    const lines = await boards.messages(board.id)
     expect(lines).toHaveLength(KEPT_MESSAGES)
     expect(lines[0]).toEqual({ role: 'assistant', text: 'line 3', atMs: 3, version: 3 })
     expect(lines.at(-1)!.text).toBe(`line ${KEPT_MESSAGES + 2}`)
-    boards.remove(board.id)
-    expect(boards.store.messages(board.id)).toEqual([])
-    expect(boards.store.messages(other.id)).toHaveLength(1)
+    await boards.remove(board.id)
+    expect(await boards.messages(board.id)).toEqual([])
+    expect(await boards.messages(other.id)).toHaveLength(1)
   })
 
-  it('puts up to ten boards on the Overview tab, in the order they came, and forgets one when it goes', () => {
+  it('puts up to ten boards on the Overview tab, in the order they came, and forgets one when it goes', async () => {
     const boards = new Boards(make())
-    const a = boards.create({ title: 'A' })
-    const b = boards.create({ title: 'B' })
-    const titles = () => boards.home()?.boards.map((x) => x.title)
-    expect(boards.home()).toBeUndefined()
-    boards.changeHome({ add: a.id })
-    expect(boards.home()).toMatchObject({ boards: [{ title: 'A' }], mode: 'stack' })
-    boards.changeHome({ add: a.id, mode: 'tabs' })
+    const a = await boards.create({ title: 'A' })
+    const b = await boards.create({ title: 'B' })
+    const titles = async () => (await boards.home())?.boards.map((x) => x.title)
+    expect(await boards.home()).toBeUndefined()
+    await boards.changeHome({ add: a.id })
+    expect(await boards.home()).toMatchObject({ boards: [{ title: 'A' }], mode: 'stack' })
+    await boards.changeHome({ add: a.id, mode: 'tabs' })
     // Another board joins after it — nothing is replaced — and the layout chosen before stays.
-    boards.changeHome({ add: b.id })
-    expect(titles()).toEqual(['A', 'B'])
-    expect(boards.home()?.mode).toBe('tabs')
+    await boards.changeHome({ add: b.id })
+    expect(await titles()).toEqual(['A', 'B'])
+    expect((await boards.home())?.mode).toBe('tabs')
     // Adding one already there keeps its place.
-    boards.changeHome({ add: a.id })
-    expect(titles()).toEqual(['A', 'B'])
-    boards.changeHome({ mode: 'overview-collapsed' })
-    expect(boards.home()?.mode).toBe('overview-collapsed')
-    expect(() => boards.changeHome({ mode: 'sideways' })).toThrow('mode is one of')
-    expect(() => boards.changeHome({ add: 'aaaaaaaaaaaa' })).toThrow('board not found')
+    await boards.changeHome({ add: a.id })
+    expect(await titles()).toEqual(['A', 'B'])
+    await boards.changeHome({ mode: 'overview-collapsed' })
+    expect((await boards.home())?.mode).toBe('overview-collapsed')
+    await expect(boards.changeHome({ mode: 'sideways' })).rejects.toThrow('mode is one of')
+    await expect(boards.changeHome({ add: 'aaaaaaaaaaaa' })).rejects.toThrow('board not found')
     // Ten at most.
-    for (let i = 0; i < 8; i++) boards.changeHome({ add: boards.create({ title: `X${i}` }).id })
-    expect(titles()).toHaveLength(10)
-    expect(() => boards.changeHome({ add: boards.create({ title: 'Eleventh' }).id })).toThrow('at most 10 boards')
-    boards.changeHome({ remove: b.id })
-    expect(titles()).toEqual(['A', 'X0', 'X1', 'X2', 'X3', 'X4', 'X5', 'X6', 'X7'])
-    boards.remove(a.id)
-    expect(titles()?.[0]).toBe('X0')
+    for (let i = 0; i < 8; i++) await boards.changeHome({ add: (await boards.create({ title: `X${i}` })).id })
+    expect(await titles()).toHaveLength(10)
+    await expect(boards.changeHome({ add: (await boards.create({ title: 'Eleventh' })).id })).rejects.toThrow('at most 10 boards')
+    await boards.changeHome({ remove: b.id })
+    expect(await titles()).toEqual(['A', 'X0', 'X1', 'X2', 'X3', 'X4', 'X5', 'X6', 'X7'])
+    await boards.remove(a.id)
+    expect((await titles())?.[0]).toBe('X0')
     // Not just hidden: a deleted board's id is gone from the setting.
     expect(boards.store.home()?.boardIds).not.toContain(a.id)
-    boards.changeHome({ clear: true })
-    expect(boards.home()).toBeUndefined()
+    await boards.changeHome({ clear: true })
+    expect(await boards.home()).toBeUndefined()
     expect(boards.store.home()).toBeUndefined()
   })
 
@@ -202,33 +202,33 @@ describe.each(stores)('%s board store', (_name, make) => {
     expect(homeSetting(null)).toBeUndefined()
   })
 
-  it('holds at most 24 blocks and keeps the last versions only', () => {
+  it('holds at most 24 blocks and keeps the last versions only', async () => {
     const boards = new Boards(make())
-    const board = boards.create({ title: 'Full' })
-    boards.change(board.id, { action: 'add', blocks: Array.from({ length: 24 }, (_, i) => ({ title: `n${i}`, source: { kind: 'note', text: 'x' } })) })
-    expect(() => boards.change(board.id, { action: 'add', blocks: [{ title: 'one more', source: { kind: 'note', text: 'x' } }] })).toThrow('at most 24')
-    for (let i = 0; i < KEPT_VERSIONS + 5; i++) boards.change(board.id, { action: 'rename', title: `Full ${i}` })
-    const versions = boards.store.versions(board.id)
+    const board = await boards.create({ title: 'Full' })
+    await boards.change(board.id, { action: 'add', blocks: Array.from({ length: 24 }, (_, i) => ({ title: `n${i}`, source: { kind: 'note', text: 'x' } })) })
+    await expect(boards.change(board.id, { action: 'add', blocks: [{ title: 'one more', source: { kind: 'note', text: 'x' } }] })).rejects.toThrow('at most 24')
+    for (let i = 0; i < KEPT_VERSIONS + 5; i++) await boards.change(board.id, { action: 'rename', title: `Full ${i}` })
+    const versions = await boards.versions(board.id)
     expect(versions).toHaveLength(KEPT_VERSIONS)
     expect(versions[0].version).toBe(KEPT_VERSIONS + 7)
   })
 })
 
 describe('SqliteBoardStore', () => {
-  it('keeps boards and their versions across a restart', () => {
+  it('keeps boards and their versions across a restart', async () => {
     dir = mkdtempSync(join(tmpdir(), 'observer-boards-'))
     const path = join(dir, 'traces.sqlite')
     const first = new SqliteBoardStore(path)
     const boards = new Boards(first)
-    const board = boards.create({ title: 'Kept' })
-    boards.change(board.id, { action: 'add', blocks: [{ title: 'p95', source: operation }] })
+    const board = await boards.create({ title: 'Kept' })
+    await boards.change(board.id, { action: 'add', blocks: [{ title: 'p95', source: operation }] })
     first.close()
     const again = new Boards(new SqliteBoardStore(path))
-    expect(again.get(board.id)).toMatchObject({ title: 'Kept', version: 2, blocks: [{ title: 'p95', view: 'stat' }] })
-    expect(again.store.versions(board.id).map((b) => b.version)).toEqual([2, 1])
-    again.changeHome({ add: board.id, mode: 'board-collapsed' })
+    expect(await again.get(board.id)).toMatchObject({ title: 'Kept', version: 2, blocks: [{ title: 'p95', view: 'stat' }] })
+    expect((await again.versions(board.id)).map((b) => b.version)).toEqual([2, 1])
+    await again.changeHome({ add: board.id, mode: 'board-collapsed' })
     again.store.close?.()
-    expect(new Boards(new SqliteBoardStore(path)).home()).toMatchObject({ boards: [{ title: 'Kept' }], mode: 'board-collapsed' })
+    expect(await new Boards(new SqliteBoardStore(path)).home()).toMatchObject({ boards: [{ title: 'Kept' }], mode: 'board-collapsed' })
   })
 })
 

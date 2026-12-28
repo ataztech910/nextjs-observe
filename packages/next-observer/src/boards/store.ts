@@ -135,28 +135,42 @@ export class Boards {
     this.now = now
   }
 
-  list() {
+  async list() {
     return this.store.list().map(({ id, title, description, blocks, updatedAt }) => ({ id, title, ...(description ? { description } : {}), blocks: blocks.length, updatedAt }))
   }
 
-  get(id: string): Board {
+  async get(id: string): Promise<Board> {
     const board = this.store.get(id)
     if (!board) throw new BoardError(404, 'board not found')
     return board
   }
 
-  create(input: { title: unknown; description?: unknown }): Board {
+  /** Stored versions of a board, newest first. */
+  async versions(id: string): Promise<Board[]> {
+    return this.store.versions(id)
+  }
+
+  /** The board's chat, oldest first. */
+  async messages(id: string): Promise<BoardMessage[]> {
+    return this.store.messages(id)
+  }
+
+  async addMessage(id: string, message: BoardMessage): Promise<void> {
+    this.store.addMessage(id, message)
+  }
+
+  async create(input: { title: unknown; description?: unknown }): Promise<Board> {
     const board = validBoard({ id: boardId(), title: input.title, ...(input.description ? { description: input.description } : {}), theme: DEFAULT_THEME, blocks: [], version: 1, updatedAt: this.now() })
     this.store.put(board)
     return board
   }
 
-  remove(id: string): void {
+  async remove(id: string): Promise<void> {
     if (!this.store.remove(id)) throw new BoardError(404, 'board not found')
   }
 
   /** The boards on the Overview tab, in order, and how they sit there; undefined: the standard overview alone. */
-  home(): { boards: Board[]; mode: HomeMode } | undefined {
+  async home(): Promise<{ boards: Board[]; mode: HomeMode } | undefined> {
     const setting = this.store.home()
     const boards = (setting?.boardIds ?? []).map((id) => this.store.get(id)).filter((b): b is Board => b !== undefined)
     return setting && boards.length ? { boards, mode: setting.mode } : undefined
@@ -167,13 +181,13 @@ export class Boards {
    * already there stays where it is), `remove` takes one off, `mode` sets the layout (kept otherwise), `clear` leaves
    * the standard overview alone.
    */
-  changeHome(change: { add?: string; remove?: string; mode?: unknown; clear?: boolean }): void {
+  async changeHome(change: { add?: string; remove?: string; mode?: unknown; clear?: boolean }): Promise<void> {
     if (change.mode !== undefined && !HOME_MODES.includes(change.mode as HomeMode)) throw new BoardError(400, `mode is one of ${HOME_MODES.join(', ')}`)
     if (change.clear) return this.store.setHome(undefined)
     let setting = this.store.home()
     if (change.remove !== undefined) setting = withoutBoard(setting, change.remove)
     if (change.add !== undefined) {
-      this.get(change.add)
+      await this.get(change.add)
       const boardIds = setting?.boardIds ?? []
       if (!boardIds.includes(change.add)) {
         if (boardIds.length >= MAX_HOME_BOARDS) throw new BoardError(409, `the Overview tab holds at most ${MAX_HOME_BOARDS} boards: take one off first`)
@@ -188,11 +202,11 @@ export class Boards {
    * Applies one change. `version` is the board the change was made on: when somebody else saved in between, the change
    * is refused (409) instead of overwriting theirs. Without it (a pin from the chat) the change goes on the latest.
    */
-  change(id: string, input: unknown, version?: number): { board: Board; added: string[] } {
+  async change(id: string, input: unknown, version?: number): Promise<{ board: Board; added: string[] }> {
     const parsed = boardAction.safeParse(input)
     if (!parsed.success) throw new BoardError(400, z.prettifyError(parsed.error))
     const action = parsed.data
-    const current = this.get(id)
+    const current = await this.get(id)
     if (version !== undefined && version !== current.version) throw new BoardError(409, `the board changed (version ${current.version}, not ${version}): reload it`)
     const added: string[] = []
     let blocks: Block[] = current.blocks
