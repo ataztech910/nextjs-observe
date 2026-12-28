@@ -237,6 +237,22 @@ it('retries a heartbeat alert whose rule could not be claimed', async () => {
   expect(await alerts.history()).toMatchObject([{ source: 'heartbeat', status: 'sent' }])
 })
 
+it('sends a heartbeat alert when the history trim fails', async () => {
+  const transport = vi.fn<typeof fetch>(async () => Response.json({ ok: true, result: { message_id: 44 } }))
+  let failing = false
+  const flaky = around(MemoryRecordStore.open(), 'alert_deliveries', 'find', async (call) => { if (failing) throw new Error('database down'); return call() })
+  const alerts = new TelegramAlerts(flaky, transport)
+  const connectionId = '00000000-0000-4000-8000-000000000006'
+  await alerts.save({ enabled: true, chatId: settings.chatId, botToken }, false)
+  await alerts.changeRules({ action: 'create', rule: { name: 'Gate', enabled: true, cooldownMinutes: 0, condition: { kind: 'heartbeat', connectionId } } }, () => {})
+  failing = true
+  await alerts.heartbeatMisses([{ connectionId, project: 'shop', topic: 'gate/f', liveAt: null, expectedSeconds: 60 as const }], 'https://observer.example')
+  await alerts.close()
+  failing = false
+  expect(transport).toHaveBeenCalledOnce()
+  expect(await alerts.history()).toMatchObject([{ source: 'heartbeat', status: 'sent' }])
+})
+
 it('keeps the newest 1000 deliveries', async () => {
   const records = MemoryRecordStore.open()
   const alerts = new TelegramAlerts(records, vi.fn<typeof fetch>())

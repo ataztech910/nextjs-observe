@@ -298,7 +298,8 @@ export class TelegramAlerts {
         free()
         return { done: this.delivery(id) }
       }
-      await this.trim(deliveries, now)
+      // Housekeeping: the next delivery trims again, so a failure here does not stop this one.
+      await this.trim(deliveries, now).catch(() => console.warn('[next-observer] could not trim the alert history'))
       // A claim that fails takes its record with it, so the next check retries the alert.
       const claimed = status !== 'sending' || !claim || await claim().catch(async (error: unknown) => {
         await deliveries.delete({ id })
