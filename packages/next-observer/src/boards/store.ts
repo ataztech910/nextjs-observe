@@ -1,7 +1,8 @@
-// Where boards live. Two stores with one contract: in memory (no --trace-db) and in the --trace-db SQLite file.
-// Every saved board is also kept as a version, so a change can be taken back (the Undo of a later stage).
-import { randomBytes } from 'node:crypto'
+// Boards in the records database the Client chose. Every saved board is also kept as a version, so a change can be
+// taken back (the Undo of a later stage).
+import { randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import type { Collection, CollectionSchema, RecordStore } from '../storage/record-store.js'
 import type { SessionGoalSource } from './session-goal.js'
 import { arrangeLayout, overlaps, sameLayout } from './layout.js'
 import { BoardError, DEFAULT_THEME, MAX_BLOCKS, layoutSchema, makeBlock, themeSchema, validBlock, validBoard, type Board, type Block } from './spec.js'
@@ -43,65 +44,49 @@ export function withoutBoard(setting: HomeSetting | undefined, id: string): Home
 /** Chat lines kept per board; older ones go. */
 export const KEPT_MESSAGES = 200
 
-export interface BoardStore {
-  /** Newest change first. */
-  list(): Board[]
-  get(id: string): Board | undefined
-  /** Saves the board and keeps it as a version. */
-  put(board: Board): void
-  remove(id: string): boolean
-  /** Stored versions of a board, newest first. */
-  versions(id: string): Board[]
-  /** The board's chat, oldest first. */
-  messages(id: string): BoardMessage[]
-  addMessage(id: string, message: BoardMessage): void
-  /** The board shown on the Overview tab next to the standard overview, and how; undefined: the overview alone. */
-  home(): HomeSetting | undefined
-  setHome(setting: HomeSetting | undefined): void
-  close?(): void
-}
-
 /** Versions kept per board; older ones go. */
 export const KEPT_VERSIONS = 100
 
-export class MemoryBoardStore implements BoardStore {
-  private readonly boards = new Map<string, Board>()
-  private readonly history = new Map<string, Board[]>()
-  private readonly chats = new Map<string, BoardMessage[]>()
-  private homeSetting: HomeSetting | undefined
+const boardTable: CollectionSchema = { key: ['id'], indexes: [['updatedAt']], fields: { id: 'text', updatedAt: 'real', board: 'json' } }
+const versionTable: CollectionSchema = { key: ['id', 'version'], fields: { id: 'text', version: 'integer', board: 'json' } }
+const messageTable: CollectionSchema = {
+  key: ['id'], indexes: [['boardId', 'order']], fields: { id: 'text', boardId: 'text', order: 'real', message: 'json' },
+}
+const settingTable: CollectionSchema = { key: ['key'], fields: { key: 'text', value: 'json' } }
 
-  list(): Board[] {
-    return [...this.boards.values()].sort((a, b) => b.updatedAt - a.updatedAt)
-  }
-  get(id: string): Board | undefined {
-    return this.boards.get(id)
-  }
-  put(board: Board): void {
-    this.boards.set(board.id, board)
-    const versions = [board, ...(this.history.get(board.id) ?? [])].slice(0, KEPT_VERSIONS)
-    this.history.set(board.id, versions)
-  }
-  remove(id: string): boolean {
-    this.history.delete(id)
-    this.chats.delete(id)
-    this.homeSetting = withoutBoard(this.homeSetting, id)
-    return this.boards.delete(id)
-  }
-  versions(id: string): Board[] {
-    return this.history.get(id) ?? []
-  }
-  messages(id: string): BoardMessage[] {
-    return this.chats.get(id) ?? []
-  }
-  addMessage(id: string, message: BoardMessage): void {
-    this.chats.set(id, [...(this.chats.get(id) ?? []), message].slice(-KEPT_MESSAGES))
-  }
-  home(): HomeSetting | undefined {
-    return this.homeSetting
-  }
-  setHome(setting: HomeSetting | undefined): void {
-    this.homeSetting = setting
-  }
+async function collections(store: RecordStore) {
+  const [boards, versions, messages, settings] = await Promise.all([
+    // Not the table names of the old SQLite board store: a trace file it wrote keeps those, unused.
+    store.collection<{ id: string; updatedAt: number; board: Board }>('board_docs', boardTable),
+    store.collection<{ id: string; version: number; board: Board }>('board_doc_versions', versionTable),
+    store.collection<{ id: string; boardId: string; order: number; message: BoardMessage }>('board_chat', messageTable),
+    store.collection<{ key: string; value: unknown }>('board_options', settingTable),
+  ])
+  return { boards, versions, messages, settings }
+}
+type Collections = Awaited<ReturnType<typeof collections>>
+
+async function read(boards: Collection<{ id: string; board: Board }>, id: string): Promise<Board> {
+  const row = await boards.get({ id })
+  if (!row) throw new BoardError(404, 'board not found')
+  return row.board
+}
+
+/** Saves the board and keeps it as a version. */
+async function save({ boards, versions }: Collections, board: Board) {
+  await boards.put({ id: board.id, updatedAt: board.updatedAt, board })
+  await versions.put({ id: board.id, version: board.version, board })
+  await versions.delete({ id: board.id, version: { lte: board.version - KEPT_VERSIONS } })
+}
+
+async function readHome({ settings }: Collections): Promise<HomeSetting | undefined> {
+  const row = await settings.get({ key: 'home' })
+  return row ? homeSetting(row.value) : undefined
+}
+
+async function writeHome({ settings }: Collections, setting: HomeSetting | undefined) {
+  if (setting === undefined) await settings.delete({ key: 'home' })
+  else await settings.put({ key: 'home', value: setting })
 }
 
 const newId = (bytes: number) => randomBytes(bytes).toString('hex').slice(0, bytes * 2)
@@ -125,54 +110,86 @@ export const boardAction = z.discriminatedUnion('action', [
 ])
 export type BoardAction = z.infer<typeof boardAction>
 
-/** Board operations on top of a store: validation, ids, places and versions. */
+/** Board operations on top of a store: validation, ids, places and versions. A Context of the `RecordStore` Strategy. */
 export class Boards {
-  readonly store: BoardStore
+  private opened?: Promise<Collections>
+  private lastOrder = 0
+
+  private store: RecordStore
   private readonly now: () => number
 
-  constructor(store: BoardStore, now: () => number = Date.now) {
+  constructor(store: RecordStore, now: () => number = Date.now) {
     this.store = store
     this.now = now
   }
 
+  setStrategy(store: RecordStore): void {
+    this.store = store
+    this.opened = undefined
+  }
+
+  private open(): Promise<Collections> {
+    const store = this.store
+    this.opened ??= collections(store).catch((error) => {
+      if (this.store === store) this.opened = undefined
+      throw error
+    })
+    return this.opened
+  }
+
   async list() {
-    return this.store.list().map(({ id, title, description, blocks, updatedAt }) => ({ id, title, ...(description ? { description } : {}), blocks: blocks.length, updatedAt }))
+    const rows = await (await this.open()).boards.find({ orderBy: [['updatedAt', 'desc']] })
+    return rows.map(({ board: { id, title, description, blocks, updatedAt } }) => ({ id, title, ...(description ? { description } : {}), blocks: blocks.length, updatedAt }))
   }
 
   async get(id: string): Promise<Board> {
-    const board = this.store.get(id)
-    if (!board) throw new BoardError(404, 'board not found')
-    return board
+    return read((await this.open()).boards, id)
   }
 
   /** Stored versions of a board, newest first. */
   async versions(id: string): Promise<Board[]> {
-    return this.store.versions(id)
+    return (await (await this.open()).versions.find({ where: { id }, orderBy: [['version', 'desc']] })).map((row) => row.board)
   }
 
   /** The board's chat, oldest first. */
   async messages(id: string): Promise<BoardMessage[]> {
-    return this.store.messages(id)
+    return (await (await this.open()).messages.find({ where: { boardId: id }, orderBy: [['order', 'asc']] })).map((row) => row.message)
   }
 
+  /** Adds a chat line; `order` is the time plus a fraction, so lines of one millisecond keep the order they came in. */
   async addMessage(id: string, message: BoardMessage): Promise<void> {
-    this.store.addMessage(id, message)
+    const { messages } = await this.open()
+    this.lastOrder = Math.max(Date.now(), this.lastOrder + 0.001)
+    await messages.insert({ id: randomUUID(), boardId: id, order: this.lastOrder, message })
+    for (const old of await messages.find({ where: { boardId: id }, orderBy: [['order', 'desc']], offset: KEPT_MESSAGES })) {
+      await messages.delete({ id: old.id })
+    }
   }
 
   async create(input: { title: unknown; description?: unknown }): Promise<Board> {
     const board = validBoard({ id: boardId(), title: input.title, ...(input.description ? { description: input.description } : {}), theme: DEFAULT_THEME, blocks: [], version: 1, updatedAt: this.now() })
-    this.store.put(board)
+    await this.store.transaction(async (store) => save(await collections(store), board))
     return board
   }
 
   async remove(id: string): Promise<void> {
-    if (!this.store.remove(id)) throw new BoardError(404, 'board not found')
+    const removed = await this.store.transaction(async (store) => {
+      const c = await collections(store)
+      await c.versions.delete({ id })
+      await c.messages.delete({ boardId: id })
+      const home = await readHome(c)
+      if (home?.boardIds.includes(id)) await writeHome(c, withoutBoard(home, id))
+      return await c.boards.delete({ id }) > 0
+    })
+    if (!removed) throw new BoardError(404, 'board not found')
   }
 
   /** The boards on the Overview tab, in order, and how they sit there; undefined: the standard overview alone. */
   async home(): Promise<{ boards: Board[]; mode: HomeMode } | undefined> {
-    const setting = this.store.home()
-    const boards = (setting?.boardIds ?? []).map((id) => this.store.get(id)).filter((b): b is Board => b !== undefined)
+    const c = await this.open()
+    const setting = await readHome(c)
+    const rows = await Promise.all((setting?.boardIds ?? []).map((id) => c.boards.get({ id })))
+    const boards = rows.flatMap((row) => row ? [row.board] : [])
     return setting && boards.length ? { boards, mode: setting.mode } : undefined
   }
 
@@ -183,19 +200,22 @@ export class Boards {
    */
   async changeHome(change: { add?: string; remove?: string; mode?: unknown; clear?: boolean }): Promise<void> {
     if (change.mode !== undefined && !HOME_MODES.includes(change.mode as HomeMode)) throw new BoardError(400, `mode is one of ${HOME_MODES.join(', ')}`)
-    if (change.clear) return this.store.setHome(undefined)
-    let setting = this.store.home()
-    if (change.remove !== undefined) setting = withoutBoard(setting, change.remove)
-    if (change.add !== undefined) {
-      await this.get(change.add)
-      const boardIds = setting?.boardIds ?? []
-      if (!boardIds.includes(change.add)) {
-        if (boardIds.length >= MAX_HOME_BOARDS) throw new BoardError(409, `the Overview tab holds at most ${MAX_HOME_BOARDS} boards: take one off first`)
-        setting = { mode: setting?.mode ?? 'stack', boardIds: [...boardIds, change.add] }
+    await this.store.transaction(async (store) => {
+      const c = await collections(store)
+      if (change.clear) return writeHome(c, undefined)
+      let setting = await readHome(c)
+      if (change.remove !== undefined) setting = withoutBoard(setting, change.remove)
+      if (change.add !== undefined) {
+        await read(c.boards, change.add)
+        const boardIds = setting?.boardIds ?? []
+        if (!boardIds.includes(change.add)) {
+          if (boardIds.length >= MAX_HOME_BOARDS) throw new BoardError(409, `the Overview tab holds at most ${MAX_HOME_BOARDS} boards: take one off first`)
+          setting = { mode: setting?.mode ?? 'stack', boardIds: [...boardIds, change.add] }
+        }
       }
-    }
-    if (setting && change.mode !== undefined) setting = { ...setting, mode: change.mode as HomeMode }
-    this.store.setHome(setting)
+      if (setting && change.mode !== undefined) setting = { ...setting, mode: change.mode as HomeMode }
+      await writeHome(c, setting)
+    })
   }
 
   /**
@@ -206,7 +226,12 @@ export class Boards {
     const parsed = boardAction.safeParse(input)
     if (!parsed.success) throw new BoardError(400, z.prettifyError(parsed.error))
     const action = parsed.data
-    const current = await this.get(id)
+    // Read, checked and saved in one transaction: two observers changing one board at once cannot overwrite each other.
+    return await this.store.transaction(async (store) => this.apply(await collections(store), id, action, version))
+  }
+
+  private async apply(c: Collections, id: string, action: BoardAction, version?: number): Promise<{ board: Board; added: string[] }> {
+    const current = await read(c.boards, id)
     if (version !== undefined && version !== current.version) throw new BoardError(409, `the board changed (version ${current.version}, not ${version}): reload it`)
     const added: string[] = []
     let blocks: Block[] = current.blocks
@@ -267,7 +292,7 @@ export class Boards {
         break
     }
     const board = validBoard({ ...current, title, ...(description ? { description } : {}), theme, blocks, version: current.version + 1, updatedAt: this.now() })
-    this.store.put(board)
+    await save(c, board)
     return { board, added }
   }
 }

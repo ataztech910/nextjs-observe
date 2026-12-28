@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { PerformanceReports, RunCapture, MemoryStorage, startCollector, type Collector, type CollectorOptions, type NormalizedSpan, type StorageAdapter } from './collector/index.js'
 import { seedDemo, startLiveDemo } from './debug/demo.js'
-import { Boards, MemoryBoardStore, type BoardStore } from './boards/store.js'
+import { Boards } from './boards/store.js'
 import { detectPackageManager, init, installArgs, type InitChange, type PackageManager } from './init.js'
 import { CheckManagement } from './checks/management.js'
 import { CheckRunner } from './checks/runner.js'
@@ -396,8 +396,8 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
   if (args.dataDirectory) await mkdir(args.dataDirectory, { recursive: true, mode: 0o700 })
   // An app's `.observe/` is git-ignored, so a fresh clone has none: SQLite cannot open a file in a missing folder.
   for (const file of [args.traceDb, args.semanticDb, args.authDb]) if (file) await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-  // The trace database path also locates the board and check configuration when traces use an external backend.
-  const boardStore = args.traceDb ? new (await import('./boards/sqlite-store.js')).SqliteBoardStore(args.traceDb) : undefined
+  /** Where boards go without a chosen RecordStore (no auth file): the trace file, as before, or memory. */
+  let boardStore: RecordStore | undefined
   let traces: { close(): void | Promise<void> } | undefined
   let metricStorage: CollectorOptions['metricStorage']
   let ownerAuth: OwnerAuthStore | undefined
@@ -458,18 +458,19 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
     }
     const backend = telemetry?.view().active ?? telemetryDb.storage
     const label = backend === 'clickhouse' ? 'ClickHouse' : backend === 'postgres' ? 'PostgreSQL' : args.traceDb
-    return await startWith(storage, args, deps, traces, boardStore, label, metricStorage, ownerAuth, registration, telemetry, records)
+    if (!records) boardStore = (await import('./storage/sqlite-record-store.js')).SqliteRecordStore.open(args.traceDb ?? ':memory:')
+    return await startWith(storage, args, deps, traces, records ?? boardStore!, label, metricStorage, ownerAuth, registration, telemetry, records)
   } catch (error) {
     await records?.close()
     await ownerAuth?.close()
     await traces?.close()
-    boardStore?.close()
+    await boardStore?.close()
     throw error
   }
 }
 
 async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
-  traces: { close(): void | Promise<void> } | undefined, boardStore: BoardStore | undefined, traceLabel?: string, metricStorage?: CollectorOptions['metricStorage'],
+  traces: { close(): void | Promise<void> } | undefined, boardStore: RecordStore, traceLabel?: string, metricStorage?: CollectorOptions['metricStorage'],
   ownerAuth?: OwnerAuthStore,
   registration?: InstallationRegistration,
   telemetry?: TelemetrySettings,
@@ -509,7 +510,8 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
   if (current.line) lines.push(current.line)
   if (args.demo) lines.push('  demo       "shop" scenario: v1 → v2 regression, inventory errors, catalog N+1, an error new in v2 — live v2 traffic every 2 s')
   lines.push(traceLabel ? `  traces     ${traceLabel} · kept ${args.traceRetentionDays ?? 14} days` : '  traces     in memory, lost on restart (--trace-db <file> keeps them)')
-  lines.push(boardStore ? '  boards     /boards · kept with the traces' : '  boards     /boards · in memory, lost on restart (--trace-db <file> keeps them)')
+  lines.push(records ? '  boards     /boards · kept with the settings' : args.traceDb ? '  boards     /boards · kept with the traces'
+    : '  boards     /boards · in memory, lost on restart (--trace-db <file> keeps them)')
   // Building boards by chat runs on the same model as the agents; with the mock model boards are made by hand.
   let boardModel = first.chat?.mode === 'real' ? await boardModelFor({ ...deps, env: modelEnv }) : undefined
   let modelConfigRevision = 0
@@ -559,7 +561,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
     const capture = args.captureDir ? new RunCapture(args.captureDir) : undefined
     if (args.performanceReportDir && !capture) throw new CliError('--performance-report-dir requires --capture-dir')
     const performanceReports = args.performanceReportDir && capture ? new PerformanceReports(args.performanceReportDir, capture) : undefined
-    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, ownerAuth, registration, publicUrl: args.publicUrl, standaloneOwnerSetup: args.command === 'start', storage, metricStorage, chat, detector, budget, checks, boards: new Boards(boardStore ?? new MemoryBoardStore()), get boardModel() { return boardModel }, aiSettings, ...(ownerAuth && records ? { n8n: ownerAuth.n8nSettings(records), mqtt: ownerAuth.mqttSettings(records), alerts: ownerAuth.telegramAlerts(records) } : {}), activateAi, telemetry, ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
+    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, ownerAuth, registration, publicUrl: args.publicUrl, standaloneOwnerSetup: args.command === 'start', storage, metricStorage, chat, detector, budget, checks, boards: new Boards(boardStore), get boardModel() { return boardModel }, aiSettings, ...(ownerAuth && records ? { n8n: ownerAuth.n8nSettings(records), mqtt: ownerAuth.mqttSettings(records), alerts: ownerAuth.telegramAlerts(records) } : {}), activateAi, telemetry, ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
     current.runner?.start()
     const stopDemo = args.demo ? startLiveDemo({ storage, detector }) : undefined
 
@@ -609,7 +611,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
         stopWatching()
         stopDemo?.()
         current.runner?.stop()
-        try { await collector.close() } finally { await records?.close(); await ownerAuth?.close(); semantic?.close(); await traces?.close(); boardStore?.close?.() }
+        try { await collector.close() } finally { await records?.close(); await ownerAuth?.close(); semantic?.close(); await traces?.close(); if (boardStore !== records) await boardStore.close() }
       },
     }
   } catch (error) {

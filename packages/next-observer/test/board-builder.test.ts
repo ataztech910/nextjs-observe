@@ -2,8 +2,9 @@ import { BaseLlm, type BaseLlmConnection, type LlmRequest, type LlmResponse } fr
 import { afterEach, describe, expect, it } from 'vitest'
 import { createBoardBuilder, describeBoard, type BoardTurnEvent } from '../src/boards/builder.js'
 import { fetchSource } from '../src/boards/sources.js'
-import { Boards, MemoryBoardStore } from '../src/boards/store.js'
+import { Boards } from '../src/boards/store.js'
 import { MemoryStorage, startCollector, type Collector, type NormalizedSpan } from '../src/collector/index.js'
+import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 type Step = { call: string; args: Record<string, unknown> | (() => Record<string, unknown>) } | { text: string } | 'hang'
 
@@ -46,7 +47,7 @@ function span(o: Partial<NormalizedSpan> = {}): NormalizedSpan {
 async function setup(steps: Step[]) {
   const storage = new MemoryStorage()
   await storage.insertSpans([span(), span({ durationMs: 900 })])
-  const boards = new Boards(new MemoryBoardStore())
+  const boards = new Boards(MemoryRecordStore.open())
   const board = await boards.create({ title: 'Checkout' })
   const llm = new ScriptedLlm(steps)
   const builder = createBoardBuilder({ boards, sources: { storage, now: Date.now }, model: llm })
@@ -244,7 +245,7 @@ describe('board chat API', () => {
 
   it('streams the turn: steps, the board as it changes, then the answer; keeps the chat', async () => {
     const llm = new ScriptedLlm([{ call: 'add_blocks', args: { blocks: [{ title: 'Services', source: { kind: 'services' } }] } }, { text: 'Added services.' }])
-    const boards = new Boards(new MemoryBoardStore())
+    const boards = new Boards(MemoryRecordStore.open())
     collector = await startCollector({ port: 0, uiDir: false, boardModel: llm, boards })
     expect(await (await fetch(`${collector.url}/api/boards/builder`)).json()).toEqual({ enabled: true })
     const board = await (await fetch(`${collector.url}/api/boards`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'B' }) })).json() as { id: string }
@@ -271,7 +272,7 @@ describe('board chat API', () => {
       interaction: { id: 'prompt', prompt: 'PRIVATE MESSAGE', status: 'completed' },
       state: { route: '/studio?private=value', components: [] },
     }))
-    const boards = new Boards(new MemoryBoardStore())
+    const boards = new Boards(MemoryRecordStore.open())
     const board = await boards.create({ title: 'Test' })
     const llm = new ScriptedLlm([{ text: 'Which of these actions should count?' }])
     collector = await startCollector({ port: 0, uiDir: false, boards, semantic, boardModel: llm })
@@ -318,7 +319,7 @@ describe('board builder and product goals', () => {
     const now = Date.now()
     semantic.append(JSON.stringify({ schema: 'next-observer/semantic-checkpoint@1', app: 'site', sessionId: 's', id: 's-1', previousId: null, sequence: 1, timestamp: now - 1000, reason: 'initial', state: { route: '/markets/btc', components: [] } }))
     semantic.append(JSON.stringify({ schema: 'next-observer/semantic-checkpoint@1', app: 'site', sessionId: 's', id: 's-2', previousId: 's-1', sequence: 2, timestamp: now - 500, reason: 'action', state: { route: '/markets/btc', components: [] }, action: { type: 'market.open-venue', payload: { venue: 'kalshi' } } }))
-    const boards = new Boards(new MemoryBoardStore())
+    const boards = new Boards(MemoryRecordStore.open())
     const board = await boards.create({ title: 'Product' })
     const goal = { app: 'site', kind: 'event', name: 'Went to Kalshi', conditions: [{ on: 'event', op: 'equals', value: 'market.open-venue', payload: { field: 'venue', equals: 'kalshi' } }] }
     const llm = new ScriptedLlm([
