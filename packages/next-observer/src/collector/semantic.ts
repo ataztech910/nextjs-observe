@@ -60,7 +60,7 @@ export class SemanticStore {
     // the semantic code opens no RecordStore transaction: SQL run on `db` meanwhile would run inside it.
     const records = SqliteRecordStore.over(this.db)
     this.jobs = new SemanticTaskJobs(records)
-    this.goals = new SemanticGoals(this.db)
+    this.goals = new SemanticGoals(records, this.db)
     this.product = new SemanticFeedbackStore(records, (app, session, id) => this.read(app, session, id))
   }
 
