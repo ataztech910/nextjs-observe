@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
+import type { Collection, CollectionSchema, RecordStore } from '../storage/record-store.js'
 import { CaptureError } from './run-manifest.js'
 import { goalSignalColumns, PROMPT_SENT, REPORT_RENDERED } from './semantic-goal-signals.js'
 
@@ -212,35 +213,67 @@ export function reachesIn(goal: Goal, session: SessionEvents): number[] {
   return reachEvents(goal, session).map((event) => event.timestamp)
 }
 
+interface GoalRecord { id: string; app: string; updated: number; revision: number; goal: Goal }
+
+const GOALS: CollectionSchema = {
+  key: ['id'],
+  fields: { id: 'text', app: 'text', updated: 'integer', revision: 'integer', goal: 'json' },
+  indexes: [['app', 'updated']],
+}
+
+const sameDefinition = (goal: Goal, definition: Omit<GoalInput, 'name'>) => {
+  const { id: _id, version: _version, createdAt: _created, updatedAt: _updated, archived: _archived, name: _name, ...candidate } = goal
+  return isDeepStrictEqual(candidate, definition)
+}
+const older = (a: Goal, b: Goal) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1)
+
+/**
+ * Goals over the recorded sessions. The definitions are a Context of the `RecordStore` Strategy: every change is one
+ * conditional write, never a transaction. The sessions are still read with SQL on the semantic file.
+ */
 export class SemanticGoals {
+  private opened?: Promise<Collection<GoalRecord>>
+  private store: RecordStore
   private readonly db: DatabaseSync
   private readonly now: () => number
 
-  constructor(db: DatabaseSync, now: () => number = Date.now) {
-    this.db = db
+  constructor(store: RecordStore, sessions: DatabaseSync, now: () => number = Date.now) {
+    this.store = store
+    this.db = sessions
     this.now = now
-    db.exec(`CREATE TABLE IF NOT EXISTS semantic_goals (id TEXT PRIMARY KEY, app TEXT NOT NULL, body TEXT NOT NULL, updated_at INTEGER NOT NULL)`)
+  }
+
+  setStrategy(store: RecordStore): void {
+    this.store = store
+    this.opened = undefined
+  }
+
+  private open(): Promise<Collection<GoalRecord>> {
+    const store = this.store
+    this.opened ??= store.collection<GoalRecord>('product_goals', GOALS).catch((error) => {
+      if (this.store === store) this.opened = undefined
+      throw error
+    })
+    return this.opened
   }
 
   async list(app?: string, archived = false): Promise<Goal[]> {
     return this.rows(app, archived)
   }
 
-  // Read and write stay synchronous inside one call, so a check and the write it guards cannot interleave with another.
-  private rows(app?: string, archived = false): Goal[] {
-    return this.db.prepare(`SELECT body FROM semantic_goals WHERE (? IS NULL OR app = ?) ORDER BY updated_at DESC`).all(app ?? null, app ?? null)
-      .map((row) => JSON.parse(row.body as string) as Goal)
-      .filter((goal) => archived || !goal.archived)
+  private async rows(app?: string, archived = false): Promise<Goal[]> {
+    const records = await (await this.open()).find({ ...(app === undefined ? {} : { where: { app } }), orderBy: [['updated', 'desc']] })
+    return records.map((record) => record.goal).filter((goal) => archived || !goal.archived)
   }
 
   async get(id: string): Promise<Goal> {
-    return this.read(id)
+    return (await this.read(id)).goal
   }
 
-  private read(id: string): Goal {
-    const row = this.db.prepare(`SELECT body FROM semantic_goals WHERE id = ?`).get(id)
-    if (!row) throw new CaptureError(404, 'goal not found')
-    return JSON.parse(row.body as string) as Goal
+  private async read(id: string): Promise<GoalRecord> {
+    const record = await (await this.open()).get({ id })
+    if (!record) throw new CaptureError(404, 'goal not found')
+    return record
   }
 
   async create(input: unknown): Promise<Goal> {
@@ -251,46 +284,59 @@ export class SemanticGoals {
   async findOrCreate(input: unknown): Promise<{ goal: Goal; created: boolean }> {
     const parsed = parse(input)
     const { name: _name, ...definition } = parsed
-    const existing = this.rows(parsed.app).find(({ id, version, createdAt, updatedAt, archived, name, ...candidate }) =>
-      isDeepStrictEqual(candidate, definition))
+    const existing = (await this.rows(parsed.app)).find((goal) => sameDefinition(goal, definition))
     if (existing) return { goal: existing, created: false }
-    return { goal: this.insert(parsed), created: true }
+    const goal = await this.insert(parsed)
+    // A board turn at the same time may have made the same goal: the older one stays, this one goes.
+    const [first] = (await this.rows(parsed.app)).filter((candidate) => sameDefinition(candidate, definition)).sort(older)
+    if (first && first.id !== goal.id) {
+      await (await this.open()).delete({ id: goal.id })
+      return { goal: first, created: false }
+    }
+    return { goal, created: true }
   }
 
-  private insert(parsed: GoalInput): Goal {
-    if (this.rows(parsed.app, true).length >= MAX_GOALS) throw new CaptureError(409, `an application has at most ${MAX_GOALS} goals`)
+  private async insert(parsed: GoalInput): Promise<Goal> {
+    const goals = await this.open()
+    const full = () => new CaptureError(409, `an application has at most ${MAX_GOALS} goals`)
+    const count = async () => Number((await goals.aggregate({ where: { app: parsed.app }, aggregate: { goals: { count: true } } }))[0].goals)
+    if (await count() >= MAX_GOALS) throw full()
     const nowMs = this.now()
     const goal: Goal = { ...parsed, id: randomBytes(8).toString('hex'), version: 1, createdAt: nowMs, updatedAt: nowMs }
-    this.save(goal)
+    await goals.insert({ id: goal.id, app: goal.app, updated: nowMs, revision: 1, goal })
+    // Counted again after the insert: creates at the same time never leave more than the limit.
+    if (await count() > MAX_GOALS) {
+      await goals.delete({ id: goal.id })
+      throw full()
+    }
     return goal
+  }
+
+  /** Saves `change(current)` only over the revision it read; when another change came first, reads and applies again. */
+  private async change(id: string, change: (current: Goal) => Goal): Promise<Goal> {
+    for (;;) {
+      const { revision, goal: current } = await this.read(id)
+      const goal = change(current)
+      if (await (await this.open()).update({ id, revision }, { revision: revision + 1, updated: goal.updatedAt, goal })) return goal
+    }
   }
 
   /** New conditions make a new version: a report says which version it counted. */
   async update(id: string, input: unknown): Promise<Goal> {
-    const current = this.read(id)
     const parsed = parse(input)
-    if (parsed.app !== current.app) throw new CaptureError(400, 'a goal stays with its application')
-    const goal: Goal = { ...parsed, id, version: current.version + 1, createdAt: current.createdAt, updatedAt: this.now(), ...(current.archived ? { archived: true } : {}) }
-    this.save(goal)
-    return goal
+    return this.change(id, (current) => {
+      if (parsed.app !== current.app) throw new CaptureError(400, 'a goal stays with its application')
+      return { ...parsed, id, version: current.version + 1, createdAt: current.createdAt, updatedAt: this.now(), ...(current.archived ? { archived: true } : {}) }
+    })
   }
 
   /** Archived goals keep their definition but are not counted or listed (Metrica's archive). */
   async archive(id: string, archived: boolean): Promise<Goal> {
-    const { archived: _, ...current } = this.read(id)
-    const goal: Goal = { ...current, ...(archived ? { archived: true as const } : {}), updatedAt: this.now() }
-    this.save(goal)
-    return goal
+    return this.change(id, ({ archived: _, ...current }) => ({ ...current, ...(archived ? { archived: true as const } : {}), updatedAt: this.now() }))
   }
 
   async remove(id: string): Promise<void> {
-    this.read(id)
-    this.db.prepare(`DELETE FROM semantic_goals WHERE id = ?`).run(id)
-  }
-
-  private save(goal: Goal) {
-    this.db.prepare(`INSERT INTO semantic_goals (id, app, body, updated_at) VALUES (?, ?, ?, ?)
-      ON CONFLICT (id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at`).run(goal.id, goal.app, JSON.stringify(goal), goal.updatedAt)
+    if (!await (await this.open()).delete({ id })) throw new CaptureError(404, 'goal not found')
   }
 
   /**
@@ -343,12 +389,12 @@ export class SemanticGoals {
   async conversions(app: string, fromMs: number, toMs: number, bucketMs: number): Promise<GoalResult[]> {
     const current = await this.sessions(app, fromMs, toMs)
     const before = await this.sessions(app, fromMs - (toMs - fromMs), fromMs)
-    return this.rows(app).map((goal) => resultOf(goal, current, before, fromMs, toMs, bucketMs))
+    return (await this.rows(app)).map((goal) => resultOf(goal, current, before, fromMs, toMs, bucketMs))
   }
 
   /** One goal up close: its report row, conversion by version and by entry page, where it is reached, and its visits. */
   async detail(id: string, fromMs: number, toMs: number, bucketMs: number): Promise<GoalDetail> {
-    const goal = this.read(id)
+    const goal = await this.get(id)
     const current = await this.sessions(goal.app, fromMs, toMs)
     const before = await this.sessions(goal.app, fromMs - (toMs - fromMs), fromMs)
     const byVersion = new Map<string, { sessions: number; convertedSessions: number }>()
