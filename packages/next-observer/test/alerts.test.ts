@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { TelegramAlerts } from '../src/alerts/telegram.js'
 import { OwnerAuthStore } from '../src/auth/owner-store.js'
 import { startCollector } from '../src/collector/server.js'
+import type { CollectionSchema, RecordStore } from '../src/storage/record-store.js'
 import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 const botToken = ['123456', 'test-token-for-alerts-only'].join(':')
@@ -175,6 +176,65 @@ it('sends one heartbeat alert when two observers see the same miss on a rule wit
   await a.close(); await b.close()
   expect(transport).toHaveBeenCalledOnce()
   for (const alerts of [a, b]) expect(await alerts.history()).toMatchObject([{ source: 'heartbeat', status: 'sent', rule: 'Gate' }])
+})
+
+/** `records` with one method of one collection run through `wrap`. */
+function around(records: RecordStore, name: string, method: string, wrap: (call: () => Promise<unknown>) => Promise<unknown>): RecordStore {
+  return {
+    async collection<T extends object>(collectionName: string, schema: CollectionSchema) {
+      const collection = await records.collection<T>(collectionName, schema)
+      return collectionName !== name ? collection : new Proxy(collection, {
+        get(target, key) {
+          const value = Reflect.get(target, key) as unknown
+          if (typeof value !== 'function') return value
+          return key === method ? (...args: unknown[]) => wrap(() => value.apply(target, args)) : value.bind(target)
+        },
+      })
+    },
+    transaction: work => records.transaction(work),
+    close: () => records.close(),
+  }
+}
+
+it('sends one heartbeat alert when the observer that reached a cooldown rule first records the miss last', async () => {
+  const records = MemoryRecordStore.open()
+  const transport = vi.fn<typeof fetch>(async () => Response.json({ ok: true, result: { message_id: 42 } }))
+  let arrived = () => {}
+  let pass = () => {}
+  const [atInsert, passed] = [new Promise<void>(resolve => { arrived = resolve }), new Promise<void>(resolve => { pass = resolve })]
+  // A's delivery insert waits until B has recorded the same miss.
+  const slow = around(records, 'alert_deliveries', 'insert', async (call) => { arrived(); await passed; return call() })
+  const [a, b] = [new TelegramAlerts(slow, transport), new TelegramAlerts(records, transport)]
+  const connectionId = '00000000-0000-4000-8000-000000000004'
+  const miss = [{ connectionId, project: 'shop', topic: 'gate/d', liveAt: null, expectedSeconds: 60 as const }]
+  await a.save({ enabled: true, chatId: settings.chatId, botToken }, false)
+  await a.changeRules({ action: 'create', rule: { name: 'Gate', enabled: true, cooldownMinutes: 10, condition: { kind: 'heartbeat', connectionId } } }, () => {})
+  const first = a.heartbeatMisses(miss, 'https://observer.example')
+  await atInsert
+  await b.heartbeatMisses(miss, 'https://observer.example')
+  pass()
+  await first
+  await a.close(); await b.close()
+  expect(transport).toHaveBeenCalledOnce()
+  for (const alerts of [a, b]) expect(await alerts.history()).toMatchObject([{ source: 'heartbeat', status: 'sent', rule: 'Gate' }])
+})
+
+it('retries a heartbeat alert whose rule could not be claimed', async () => {
+  const transport = vi.fn<typeof fetch>(async () => Response.json({ ok: true, result: { message_id: 43 } }))
+  let failing = true
+  const flaky = around(MemoryRecordStore.open(), 'alert_rules', 'update', async (call) => { if (failing) throw new Error('database down'); return call() })
+  const alerts = new TelegramAlerts(flaky, transport)
+  const connectionId = '00000000-0000-4000-8000-000000000005'
+  const miss = [{ connectionId, project: 'shop', topic: 'gate/e', liveAt: null, expectedSeconds: 60 as const }]
+  await alerts.save({ enabled: true, chatId: settings.chatId, botToken }, false)
+  await alerts.changeRules({ action: 'create', rule: { name: 'Gate', enabled: true, cooldownMinutes: 10, condition: { kind: 'heartbeat', connectionId } } }, () => {})
+  await alerts.heartbeatMisses(miss, 'https://observer.example')
+  expect(await alerts.history()).toEqual([])
+  failing = false
+  await alerts.heartbeatMisses(miss, 'https://observer.example')
+  await alerts.close()
+  expect(transport).toHaveBeenCalledOnce()
+  expect(await alerts.history()).toMatchObject([{ source: 'heartbeat', status: 'sent' }])
 })
 
 it('keeps the newest 1000 deliveries', async () => {
