@@ -112,15 +112,15 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
     if (req.method === 'POST') sameOrigin(req)
 
     if (pathname === '/api/boards') {
-      if (req.method === 'GET') return reply(res, 200, boards.list())
+      if (req.method === 'GET') return reply(res, 200, await boards.list())
       if (req.method === 'POST') {
         const body = await json(req)
-        return reply(res, 201, boards.create({ title: body.title, description: body.description }))
+        return reply(res, 201, await boards.create({ title: body.title, description: body.description }))
       }
     }
     if (pathname === '/api/boards/home') {
-      const answer = () => boards.home() ?? { boards: [] }
-      if (req.method === 'GET') return reply(res, 200, answer())
+      const answer = async () => await boards.home() ?? { boards: [] }
+      if (req.method === 'GET') return reply(res, 200, await answer())
       if (req.method === 'POST') {
         const { add, remove, mode, clear, boardId } = await json(req)
         const id = (name: string, value: unknown) => {
@@ -130,8 +130,8 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
         }
         // { boardId } is how an older page asks: a board id adds it, null clears the tab.
         if (boardId !== undefined && boardId !== null && typeof boardId !== 'string') throw new BoardError(400, 'boardId must be a board id or null')
-        boards.changeHome({ add: id('add', add) ?? (typeof boardId === 'string' ? boardId : undefined), remove: id('remove', remove), mode, clear: clear === true || boardId === null })
-        return reply(res, 200, answer())
+        await boards.changeHome({ add: id('add', add) ?? (typeof boardId === 'string' ? boardId : undefined), remove: id('remove', remove), mode, clear: clear === true || boardId === null })
+        return reply(res, 200, await answer())
       }
     }
     if (pathname === '/api/boards/builder' && req.method === 'GET') {
@@ -144,16 +144,16 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
       const block = blockFromCard(card.data)
       // Checked before a new board is made for it: a block that cannot be added must not leave an empty board behind.
       makeBlock(block, [], 'b-check')
-      const id = typeof body.boardId === 'string' ? body.boardId : boards.create({ title: typeof body.title === 'string' && body.title.trim() ? body.title : 'Pinned from chat' }).id
-      const { board, added } = boards.change(id, { action: 'add', blocks: [block] })
+      const id = typeof body.boardId === 'string' ? body.boardId : (await boards.create({ title: typeof body.title === 'string' && body.title.trim() ? body.title : 'Pinned from chat' })).id
+      const { board, added } = await boards.change(id, { action: 'add', blocks: [block] })
       return reply(res, 201, { board, blockId: added[0] })
     }
     const talk = /^\/api\/boards\/([a-z0-9]{12})\/(messages|chat)$/.exec(pathname)
     if (talk) {
       const [, id, what] = talk
       if (what === 'messages' && req.method === 'GET') {
-        boards.get(id)
-        return reply(res, 200, boards.store.messages(id).map((message) =>
+        await boards.get(id)
+        return reply(res, 200, (await boards.messages(id)).map((message) =>
           message.role === 'assistant' && isBoardToolReply(message.text) ? { ...message, text: INCOMPLETE_REPLY } : message))
       }
       if (what === 'chat' && req.method === 'POST') return chat(req, res, id)
@@ -164,21 +164,21 @@ export function createBoardRoutes(options: BoardRoutesOptions) {
     const [, id, blockId] = match
     if (blockId) {
       if (req.method !== 'GET') throw new BoardError(404, 'not found')
-      const block = boards.get(id).blocks.find((b) => b.id === blockId)
+      const block = (await boards.get(id)).blocks.find((b) => b.id === blockId)
       if (!block) throw new BoardError(404, `no block ${blockId} on this board`)
       const { data, fetchedAtMs } = blockData(block.source)
       return reply(res, 200, { data: await data, fetchedAtMs, refreshMs: sourceRefreshMs(block.source) })
     }
-    if (req.method === 'GET') return reply(res, 200, boards.get(id))
+    if (req.method === 'GET') return reply(res, 200, await boards.get(id))
     if (req.method === 'POST') {
       const { version, ...action } = await json(req)
       if (version !== undefined && !Number.isSafeInteger(version)) throw new BoardError(400, 'version must be an integer')
       if (action.action === 'set_layout' && version === undefined) throw new BoardError(400, 'version is required to save a layout')
       if (action.action === 'delete') {
-        boards.remove(id)
+        await boards.remove(id)
         return reply(res, 200, { deleted: id })
       }
-      return reply(res, 200, boards.change(id, action, version as number | undefined))
+      return reply(res, 200, await boards.change(id, action, version as number | undefined))
     }
     throw new BoardError(404, 'not found')
   }

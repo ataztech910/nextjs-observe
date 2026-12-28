@@ -47,7 +47,7 @@ async function setup(steps: Step[]) {
   const storage = new MemoryStorage()
   await storage.insertSpans([span(), span({ durationMs: 900 })])
   const boards = new Boards(new MemoryBoardStore())
-  const board = boards.create({ title: 'Checkout' })
+  const board = await boards.create({ title: 'Checkout' })
   const llm = new ScriptedLlm(steps)
   const builder = createBoardBuilder({ boards, sources: { storage, now: Date.now }, model: llm })
   const events: BoardTurnEvent[] = []
@@ -81,7 +81,7 @@ describe('board builder', () => {
     ])
     await createBoardBuilder({ boards: t.boards, sources, model: llm }).turn(t.board.id, 'Show checkout workflow failures and p95.', { emit: t.emit })
     expect(llm.responses()[0]).toMatchObject({ workflows: [{ sourceId, workflowId, name: 'Checkout' }] })
-    const blocks = t.boards.get(t.board.id).blocks
+    const blocks = (await t.boards.get(t.board.id)).blocks
     expect(blocks).toMatchObject([{ view: 'line', source: trend }, { view: 'stat', source: p95 }])
     expect(await fetchSource(blocks[0].source, sources)).toMatchObject({ lines: [{ points: [{ v: 2 }] }] })
     expect(await fetchSource(blocks[1].source, sources)).toMatchObject({ unit: 'ms', value: 120 })
@@ -103,11 +103,11 @@ describe('board builder', () => {
     expect(preview.data.operations.map((o) => o.operation)).toEqual(['POST /api/checkout'])
     expect(added.added).toHaveLength(1)
     expect(added.errors).toEqual([expect.stringMatching(/^block 2: /)])
-    const board = t.boards.get(t.board.id)
+    const board = await t.boards.get(t.board.id)
     expect(board.blocks).toMatchObject([{ title: 'p95 checkout', view: 'stat', source: { kind: 'operation' } }])
     expect(t.events.map((e) => e.type)).toEqual(['step', 'step', 'step', 'board', 'reply'])
     expect(t.events.at(-1)).toEqual({ type: 'reply', text: 'Added the checkout p95.' })
-    expect(t.boards.store.messages(t.board.id)).toMatchObject([
+    expect(await t.boards.messages(t.board.id)).toMatchObject([
       { role: 'user', text: 'show me checkout latency' },
       { role: 'assistant', text: 'Added the checkout p95.', version: 2 },
     ])
@@ -115,7 +115,7 @@ describe('board builder', () => {
 
   it('changes, restyles and removes blocks, and the board theme', async () => {
     const t = await setup([])
-    const { added: [a, b] } = t.boards.change(t.board.id, { action: 'add', blocks: [p95, { title: 'Note', source: { kind: 'note', text: 'hi' } }] })
+    const { added: [a, b] } = await t.boards.change(t.board.id, { action: 'add', blocks: [p95, { title: 'Note', source: { kind: 'note', text: 'hi' } }] })
     const llm = new ScriptedLlm([
       { call: 'update_blocks', args: { updates: [{ id: a, patch: { style: { size: 'XL', accent: 'red' }, layout: { x: 0, y: 0, w: 12, h: 3 } } }, { id: 'b-none', patch: { title: 'x' } }] } },
       { call: 'remove_blocks', args: { ids: [b] } },
@@ -124,7 +124,7 @@ describe('board builder', () => {
     ])
     const builder = createBoardBuilder({ boards: t.boards, sources: { storage: new MemoryStorage(), now: Date.now }, model: llm })
     await builder.turn(t.board.id, 'make p95 huge and red across the top, drop the note', { emit: t.emit })
-    const board = t.boards.get(t.board.id)
+    const board = await t.boards.get(t.board.id)
     expect(board).toMatchObject({ title: 'Checkout health', theme: { scale: 'L', density: 'compact' } })
     expect(board.blocks).toMatchObject([{ id: a, style: { size: 'XL', accent: 'red' }, layout: { x: 0, y: 0, w: 12, h: 3 } }])
     const [updated] = llm.responses() as [{ updated: number; errors: string[] }]
@@ -134,20 +134,20 @@ describe('board builder', () => {
   it('puts the board on the Overview tab beside the others when asked, and takes only its own board off', async () => {
     const t = await setup([{ call: 'set_home', args: { on: true, mode: 'tabs' } }, { text: 'On the Overview, as a tab.' }, { call: 'set_home', args: { on: false } }, { text: 'Off.' }])
     await t.builder.turn(t.board.id, 'вынеси на главный экран', { emit: t.emit })
-    expect(t.boards.home()).toMatchObject({ boards: [{ id: t.board.id }], mode: 'tabs' })
-    const other = t.boards.create({ title: 'Other' })
-    t.boards.changeHome({ add: other.id })
-    expect(t.boards.home()?.boards.map((b) => b.id)).toEqual([t.board.id, other.id])
+    expect(await t.boards.home()).toMatchObject({ boards: [{ id: t.board.id }], mode: 'tabs' })
+    const other = await t.boards.create({ title: 'Other' })
+    await t.boards.changeHome({ add: other.id })
+    expect((await t.boards.home())?.boards.map((b) => b.id)).toEqual([t.board.id, other.id])
     await t.builder.turn(t.board.id, 'убери с главного', { emit: t.emit })
-    expect(t.boards.home()?.boards.map((b) => b.id)).toEqual([other.id])
+    expect((await t.boards.home())?.boards.map((b) => b.id)).toEqual([other.id])
   })
 
   it('shows the model the board and the conversation so far', async () => {
     const t = await setup([{ text: 'Nothing to change.' }, { text: 'Still nothing.' }])
-    t.boards.change(t.board.id, { action: 'add', blocks: [p95] })
+    await t.boards.change(t.board.id, { action: 'add', blocks: [p95] })
     await t.builder.turn(t.board.id, 'what is on it?', { emit: t.emit })
     await t.builder.turn(t.board.id, 'and now?', { emit: t.emit })
-    expect(t.llm.prompt(0)).toContain(describeBoard(t.boards.get(t.board.id)))
+    expect(t.llm.prompt(0)).toContain(describeBoard(await t.boards.get(t.board.id)))
     expect(t.llm.prompt(0)).toContain('Request: what is on it?')
     expect(t.llm.prompt(1)).toContain('Conversation so far:\nPerson: what is on it?\nYou: Nothing to change.')
   })
@@ -181,22 +181,22 @@ describe('board builder', () => {
       { text: 'Рекомендую сдвинуть второй блок влево.' },
       { text: firstReply },
       { call: 'update_blocks', args: () => ({ updates: [{
-        id: t.boards.get(t.board.id).blocks[1].id,
+        id: seeded.blocks[1].id,
         patch: { layout: { x: 4, y: 0, w: 4, h: 2 }, title: 'Unrequested change' },
       }] }) },
       { text: 'A very long explanation that would be redundant after the move.' },
     ])
-    const seeded = t.boards.change(t.board.id, { action: 'add', blocks: [
+    const seeded = (await t.boards.change(t.board.id, { action: 'add', blocks: [
       { ...p95, layout: { x: 0, y: 0, w: 4, h: 2 } },
       { ...p95, title: 'Conversion', layout: { x: 8, y: 0, w: 4, h: 2 } },
-    ] }).board
+    ] })).board
     await t.builder.turn(t.board.id, 'Порекомендуй, но не рендери.', { emit: t.emit })
     await t.builder.turn(t.board.id, 'Сдвинь второй блок влево, не меняй размер.', { emit: t.emit })
 
     expect(t.llm.requests[1].toolsDict).toHaveProperty('update_blocks')
     expect(Object.keys(t.llm.requests[2].toolsDict)).toEqual(['update_blocks'])
     expect(t.llm.prompt(2)).not.toContain('Conversation so far')
-    expect(t.boards.get(t.board.id).blocks).toEqual([
+    expect((await t.boards.get(t.board.id)).blocks).toEqual([
       seeded.blocks[0],
       { ...seeded.blocks[1], layout: { x: 4, y: 0, w: 4, h: 2 } },
     ])
@@ -206,12 +206,12 @@ describe('board builder', () => {
   it('does not retry a move after the coordinates have already been saved', async () => {
     const t = await setup([
       { call: 'update_blocks', args: () => ({ updates: [{
-        id: t.boards.get(t.board.id).blocks[0].id,
+        id: seeded.blocks[0].id,
         patch: { layout: { x: 4, y: 0, w: 4, h: 2 } },
       }] }) },
       { text: '{"tool_call":{"name":"update_blocks","args":{' },
     ])
-    t.boards.change(t.board.id, { action: 'add', blocks: [{ ...p95, layout: { x: 8, y: 0, w: 4, h: 2 } }] })
+    const seeded = (await t.boards.change(t.board.id, { action: 'add', blocks: [{ ...p95, layout: { x: 8, y: 0, w: 4, h: 2 } }] })).board
     await t.builder.turn(t.board.id, "Move the block to x=4, don't change its size.", { emit: t.emit })
     expect(t.llm.requests).toHaveLength(2)
     expect(t.events.filter((e) => e.type === 'board')).toHaveLength(1)
@@ -226,15 +226,15 @@ describe('board builder', () => {
       { text: 'Добавил p95.' },
     ])
     await t.builder.turn(t.board.id, 'порекомендуй, но не рендери', { emit: t.emit })
-    expect(t.boards.get(t.board.id)).toEqual(t.board)
+    expect(await t.boards.get(t.board.id)).toEqual(t.board)
     expect(t.events).toEqual([{ type: 'reply', text: 'Рекомендую тренд конверсии и число визитов с промптом.' }])
-    expect(t.boards.store.messages(t.board.id).at(-1)?.text).not.toContain('<invoke')
+    expect((await t.boards.messages(t.board.id)).at(-1)?.text).not.toContain('<invoke')
     for (const request of t.llm.requests) {
       expect(Object.keys(request.toolsDict))
         .toEqual(['list_goals', 'goal_catalog', 'list_sources', 'preview_source'])
     }
     await t.builder.turn(t.board.id, 'добавь p95 на борд', { emit: t.emit })
-    expect(t.boards.get(t.board.id).blocks).toHaveLength(1)
+    expect((await t.boards.get(t.board.id)).blocks).toHaveLength(1)
   })
 })
 
@@ -254,7 +254,7 @@ describe('board chat API', () => {
     expect(events.map((e) => e.type)).toEqual(['step', 'board', 'reply'])
     expect(events[1]).toMatchObject({ type: 'board', board: { blocks: [{ title: 'Services' }] } })
     expect(await (await fetch(`${collector.url}/api/boards/${board.id}/messages`)).json()).toMatchObject([{ role: 'user' }, { role: 'assistant', text: 'Added services.' }])
-    boards.store.addMessage(board.id, { role: 'assistant', text: '<invoke name="add_blocks">', atMs: Date.now() })
+    await boards.addMessage(board.id, { role: 'assistant', text: '<invoke name="add_blocks">', atMs: Date.now() })
     const messages = await (await fetch(`${collector.url}/api/boards/${board.id}/messages`)).text()
     expect(messages).not.toContain('<invoke')
     expect(messages).toContain('The model returned an incomplete answer.')
@@ -272,7 +272,7 @@ describe('board chat API', () => {
       state: { route: '/studio?private=value', components: [] },
     }))
     const boards = new Boards(new MemoryBoardStore())
-    const board = boards.create({ title: 'Test' })
+    const board = await boards.create({ title: 'Test' })
     const llm = new ScriptedLlm([{ text: 'Which of these actions should count?' }])
     collector = await startCollector({ port: 0, uiDir: false, boards, semantic, boardModel: llm })
     const goalSource = { app: 'site', session: 'session', checkpoint: 'open' }
@@ -281,12 +281,12 @@ describe('board chat API', () => {
       body: JSON.stringify({ message: 'Help me define success', goalSource: source }),
     })
     expect((await chat({ ...goalSource, checkpoint: 'missing' })).status).toBe(404)
-    expect(boards.store.messages(board.id)).toEqual([])
+    expect(await boards.messages(board.id)).toEqual([])
     expect(await (await chat(goalSource)).text()).toContain('Which of these actions should count?')
     expect(llm.prompt()).toContain('"selected":{"checkpoint":"open","sequence":1,"route":"/studio","pageView":true,"events":["semantic.prompt-sent"]}')
     expect(llm.prompt()).not.toContain('PRIVATE MESSAGE')
     expect(llm.prompt()).not.toContain('private=value')
-    expect(boards.store.messages(board.id)[0]).toMatchObject({ role: 'user', goalSource })
+    expect((await boards.messages(board.id))[0]).toMatchObject({ role: 'user', goalSource })
   })
 
   it('answers 409 to a second request while the first is still changing the board', async () => {
@@ -319,7 +319,7 @@ describe('board builder and product goals', () => {
     semantic.append(JSON.stringify({ schema: 'next-observer/semantic-checkpoint@1', app: 'site', sessionId: 's', id: 's-1', previousId: null, sequence: 1, timestamp: now - 1000, reason: 'initial', state: { route: '/markets/btc', components: [] } }))
     semantic.append(JSON.stringify({ schema: 'next-observer/semantic-checkpoint@1', app: 'site', sessionId: 's', id: 's-2', previousId: 's-1', sequence: 2, timestamp: now - 500, reason: 'action', state: { route: '/markets/btc', components: [] }, action: { type: 'market.open-venue', payload: { venue: 'kalshi' } } }))
     const boards = new Boards(new MemoryBoardStore())
-    const board = boards.create({ title: 'Product' })
+    const board = await boards.create({ title: 'Product' })
     const goal = { app: 'site', kind: 'event', name: 'Went to Kalshi', conditions: [{ on: 'event', op: 'equals', value: 'market.open-venue', payload: { field: 'venue', equals: 'kalshi' } }] }
     const llm = new ScriptedLlm([
       { call: 'list_goals', args: {} },
@@ -340,7 +340,7 @@ describe('board builder and product goals', () => {
     expect(reused).toMatchObject({ id: created.id, created: false })
     expect(refused.error).toBeTruthy()
     expect(semantic.goals.list('site').map((g) => g.name)).toEqual(['Went to Kalshi'])
-    expect(boards.get(board.id).blocks).toMatchObject([{ source: { kind: 'goal', goalId: created.id }, view: 'stat' }])
+    expect((await boards.get(board.id)).blocks).toMatchObject([{ source: { kind: 'goal', goalId: created.id }, view: 'stat' }])
     semantic.close()
   })
 
