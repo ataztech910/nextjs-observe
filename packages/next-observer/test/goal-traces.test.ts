@@ -20,12 +20,12 @@ function span(o: Partial<NormalizedSpan> = {}): NormalizedSpan {
 }
 
 type Step = { at: number; route: string; action?: string; traceId?: string }
-function visit(s: SemanticStore, session: string, version: string, steps: Step[]) {
-  steps.forEach((step, i) => s.append(JSON.stringify({
+async function visit(s: SemanticStore, session: string, version: string, steps: Step[]) {
+  for (const [i, step] of steps.entries()) await s.append(JSON.stringify({
     schema: 'next-observer/semantic-checkpoint@1', app: APP, appVersion: version, sessionId: session, id: `${session}-${i + 1}`,
     previousId: i ? `${session}-${i}` : null, sequence: i + 1, timestamp: step.at, reason: i === 0 ? 'initial' : step.action ? 'action' : 'navigation',
     state: { route: step.route, components: [] }, ...(step.action ? { action: { type: step.action } } : {}), ...(step.traceId ? { traceId: tid(step.traceId) } : {}),
-  })))
+  }))
 }
 
 describe('what counts as a failure', () => {
@@ -63,12 +63,12 @@ describe('a goal next to its traces', () => {
     const storage = new MemoryStorage()
     // v1: two clean visits, one pays. v2: one paid despite a failed request, one failed to pay, one without trace ids,
     // one whose trace is gone (past retention).
-    visit(store, 'a', 'v1', [{ at: T0, route: '/', traceId: 'ta1' }, { at: T0 + 1000, route: '/', action: 'paid', traceId: 'ta2' }])
-    visit(store, 'b', 'v1', [{ at: T0 + 10, route: '/', traceId: 'tb1' }])
-    visit(store, 'c', 'v2', [{ at: T0 + 20, route: '/', traceId: 'tc1' }, { at: T0 + 2000, route: '/', action: 'paid', traceId: 'tc2' }])
-    visit(store, 'd', 'v2', [{ at: T0 + 30, route: '/', traceId: 'td1' }])
-    visit(store, 'e', 'v2', [{ at: T0 + 40, route: '/' }, { at: T0 + 50, route: '/', action: 'paid' }])
-    visit(store, 'f', 'v2', [{ at: T0 + 60, route: '/', traceId: 'gone' }])
+    await visit(store, 'a', 'v1', [{ at: T0, route: '/', traceId: 'ta1' }, { at: T0 + 1000, route: '/', action: 'paid', traceId: 'ta2' }])
+    await visit(store, 'b', 'v1', [{ at: T0 + 10, route: '/', traceId: 'tb1' }])
+    await visit(store, 'c', 'v2', [{ at: T0 + 20, route: '/', traceId: 'tc1' }, { at: T0 + 2000, route: '/', action: 'paid', traceId: 'tc2' }])
+    await visit(store, 'd', 'v2', [{ at: T0 + 30, route: '/', traceId: 'td1' }])
+    await visit(store, 'e', 'v2', [{ at: T0 + 40, route: '/' }, { at: T0 + 50, route: '/', action: 'paid' }])
+    await visit(store, 'f', 'v2', [{ at: T0 + 60, route: '/', traceId: 'gone' }])
     await storage.insertSpans([
       span({ traceId: 'ta1', spanId: 'a1', durationMs: 100 }), span({ traceId: 'ta2', spanId: 'a2', durationMs: 200 }),
       span({ traceId: 'tb1', spanId: 'b1', durationMs: 300 }),
@@ -95,11 +95,11 @@ describe('a goal next to its traces', () => {
     const storage = new MemoryStorage()
     // All opened checkout; "x" and "y" stopped there after a failed or slow payment, "z" paid quickly.
     // x's failure on the product page, before checkout, is not about this step.
-    visit(store, 'x', 'v2', [{ at: T0, route: '/product', traceId: 'x0' }, { at: T0 + 100, route: '/checkout', traceId: 'x1' }, { at: T0 + 200, route: '/checkout', action: 'pay-failed', traceId: 'x2' }])
-    visit(store, 'y', 'v2', [{ at: T0, route: '/product' }, { at: T0 + 100, route: '/checkout', traceId: 'y1' }])
-    visit(store, 'z', 'v2', [{ at: T0, route: '/product' }, { at: T0 + 100, route: '/checkout', traceId: 'z1' }, { at: T0 + 300, route: '/checkout', action: 'paid', traceId: 'z2' }, { at: T0 + 400, route: '/thanks', traceId: 'z3' }])
+    await visit(store, 'x', 'v2', [{ at: T0, route: '/product', traceId: 'x0' }, { at: T0 + 100, route: '/checkout', traceId: 'x1' }, { at: T0 + 200, route: '/checkout', action: 'pay-failed', traceId: 'x2' }])
+    await visit(store, 'y', 'v2', [{ at: T0, route: '/product' }, { at: T0 + 100, route: '/checkout', traceId: 'y1' }])
+    await visit(store, 'z', 'v2', [{ at: T0, route: '/product' }, { at: T0 + 100, route: '/checkout', traceId: 'z1' }, { at: T0 + 300, route: '/checkout', action: 'paid', traceId: 'z2' }, { at: T0 + 400, route: '/thanks', traceId: 'z3' }])
     // "w" stopped too, from a build without tracing: counted as dropped, not as traced.
-    visit(store, 'w', 'v2', [{ at: T0, route: '/product' }, { at: T0 + 100, route: '/checkout' }])
+    await visit(store, 'w', 'v2', [{ at: T0, route: '/product' }, { at: T0 + 100, route: '/checkout' }])
     await storage.insertSpans([
       span({ traceId: 'x0', spanId: 'x0', name: 'GET /api/stock', status: 'error', statusMessage: 'stock down' }),
       span({ traceId: 'x1', spanId: 'x1', name: 'GET /checkout', durationMs: 50 }),
@@ -169,7 +169,7 @@ describe('a cohorts block on a board', () => {
     store = new SemanticStore(':memory:')
     const storage = new MemoryStorage()
     const now = T0 + 3_600_000
-    visit(store, 'a', 'v1', [{ at: T0, route: '/', traceId: 'ta' }, { at: T0 + 1, route: '/', action: 'paid' }])
+    await visit(store, 'a', 'v1', [{ at: T0, route: '/', traceId: 'ta' }, { at: T0 + 1, route: '/', action: 'paid' }])
     await storage.insertSpans([span({ traceId: 'ta', spanId: 'a', durationMs: 50 })])
     const goal = store.goals.create({ app: APP, kind: 'event', name: 'Paid', conditions: [{ on: 'event', op: 'equals', value: 'paid' }] })
     const data = await fetchSource({ kind: 'cohorts', goalId: goal.id, window: '24h' }, { storage, now: () => now, goals: store.goals })

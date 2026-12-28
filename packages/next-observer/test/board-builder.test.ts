@@ -266,7 +266,7 @@ describe('board chat API', () => {
   it('attaches only countable evidence from the selected session to the confirmed chat turn', async () => {
     const { SemanticStore } = await import('../src/collector/semantic.js')
     const semantic = new SemanticStore(':memory:')
-    semantic.append(JSON.stringify({
+    await semantic.append(JSON.stringify({
       schema: 'next-observer/semantic-checkpoint@1', app: 'site', sessionId: 'session', id: 'open',
       previousId: null, sequence: 1, timestamp: Date.now(), reason: 'initial',
       interaction: { id: 'prompt', prompt: 'PRIVATE MESSAGE', status: 'completed' },
@@ -317,8 +317,8 @@ describe('board builder and product goals', () => {
     const { SemanticStore } = await import('../src/collector/semantic.js')
     const semantic = new SemanticStore(':memory:')
     const now = Date.now()
-    semantic.append(JSON.stringify({ schema: 'next-observer/semantic-checkpoint@1', app: 'site', sessionId: 's', id: 's-1', previousId: null, sequence: 1, timestamp: now - 1000, reason: 'initial', state: { route: '/markets/btc', components: [] } }))
-    semantic.append(JSON.stringify({ schema: 'next-observer/semantic-checkpoint@1', app: 'site', sessionId: 's', id: 's-2', previousId: 's-1', sequence: 2, timestamp: now - 500, reason: 'action', state: { route: '/markets/btc', components: [] }, action: { type: 'market.open-venue', payload: { venue: 'kalshi' } } }))
+    await semantic.append(JSON.stringify({ schema: 'next-observer/semantic-checkpoint@1', app: 'site', sessionId: 's', id: 's-1', previousId: null, sequence: 1, timestamp: now - 1000, reason: 'initial', state: { route: '/markets/btc', components: [] } }))
+    await semantic.append(JSON.stringify({ schema: 'next-observer/semantic-checkpoint@1', app: 'site', sessionId: 's', id: 's-2', previousId: 's-1', sequence: 2, timestamp: now - 500, reason: 'action', state: { route: '/markets/btc', components: [] }, action: { type: 'market.open-venue', payload: { venue: 'kalshi' } } }))
     const boards = new Boards(MemoryRecordStore.open())
     const board = await boards.create({ title: 'Product' })
     const goal = { app: 'site', kind: 'event', name: 'Went to Kalshi', conditions: [{ on: 'event', op: 'equals', value: 'market.open-venue', payload: { field: 'venue', equals: 'kalshi' } }] }

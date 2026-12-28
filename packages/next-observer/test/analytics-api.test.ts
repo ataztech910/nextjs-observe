@@ -12,20 +12,20 @@ afterEach(async () => {
 })
 
 const NOW = Date.now()
-function record(s: SemanticStore, session: string, routes: string[], action?: string) {
+async function record(s: SemanticStore, session: string, routes: string[], action?: string) {
   const steps = [...routes.map((route) => ({ route })), ...(action ? [{ route: routes.at(-1)!, action }] : [])]
-  steps.forEach((step, i) => s.append(JSON.stringify({
+  for (const [i, step] of steps.entries()) await s.append(JSON.stringify({
     schema: 'next-observer/semantic-checkpoint@1', app: 'shop', sessionId: session, id: `${session}-${i + 1}`,
     previousId: i ? `${session}-${i}` : null, sequence: i + 1, timestamp: NOW - 60_000 + i * 2000,
     reason: i === 0 ? 'initial' : 'action' in step ? 'action' : 'navigation',
     state: { route: step.route, components: [] }, ...('action' in step ? { action: { type: step.action } } : {}),
-  })))
+  }))
 }
 
 async function start(extra: Parameters<typeof startCollector>[0] = {}) {
   semantic = new SemanticStore(':memory:')
-  record(semantic, 'a', ['/', '/markets/btc'], 'market.open-venue')
-  record(semantic, 'b', ['/'])
+  await record(semantic, 'a', ['/', '/markets/btc'], 'market.open-venue')
+  await record(semantic, 'b', ['/'])
   collector = await startCollector({ port: 0, uiDir: false, semantic, ...extra })
   return collector
 }
@@ -89,8 +89,8 @@ describe('a goal next to its traces, over the API', () => {
     const storage = new MemoryStorage()
     semantic = new SemanticStore(':memory:')
     const traceId = 'a'.repeat(32)
-    semantic.append(JSON.stringify({ schema: 'next-observer/semantic-checkpoint@1', app: 'shop', appVersion: 'v2', sessionId: 'traced', id: 't-1', previousId: null, sequence: 1, timestamp: NOW - 60_000, reason: 'initial', state: { route: '/', components: [] }, traceId }))
-    record(semantic, 'untraced', ['/'])
+    await semantic.append(JSON.stringify({ schema: 'next-observer/semantic-checkpoint@1', app: 'shop', appVersion: 'v2', sessionId: 'traced', id: 't-1',previousId: null, sequence: 1, timestamp: NOW - 60_000, reason: 'initial', state: { route: '/', components: [] }, traceId }))
+    await record(semantic, 'untraced', ['/'])
     await storage.insertSpans([{ traceId, spanId: 'b'.repeat(16), parentSpanId: null, name: 'GET /', kind: 'server', service: 'shop', serviceVersion: 'v2', scope: null, startTimeMs: NOW - 60_500, durationMs: 80, status: 'error', statusMessage: 'boom', attributes: {}, resource: {}, events: [] }])
     collector = await startCollector({ port: 0, uiDir: false, semantic, storage })
     const goal = semantic.goals.create({ app: 'shop', kind: 'depth', name: 'Two pages', depth: 2 })

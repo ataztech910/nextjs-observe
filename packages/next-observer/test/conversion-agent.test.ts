@@ -31,12 +31,12 @@ class GoalLlm extends MockLlm {
   }
 }
 
-function visit(s: SemanticStore, session: string, routes: string[]) {
-  routes.forEach((route, i) => s.append(JSON.stringify({
+async function visit(s: SemanticStore, session: string, routes: string[]) {
+  for (const [i, route] of routes.entries()) await s.append(JSON.stringify({
     schema: 'next-observer/semantic-checkpoint@1', app: 'shop', appVersion: 'v1', sessionId: session, id: `${session}-${i + 1}`,
     previousId: i ? `${session}-${i}` : null, sequence: i + 1, timestamp: T0 + i * 100, reason: i === 0 ? 'initial' : 'navigation',
     state: { route, components: [] },
-  })))
+  }))
 }
 
 async function ask(goals?: () => SemanticStore['goals'] | undefined) {
@@ -49,8 +49,8 @@ async function ask(goals?: () => SemanticStore['goals'] | undefined) {
 describe('conversion_agent', () => {
   it('reports a goal with get_goal: visits, conversion and the funnel step that loses them', async () => {
     store = new SemanticStore(':memory:')
-    visit(store, 'a', ['/product/1', '/thanks'])
-    visit(store, 'b', ['/product/1'])
+    await visit(store, 'a', ['/product/1', '/thanks'])
+    await visit(store, 'b', ['/product/1'])
     store.goals.create({ app: 'shop', kind: 'steps', name: 'Product to purchase', steps: [
       { name: 'Product', conditions: [{ on: 'route', op: 'starts', value: '/product' }] },
       { name: 'Thanks', conditions: [{ on: 'route', op: 'equals', value: '/thanks' }] },
