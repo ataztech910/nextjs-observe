@@ -346,13 +346,13 @@ export class SemanticGoals {
   async sessions(app: string, fromMs: number, toMs: number): Promise<SessionEvents[]> {
     const rows = this.db.prepare(`
       WITH started AS (
-        SELECT session, min(timestamp) AS start FROM semantic_checkpoints WHERE app = ? GROUP BY session HAVING start >= ? AND start < ?
+        SELECT session, min(timestamp) AS start FROM session_checkpoints WHERE app = ? GROUP BY session HAVING start >= ? AND start < ?
       )
       SELECT c.session, started.start, c.timestamp, browser.browser, json_extract(c.body, '$.appVersion') AS version,
         json_extract(c.body, '$.reason') AS reason, json_extract(c.body, '$.state.route') AS route,
         json_extract(c.body, '$.action.type') AS action, json_extract(c.body, '$.action.payload') AS payload,
         json_extract(c.body, '$.traceId') AS traceId, ${goalSignalColumns}
-      FROM semantic_checkpoints c JOIN started USING (session)
+      FROM session_checkpoints c JOIN started USING (session)
       LEFT JOIN semantic_session_browsers browser ON browser.app = c.app AND browser.session = c.session
       WHERE c.app = ? AND NOT EXISTS (SELECT 1 FROM semantic_session_sources origin WHERE origin.app = c.app AND origin.session = c.session)
       ORDER BY c.session, c.seq`).all(app, fromMs, toMs, app)
