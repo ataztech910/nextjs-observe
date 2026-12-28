@@ -1,6 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 
-import type { AggregateOp, Aggregation, Collection, CollectionSchema, Query, RecordStore, Value, Where } from './record-store.js'
+import { checkBucket, type AggregateOp, type Aggregation, type Collection, type CollectionSchema, type Query, type RecordStore, type Value, type Where } from './record-store.js'
 import { decodeRow, decodeValue, encode, knownField, orderSql, pageSql, queriedColumn, quoted, tableSql, whereSql } from './sqlite-sql.js'
 
 // The SQLite Concrete Strategy of `RecordStore` (docs/STORAGE_ARCHITECTURE.md); its SQL comes from `sqlite-sql.ts`.
@@ -113,16 +113,26 @@ class SqliteCollection<T extends object> implements Collection<T> {
 
   aggregate(query: Aggregation): Promise<Record<string, Value>[]> {
     return this.run(() => {
+      const { bucket } = query
+      if (bucket) checkBucket(this.schema, bucket)
       const groupBy = query.groupBy ?? []
+      const groups = [...groupBy.map(quoted), ...(bucket ? [quoted('bucket')] : [])]
       const operations = Object.entries(query.aggregate)
+      const params: SQLInputValue[] = []
+      const column = bucket && quoted(bucket.field)
       const selects = [
         ...groupBy.map((field) => queriedColumn(this.schema, field)),
+        ...(bucket ? [`min(?, CAST((${column} - ?) / ? AS INTEGER)) AS ${quoted('bucket')}`] : []),
         ...operations.map(([name, op]) => `${this.operation(op)} AS ${quoted(name)}`),
       ]
-      const names = new Set([...groupBy, ...operations.map(([name]) => name)])
-      const params: SQLInputValue[] = []
-      const where = whereSql(this.schema, query.where, params)
-      const group = groupBy.length ? ` GROUP BY ${groupBy.map(quoted).join(', ')}` : ''
+      if (bucket) params.push(bucket.count - 1, bucket.fromMs, bucket.sizeMs)
+      const names = new Set([...groupBy, ...(bucket ? ['bucket'] : []), ...operations.map(([name]) => name)])
+      let where = whereSql(this.schema, query.where, params)
+      if (bucket) {
+        where += `${where ? ' AND' : ' WHERE'} ${column} >= ? AND ${column} <= ?`
+        params.push(bucket.fromMs, bucket.fromMs + bucket.count * bucket.sizeMs)
+      }
+      const group = groups.length ? ` GROUP BY ${groups.join(', ')}` : ''
       const order = orderSql(query, (name) => {
         if (!names.has(name)) throw new Error(`cannot order by ${name}`)
         return quoted(name)
@@ -131,6 +141,7 @@ class SqliteCollection<T extends object> implements Collection<T> {
       return this.db.prepare(sql).all(...params).map((row) => {
         const out: Record<string, Value> = {}
         for (const field of groupBy) out[field] = decodeValue(this.schema, field, row[field]) as Value
+        if (bucket) out.bucket = Number(row.bucket)
         for (const [name, op] of operations) {
           const field = 'min' in op ? op.min : 'max' in op ? op.max : undefined
           out[name] = (field ? decodeValue(this.schema, field, row[name]) : row[name]) as Value
