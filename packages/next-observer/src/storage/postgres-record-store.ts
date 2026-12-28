@@ -15,7 +15,7 @@ import {
   tableSql,
   whereSql,
 } from './postgres-sql.js'
-import type { AggregateOp, Aggregation, Collection, CollectionSchema, Query, RecordStore, Value, Where } from './record-store.js'
+import { checkBucket, type AggregateOp, type Aggregation, type Collection, type CollectionSchema, type Query, type RecordStore, type Value, type Where } from './record-store.js'
 
 // The PostgreSQL Concrete Strategy of `RecordStore` (docs/STORAGE_ARCHITECTURE.md); its SQL comes from
 // `postgres-sql.ts`. Advisory lock keys: (1280195315, 4) creating collections, (1280195315, 5) every transaction.
@@ -105,16 +105,28 @@ class PostgresCollection<T extends object> implements Collection<T> {
   }
 
   async aggregate(query: Aggregation): Promise<Record<string, Value>[]> {
+    const { bucket } = query
+    if (bucket) checkBucket(this.schema, bucket)
     const groupBy = query.groupBy ?? []
+    const groups = [...groupBy.map(quoted), ...(bucket ? [quoted('bucket')] : [])]
     const operations = Object.entries(query.aggregate)
+    const params: unknown[] = []
+    const column = bucket && quoted(bucket.field)
+    const window = bucket && {
+      from: `${bound(params, bucket.fromMs)}::double precision`,
+      size: `${bound(params, bucket.sizeMs)}::double precision`,
+      last: `${bound(params, bucket.count - 1)}::integer`,
+      end: `${bound(params, bucket.fromMs + bucket.count * bucket.sizeMs)}::double precision`,
+    }
     const selects = [
       ...groupBy.map((field) => queriedColumn(this.schema, field)),
+      ...(window ? [`LEAST(${window.last}, FLOOR((${column} - ${window.from}) / ${window.size})::integer) AS ${quoted('bucket')}`] : []),
       ...operations.map(([name, op]) => `${this.operation(op)} AS ${quoted(name)}`),
     ]
-    const names = new Set([...groupBy, ...operations.map(([name]) => name)])
-    const params: unknown[] = []
-    const where = whereSql(this.schema, query.where, params)
-    const group = groupBy.length ? ` GROUP BY ${groupBy.map(quoted).join(', ')}` : ''
+    const names = new Set([...groupBy, ...(bucket ? ['bucket'] : []), ...operations.map(([name]) => name)])
+    let where = whereSql(this.schema, query.where, params)
+    if (window) where += `${where ? ' AND' : ' WHERE'} ${column} >= ${window.from} AND ${column} <= ${window.end}`
+    const group = groups.length ? ` GROUP BY ${groups.join(', ')}` : ''
     const order = orderSql(query, (name) => {
       if (!names.has(name)) throw new Error(`cannot order by ${name}`)
       return quoted(name)
@@ -124,6 +136,7 @@ class PostgresCollection<T extends object> implements Collection<T> {
     return rows.map((row) => {
       const out: Record<string, Value> = {}
       for (const field of groupBy) out[field] = decodeValue(this.schema, field, row[field]) as Value
+      if (bucket) out.bucket = Number(row.bucket)
       for (const [name, op] of operations) {
         const value = row[name]
         if ('min' in op || 'max' in op) out[name] = decodeValue(this.schema, 'min' in op ? op.min : op.max, value) as Value

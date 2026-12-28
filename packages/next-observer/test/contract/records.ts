@@ -114,6 +114,46 @@ export function recordStoreContract(name: string, open: () => Promise<RecordStor
       expect(await c.aggregate({ ...none, groupBy: ['active'], aggregate: { rows: { count: true } } })).toEqual([])
     })
 
+    it('counts by time bucket, the end of the window in the last bucket, nulls and records outside left out', async () => {
+      await seed()
+      const rowsOf = { rows: { count: true } } as const
+      // n = 1, 2, 3 and null: 1 in bucket 0, 2 in bucket 1, 3 on the end of the window, so in bucket 1 too.
+      expect(await c.aggregate({ bucket: { field: 'n', fromMs: 1, sizeMs: 1, count: 2 }, aggregate: rowsOf, orderBy: [['bucket', 'asc']] })).toEqual([
+        { bucket: 0, rows: 1 },
+        { bucket: 1, rows: 2 },
+      ])
+      // A fractional size, with a group field: buckets [0, 1.5) and [1.5, 3].
+      expect(
+        await c.aggregate({
+          bucket: { field: 'n', fromMs: 0, sizeMs: 1.5, count: 2 },
+          groupBy: ['active'],
+          aggregate: { ...rowsOf, total: { sum: 'price' } },
+          orderBy: [['bucket', 'asc'], ['active', 'asc']],
+        }),
+      ).toEqual([
+        { active: true, bucket: 0, rows: 1, total: 1.5 },
+        { active: false, bucket: 1, rows: 1, total: null },
+        { active: true, bucket: 1, rows: 1, total: 2.5 },
+      ])
+      const late = { field: 'n', fromMs: 2, sizeMs: 10, count: 1 }
+      expect(await c.aggregate({ bucket: late, aggregate: rowsOf })).toEqual([{ bucket: 0, rows: 2 }])
+      expect(await c.aggregate({ bucket: late, where: { active: true }, aggregate: rowsOf })).toEqual([{ bucket: 0, rows: 1 }])
+      expect(await c.aggregate({ bucket: { ...late, fromMs: 10 }, aggregate: rowsOf })).toEqual([])
+    })
+
+    it('refuses a bucket on a field that is not a number, an empty window, or a collection with a bucket field', async () => {
+      const bad = (bucket: { field: string; fromMs: number; sizeMs: number; count: number }) => expect(c.aggregate({ bucket, aggregate: { rows: { count: true } } })).rejects.toThrow()
+      const window = { fromMs: 0, sizeMs: 1, count: 2 }
+      await bad({ ...window, field: 'name' })
+      await bad({ ...window, field: 'active' })
+      await bad({ ...window, field: 'data' })
+      await bad({ ...window, field: 'n', sizeMs: 0 })
+      await bad({ ...window, field: 'n', count: 0 })
+      await bad({ ...window, field: 'n', count: 1.5 })
+      const own = await store.collection<{ id: string; bucket: number | null }>('bucketed', { key: ['id'], fields: { id: 'text', bucket: 'integer' } })
+      await expect(own.aggregate({ bucket: { ...window, field: 'bucket' }, aggregate: { rows: { count: true } } })).rejects.toThrow('field named bucket')
+    })
+
     it('puts by key and inserts only without a key or unique conflict', async () => {
       await seed()
       await c.put({ ...rows[0], name: 'Again' })

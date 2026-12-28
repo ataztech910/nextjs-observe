@@ -1,13 +1,14 @@
-import type {
-  AggregateOp,
-  Aggregation,
-  Collection,
-  CollectionSchema,
-  Condition,
-  Query,
-  RecordStore,
-  Value,
-  Where,
+import {
+  checkBucket,
+  type AggregateOp,
+  type Aggregation,
+  type Collection,
+  type CollectionSchema,
+  type Condition,
+  type Query,
+  type RecordStore,
+  type Value,
+  type Where,
 } from '../../src/storage/record-store.js'
 
 // The in-memory Concrete Strategy of `RecordStore`. It exists to prove the contract suite and is not offered to users.
@@ -101,17 +102,26 @@ class MemoryCollection<T extends object> implements Collection<T> {
 
   aggregate(query: Aggregation): Promise<Record<string, Value>[]> {
     return this.run(() => {
+      const { bucket } = query
+      if (bucket) checkBucket(this.schema, bucket)
       const groupBy = query.groupBy ?? []
       groupBy.forEach((field) => this.queried(field))
+      const end = bucket && bucket.fromMs + bucket.count * bucket.sizeMs
+      const bucketOf = (row: Row) => bucket && Math.min(bucket.count - 1, Math.floor(((row[bucket.field] as number) - bucket.fromMs) / bucket.sizeMs))
       const groups = new Map<string, Row[]>()
       for (const row of this.select(query.where)) {
-        const id = JSON.stringify(groupBy.map((field) => row[field]))
+        if (bucket) {
+          const value = row[bucket.field] as number | null
+          if (value === null || value < bucket.fromMs || value > end!) continue
+        }
+        const id = JSON.stringify([...groupBy.map((field) => row[field]), bucketOf(row)])
         groups.set(id, [...(groups.get(id) ?? []), row])
       }
-      if (groupBy.length === 0 && groups.size === 0) groups.set('[]', [])
+      if (groupBy.length === 0 && !bucket && groups.size === 0) groups.set('[]', [])
       const result = [...groups.values()].map((group) => {
         const out: Row = {}
         for (const field of groupBy) out[field] = group[0][field]
+        if (bucket) out.bucket = bucketOf(group[0])
         for (const [name, op] of Object.entries(query.aggregate)) out[name] = this.compute(op, group)
         return out
       })

@@ -36,10 +36,34 @@ export interface Query {
 /** Over no rows `count` and `countDistinct` are 0, the others null. Nulls are ignored. */
 export type AggregateOp = { count: true } | { sum: string } | { min: string } | { max: string } | { countDistinct: string }
 
-/** Without `groupBy` the result is one row; `orderBy` may name a group field or an aggregate. */
+/**
+ * Time buckets of a number field: only records with `fromMs <= field <= fromMs + count * sizeMs` count, and each one in
+ * bucket `floor((field - fromMs) / sizeMs)`, the end of the window in the last bucket (`count - 1`).
+ */
+export interface Bucket {
+  field: string
+  fromMs: number
+  sizeMs: number
+  count: number
+}
+
+/**
+ * Without `groupBy` or `bucket` the result is one row; `orderBy` may name a group field, `bucket` or an aggregate.
+ * With `bucket` each row also carries `bucket`, the bucket's number; buckets without records are left out.
+ */
 export interface Aggregation extends Query {
   groupBy?: string[]
+  bucket?: Bucket
   aggregate: Record<string, AggregateOp>
+}
+
+/** Refuses a bucket every Concrete Strategy would refuse. */
+export function checkBucket(schema: CollectionSchema, bucket: Bucket): void {
+  const type = schema.fields[bucket.field]
+  if (type !== 'integer' && type !== 'real') throw new Error(`bucket field ${bucket.field} is not a number field`)
+  if ('bucket' in schema.fields) throw new Error('a collection with a field named bucket cannot be bucketed')
+  if (!Number.isFinite(bucket.fromMs) || !(bucket.sizeMs > 0) || !Number.isFinite(bucket.sizeMs)) throw new Error('invalid bucket window')
+  if (!Number.isSafeInteger(bucket.count) || bucket.count < 1) throw new Error('bucket count must be a positive integer')
 }
 
 export type FieldType = 'text' | 'integer' | 'real' | 'boolean' | 'json'
