@@ -169,7 +169,7 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
         execute: async () => {
           step('list_goals')
           if (!goals) return noGoals
-          const existing = goals.list()
+          const existing = await goals.list()
           const applications = await options.sources.recordedApplications?.() ?? [...new Set(existing.map((goal) => goal.app))]
           return { applications, goals: existing.map((g) => ({ id: g.id, app: g.app, name: g.name, kind: g.kind, ...(g.kind === 'depth' ? { depth: g.depth } : g.kind === 'steps' ? { steps: g.steps } : { conditions: g.conditions }) })) }
         },
@@ -182,7 +182,7 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
           step('goal_catalog')
           if (!goals) return noGoals
           const now = options.sources.now()
-          const { routes, events } = goals.catalog(app, now - weekMs, now)
+          const { routes, events } = await goals.catalog(app, now - weekMs, now)
           return { routes: routes.slice(0, 40), events: events.slice(0, 40) }
         },
       }),
@@ -233,7 +233,7 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
           if (!goals) return noGoals
           if (attachedApp && goal.app !== attachedApp) return { error: `The selected session belongs to ${attachedApp}.` }
           try {
-            const { goal: persisted, created } = goals.findOrCreate(goal)
+            const { goal: persisted, created } = await goals.findOrCreate(goal)
             return { id: persisted.id, app: persisted.app, name: persisted.name, created }
           } catch (error) {
             return { error: (error as Error).message }

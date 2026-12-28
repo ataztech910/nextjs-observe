@@ -71,9 +71,9 @@ describe('goals, counted as Metrica counts them', () => {
     await capture('failed', 1, prompt)
     await capture('failed', 2, { interaction: { id: 'error', status: 'failed' } }, reportComponent(false))
     for (const [name, value] of [['Prompt sent', 'semantic.prompt-sent'], ['Report rendered', 'semantic.report-rendered']]) {
-      goal(source, { kind: 'event', name, conditions: [{ on: 'event', op: 'equals', value }] })
+      await goal(source, { kind: 'event', name, conditions: [{ on: 'event', op: 'equals', value }] })
     }
-    const result = Object.fromEntries(report(source).map((row) => [row.name, row]))
+    const result = Object.fromEntries((await report(source)).map((row) => [row.name, row]))
     expect(result['Prompt sent']).toMatchObject({ convertedSessions: 2, reaches: 2 })
     expect(result['Report rendered']).toMatchObject({ convertedSessions: 1, reaches: 1 })
     const evidence = await source.goalEvidence({ app: APP, session: 'finished', checkpoint: 'finished-3' })
@@ -84,8 +84,8 @@ describe('goals, counted as Metrica counts them', () => {
 
   it('counts reaches, converted visits and visitors for an event goal; a repeat within a second is one reach', async () => {
     const s = await seeded()
-    goal(s, { kind: 'event', name: 'Opened a venue', conditions: [{ on: 'event', op: 'equals', value: 'market.open-venue' }] })
-    expect(report(s)[0]).toMatchObject({
+    await goal(s, { kind: 'event', name: 'Opened a venue', conditions: [{ on: 'event', op: 'equals', value: 'market.open-venue' }] })
+    expect((await report(s))[0]).toMatchObject({
       sessions: 3, convertedSessions: 1, conversion: 0.3333, reaches: 2,
       browsers: 1, convertedBrowsers: 1, reachesPerUser: 2, sessionsWithoutBrowser: 1, state: 'ready',
     })
@@ -93,32 +93,32 @@ describe('goals, counted as Metrica counts them', () => {
 
   it('matches page views by route: equals ignores the query and trailing marks, contains, starts with, regex', async () => {
     const s = await seeded()
-    goal(s, { kind: 'page', name: 'eq', conditions: [{ on: 'route', op: 'equals', value: '/markets/eth' }] })
-    goal(s, { kind: 'page', name: 'starts', conditions: [{ on: 'route', op: 'starts', value: '/markets/' }] })
-    goal(s, { kind: 'page', name: 'regex', conditions: [{ on: 'route', op: 'regex', value: '^/movers$' }] })
-    goal(s, { kind: 'page', name: 'contains', conditions: [{ on: 'route', op: 'contains', value: 'btc-100' }] })
-    const byName = Object.fromEntries(report(s).map((r) => [r.name, r.convertedSessions]))
+    await goal(s, { kind: 'page', name: 'eq', conditions: [{ on: 'route', op: 'equals', value: '/markets/eth' }] })
+    await goal(s, { kind: 'page', name: 'starts', conditions: [{ on: 'route', op: 'starts', value: '/markets/' }] })
+    await goal(s, { kind: 'page', name: 'regex', conditions: [{ on: 'route', op: 'regex', value: '^/movers$' }] })
+    await goal(s, { kind: 'page', name: 'contains', conditions: [{ on: 'route', op: 'contains', value: 'btc-100' }] })
+    const byName = Object.fromEntries((await report(s)).map((r) => [r.name, r.convertedSessions]))
     // "/markets/eth?ref=x" is a page view of /markets/eth; the action checkpoint on that route is not a second view.
     expect(byName).toEqual({ eq: 1, starts: 2, regex: 1, contains: 1 })
-    expect(report(s).find((r) => r.name === 'eq')!.reaches).toBe(1)
+    expect((await report(s)).find((r) => r.name === 'eq')!.reaches).toBe(1)
     // Visit a viewed the market page once and then acted on it three times, seconds apart: one page view, one reach.
-    goal(s, { kind: 'page', name: 'market page', conditions: [{ on: 'route', op: 'equals', value: '/markets/btc-100k' }] })
-    expect(report(s).find((r) => r.name === 'market page')).toMatchObject({ convertedSessions: 1, reaches: 1 })
+    await goal(s, { kind: 'page', name: 'market page', conditions: [{ on: 'route', op: 'equals', value: '/markets/btc-100k' }] })
+    expect((await report(s)).find((r) => r.name === 'market page')).toMatchObject({ convertedSessions: 1, reaches: 1 })
   })
 
   it('narrows an event by a payload field, combines conditions with OR, and counts page depth once per visit', async () => {
     const s = await seeded()
-    goal(s, { kind: 'event', name: 'Polymarket', conditions: [{ on: 'event', op: 'equals', value: 'market.open-venue', payload: { field: 'venue', equals: 'polymarket' } }] })
-    goal(s, { kind: 'any', name: 'Engaged', conditions: [{ on: 'event', op: 'contains', value: 'watch' }, { on: 'route', op: 'equals', value: '/movers' }] })
-    goal(s, { kind: 'depth', name: 'Three pages', depth: 3 })
-    const byName = Object.fromEntries(report(s).map((r) => [r.name, [r.convertedSessions, r.reaches]]))
+    await goal(s, { kind: 'event', name: 'Polymarket', conditions: [{ on: 'event', op: 'equals', value: 'market.open-venue', payload: { field: 'venue', equals: 'polymarket' } }] })
+    await goal(s, { kind: 'any', name: 'Engaged', conditions: [{ on: 'event', op: 'contains', value: 'watch' }, { on: 'route', op: 'equals', value: '/movers' }] })
+    await goal(s, { kind: 'depth', name: 'Three pages', depth: 3 })
+    const byName = Object.fromEntries((await report(s)).map((r) => [r.name, [r.convertedSessions, r.reaches]]))
     expect(byName).toEqual({ Polymarket: [1, 1], Engaged: [1, 2], 'Three pages': [1, 1] })
   })
 
   it('compares with the period before, buckets visits by start, and says "empty" when there were no visits', async () => {
     const s = await seeded()
-    goal(s, { kind: 'depth', name: 'Two pages', depth: 2 })
-    const [now] = report(s)
+    await goal(s, { kind: 'depth', name: 'Two pages', depth: 2 })
+    const [now] = (await report(s))
     // The early visit viewed one page (its second checkpoint is an action, not a view).
     expect(now.previous).toEqual({ sessions: 1, convertedSessions: 0, conversion: 0 })
     expect(now.series).toEqual([
@@ -127,59 +127,59 @@ describe('goals, counted as Metrica counts them', () => {
       { startMs: T0 + 12 * HOUR, sessions: 0, convertedSessions: 0 },
       { startMs: T0 + 18 * HOUR, sessions: 0, convertedSessions: 0 },
     ])
-    const [later] = s.goals.conversions(APP, T0 + 100 * HOUR, T0 + 101 * HOUR, HOUR)
+    const [later] = await s.goals.conversions(APP, T0 + 100 * HOUR, T0 + 101 * HOUR, HOUR)
     expect(later).toMatchObject({ sessions: 0, conversion: null, reachesPerUser: null, state: 'empty' })
   })
 
   it('applies a goal to sessions recorded before it existed', async () => {
     const s = await seeded()
-    const g = goal(s, { kind: 'event', name: 'Watch', conditions: [{ on: 'event', op: 'equals', value: 'market.watch' }] })
+    const g = await goal(s, { kind: 'event', name: 'Watch', conditions: [{ on: 'event', op: 'equals', value: 'market.watch' }] })
     expect(g.createdAt).toBeGreaterThan(T0)
-    expect(report(s)[0].convertedSessions).toBe(1)
+    expect((await report(s))[0].convertedSessions).toBe(1)
   })
 })
 
 describe('the goal registry', () => {
-  it('versions a goal when its conditions change, archives without forgetting, deletes on request', () => {
+  it('versions a goal when its conditions change, archives without forgetting, deletes on request', async () => {
     store = new SemanticStore(':memory:')
-    const g = goal(store, { kind: 'depth', name: 'Deep', depth: 3 })
-    const changed = store.goals.update(g.id, { app: APP, kind: 'depth', name: 'Deeper', depth: 5 })
+    const g = await goal(store, { kind: 'depth', name: 'Deep', depth: 3 })
+    const changed = await store.goals.update(g.id, { app: APP, kind: 'depth', name: 'Deeper', depth: 5 })
     expect(changed).toMatchObject({ id: g.id, version: 2, depth: 5, createdAt: g.createdAt })
-    store.goals.archive(g.id, true)
-    expect(store.goals.list(APP)).toEqual([])
-    expect(store.goals.list(APP, true)).toHaveLength(1)
-    expect(store.goals.conversions(APP, T0, T0 + HOUR, HOUR)).toEqual([])
-    expect(store.goals.archive(g.id, false).archived).toBeUndefined()
-    expect(() => store!.goals.update(g.id, { app: 'other', kind: 'depth', name: 'x', depth: 3 })).toThrow('stays with its application')
-    store.goals.remove(g.id)
-    expect(() => store!.goals.get(g.id)).toThrow('goal not found')
+    await store.goals.archive(g.id, true)
+    expect(await store.goals.list(APP)).toEqual([])
+    expect(await store.goals.list(APP, true)).toHaveLength(1)
+    expect(await store.goals.conversions(APP, T0, T0 + HOUR, HOUR)).toEqual([])
+    expect((await store.goals.archive(g.id, false)).archived).toBeUndefined()
+    await expect(store.goals.update(g.id, { app: 'other', kind: 'depth', name: 'x', depth: 3 })).rejects.toThrow('stays with its application')
+    await store.goals.remove(g.id)
+    await expect(store.goals.get(g.id)).rejects.toThrow('goal not found')
   })
 
-  it('refuses conditions that would match almost anything or take forever, and more than 10 of them', () => {
+  it('refuses conditions that would match almost anything or take forever, and more than 10 of them', async () => {
     store = new SemanticStore(':memory:')
-    const refused = (input: Record<string, unknown>) => expect(() => goal(store!, input)).toThrow(expect.objectContaining({ status: 400 }))
-    refused({ kind: 'page', name: 'x', conditions: [{ on: 'route', op: 'contains', value: 'ca' }] })
-    refused({ kind: 'page', name: 'x', conditions: [{ on: 'route', op: 'regex', value: '(a+)+$' }] })
-    refused({ kind: 'page', name: 'x', conditions: [{ on: 'route', op: 'regex', value: '([unclosed' }] })
-    refused({ kind: 'page', name: 'x', conditions: Array.from({ length: 11 }, (_, i) => ({ on: 'route', op: 'equals', value: `/p${i}` })) })
-    refused({ kind: 'page', name: 'x', conditions: [{ on: 'event', op: 'equals', value: 'market.watch' }] })
-    refused({ kind: 'event', name: 'x', conditions: [{ on: 'event', op: 'starts', value: 'market' }] })
-    refused({ kind: 'depth', name: 'x', depth: 1 })
-    refused({ kind: 'funnel', name: 'x' })
+    const refused = (input: Record<string, unknown>) => expect(goal(store!, input)).rejects.toThrow(expect.objectContaining({ status: 400 }))
+    await refused({ kind: 'page', name: 'x', conditions: [{ on: 'route', op: 'contains', value: 'ca' }] })
+    await refused({ kind: 'page', name: 'x', conditions: [{ on: 'route', op: 'regex', value: '(a+)+$' }] })
+    await refused({ kind: 'page', name: 'x', conditions: [{ on: 'route', op: 'regex', value: '([unclosed' }] })
+    await refused({ kind: 'page', name: 'x', conditions: Array.from({ length: 11 }, (_, i) => ({ on: 'route', op: 'equals', value: `/p${i}` })) })
+    await refused({ kind: 'page', name: 'x', conditions: [{ on: 'event', op: 'equals', value: 'market.watch' }] })
+    await refused({ kind: 'event', name: 'x', conditions: [{ on: 'event', op: 'starts', value: 'market' }] })
+    await refused({ kind: 'depth', name: 'x', depth: 1 })
+    await refused({ kind: 'funnel', name: 'x' })
   })
 
-  it('holds at most 200 goals per application', () => {
+  it('holds at most 200 goals per application', async () => {
     store = new SemanticStore(':memory:')
-    for (let i = 0; i < 200; i++) goal(store, { kind: 'depth', name: `g${i}`, depth: 2 })
-    expect(() => goal(store!, { kind: 'depth', name: 'one more', depth: 2 })).toThrow(expect.objectContaining({ status: 409 }))
-    expect(() => store!.goals.create({ app: 'other', kind: 'depth', name: 'elsewhere', depth: 2 })).not.toThrow()
+    for (let i = 0; i < 200; i++) await goal(store, { kind: 'depth', name: `g${i}`, depth: 2 })
+    await expect(goal(store, { kind: 'depth', name: 'one more', depth: 2 })).rejects.toThrow(expect.objectContaining({ status: 409 }))
+    await expect(store.goals.create({ app: 'other', kind: 'depth', name: 'elsewhere', depth: 2 })).resolves.toMatchObject({ app: 'other' })
   })
 })
 
 describe('the catalog of what an application records', () => {
   it('lists routes and action types by how many visits have them, with the payload fields to filter on', async () => {
     const s = await seeded()
-    const catalog = s.goals.catalog(APP, T0, T0 + 24 * HOUR)
+    const catalog = await s.goals.catalog(APP, T0, T0 + 24 * HOUR)
     expect(catalog.routes.slice(0, 2)).toEqual([
       { route: '/', views: 2, sessions: 2 },
       { route: '/markets/btc-100k', views: 1, sessions: 1 },
@@ -199,10 +199,10 @@ describe('demo visits for --demo --semantic-db', () => {
     const now = Date.now()
     expect(await seedDemoSessions(store, now)).toBe(360)
     expect(await seedDemoSessions(store, now)).toBe(0)
-    expect(store.goals.list('shop').map((g) => g.name).sort()).toEqual(['Added to cart', 'Paid', 'Purchase funnel', 'Viewed a product'])
-    const paid = (fromMs: number, toMs: number) => store!.goals.conversions('shop', fromMs, toMs, 86_400_000).find((g) => g.name === 'Paid')!
-    const v1 = paid(now - 7 * 86_400_000, now - 2 * 86_400_000)
-    const v2 = paid(now - 2 * 86_400_000, now)
+    expect((await store.goals.list('shop')).map((g) => g.name).sort()).toEqual(['Added to cart', 'Paid', 'Purchase funnel', 'Viewed a product'])
+    const paid = async (fromMs: number, toMs: number) => (await store!.goals.conversions('shop', fromMs, toMs, 86_400_000)).find((g) => g.name === 'Paid')!
+    const v1 = await paid(now - 7 * 86_400_000, now - 2 * 86_400_000)
+    const v2 = await paid(now - 2 * 86_400_000, now)
     expect(v1.sessions + v2.sessions).toBe(360)
     expect(v1.conversion!).toBeGreaterThan(v2.conversion!)
     expect(v2.browsers).toBeLessThan(v2.sessions)
@@ -220,9 +220,9 @@ describe('goal regular expressions', () => {
   it('match quickly even against a long route built to make backtracking explode', async () => {
     store = new SemanticStore(':memory:')
     await visit(store, 'evil', [{ at: T0 + 1, route: '/' + 'a'.repeat(1000) + '!' }])
-    goal(store, { kind: 'page', name: 'Two greedy parts', conditions: [{ on: 'route', op: 'regex', value: '^/a*a*!$' }] })
+    await goal(store, { kind: 'page', name: 'Two greedy parts', conditions: [{ on: 'route', op: 'regex', value: '^/a*a*!$' }] })
     const started = performance.now()
-    report(store)
+    await report(store)
     expect(performance.now() - started).toBeLessThan(200)
   })
 })
@@ -236,8 +236,8 @@ describe('one goal up close', () => {
     await visit(store, 'v2-yes', [{ at: T0 + 3000, route: '/' }, { at: T0 + 5000, route: '/markets/eth' }, { at: T0 + 9000, route: '/markets/eth', action: venue }], { version: 'v2', browser: 3 })
     await visit(store, 'v2-no', [{ at: T0 + 6000, route: '/markets/eth' }], { version: 'v2', browser: 4 })
     await visit(store, 'v2-no-2', [{ at: T0 + 7000, route: '/' }], { version: 'v2' })
-    const g = goal(store, { kind: 'event', name: 'Venue', conditions: [{ on: 'event', op: 'equals', value: 'market.open-venue' }] })
-    const detail = store.goals.detail(g.id, T0, T0 + HOUR, HOUR)
+    const g = await goal(store, { kind: 'event', name: 'Venue', conditions: [{ on: 'event', op: 'equals', value: 'market.open-venue' }] })
+    const detail = await store.goals.detail(g.id, T0, T0 + HOUR, HOUR)
     expect(detail.result).toMatchObject({ sessions: 5, convertedSessions: 2, conversion: 0.4 })
     expect(detail.byVersion).toEqual([
       { version: 'v2', sessions: 3, convertedSessions: 1, conversion: 0.3333 },
@@ -255,7 +255,7 @@ describe('one goal up close', () => {
       ['v2-yes', true], ['v1-yes', true], ['v2-no-2', false], ['v2-no', false], ['v1-no', false],
     ])
     expect(detail.visits[0]).toMatchObject({ entry: '/', pages: 2, version: 'v2', firstReachMs: T0 + 9000 })
-    expect(() => store!.goals.detail('0123456789abcdef', T0, T0 + HOUR, HOUR)).toThrow('goal not found')
+    await expect(store.goals.detail('0123456789abcdef', T0, T0 + HOUR, HOUR)).rejects.toThrow('goal not found')
   })
 })
 
@@ -287,8 +287,8 @@ describe('funnels', () => {
 
   it('counts a funnel step by step: in order, in one visit, with anything in between', async () => {
     const s = await seededFunnel()
-    const g = goal(s, funnel)
-    const detail = s.goals.detail(g.id, T0, T0 + HOUR, HOUR)
+    const g = await goal(s, funnel)
+    const detail = await s.goals.detail(g.id, T0, T0 + HOUR, HOUR)
     expect(detail.result).toMatchObject({ sessions: 5, convertedSessions: 1, reaches: 1 })
     expect(detail.funnel!.map(({ droppedVisits, ...step }) => step)).toEqual([
       // Into the visit: 10 s, 0, 0 and 2 s — the median of four is the mean of the middle two.
@@ -306,17 +306,17 @@ describe('funnels', () => {
     store = new SemanticStore(':memory:')
     const twice = { kind: 'steps', name: 'Twice', steps: [{ name: 'A', conditions: [{ on: 'event', op: 'equals', value: 'x' }] }, { name: 'B', conditions: [{ on: 'event', op: 'equals', value: 'x' }] }] }
     await visit(store, 's', [{ at: T0 + 1, route: '/' }, { at: T0 + 2000, route: '/', action: { type: 'x' } }, { at: T0 + 4000, route: '/', action: { type: 'x' } }, { at: T0 + 6000, route: '/', action: { type: 'x' } }])
-    const g = goal(store, twice)
-    const [session] = store.goals.sessions(APP, T0, T0 + HOUR)
+    const g = await goal(store, twice)
+    const [session] = await store.goals.sessions(APP, T0, T0 + HOUR)
     expect(stepsTaken(g as never, session).map((e) => e.timestamp)).toEqual([T0 + 2000, T0 + 4000])
-    expect(report(store)[0]).toMatchObject({ convertedSessions: 1, reaches: 1 })
+    expect((await report(store))[0]).toMatchObject({ convertedSessions: 1, reaches: 1 })
   })
 
-  it('needs 2 to 5 steps', () => {
+  it('needs 2 to 5 steps', async () => {
     store = new SemanticStore(':memory:')
     const step = { name: 'S', conditions: [{ on: 'route', op: 'equals', value: '/' }] }
-    expect(() => goal(store!, { kind: 'steps', name: 'one', steps: [step] })).toThrow(expect.objectContaining({ status: 400 }))
-    expect(() => goal(store!, { kind: 'steps', name: 'six', steps: Array(6).fill(step) })).toThrow(expect.objectContaining({ status: 400 }))
-    expect(goal(store, { kind: 'steps', name: 'five', steps: Array(5).fill(step) }).kind).toBe('steps')
+    await expect(goal(store, { kind: 'steps', name: 'one', steps: [step] })).rejects.toThrow(expect.objectContaining({ status: 400 }))
+    await expect(goal(store, { kind: 'steps', name: 'six', steps: Array(6).fill(step) })).rejects.toThrow(expect.objectContaining({ status: 400 }))
+    expect((await goal(store, { kind: 'steps', name: 'five', steps: Array(5).fill(step) })).kind).toBe('steps')
   })
 })

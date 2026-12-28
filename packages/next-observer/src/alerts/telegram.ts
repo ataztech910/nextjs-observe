@@ -224,7 +224,7 @@ export class TelegramAlerts {
     }
   }
 
-  async evaluateGoals(origin: string, sample: (condition: GoalCondition, from: number, to: number) => GoalSample | undefined, now = Date.now()): Promise<void> {
+  async evaluateGoals(origin: string, sample: (condition: GoalCondition, from: number, to: number) => GoalSample | undefined | Promise<GoalSample | undefined>, now = Date.now()): Promise<void> {
     const config = await this.read()
     if (!config.enabled || this.closing) return
     for (const rule of await this.rules.entries()) {
@@ -232,7 +232,7 @@ export class TelegramAlerts {
       const condition = rule.condition
       if (!rule.enabled || condition.kind !== 'goal') continue
       try {
-        const measurement = sample(condition, now - WINDOW_MS[condition.window], now)
+        const measurement = await sample(condition, now - WINDOW_MS[condition.window], now)
         if (!measurement || measurement.sessions < condition.minVisits) continue
         if (condition.metric === 'conversion' && measurement.sessions === 0) continue
         const value = condition.metric === 'converted' ? measurement.converted : 100 * measurement.converted / measurement.sessions

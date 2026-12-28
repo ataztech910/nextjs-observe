@@ -72,12 +72,12 @@ export async function exerciseExternalStorage(engine, connect) {
     assert.equal(metric.total, 1)
     assert.equal(metric.points[0].point.asInt, '9007199254740993')
     const candidate = (await target.queryTraces({ limit: 1 }))[0]
-    semantic.append(JSON.stringify({
+    await semantic.append(JSON.stringify({
       schema: 'next-observer/semantic-checkpoint@1', app: 'web', appVersion: 'v1', sessionId: 'demo-visit', id: 'demo-start',
       previousId: null, sequence: 1, timestamp: nowMs - 1000, reason: 'initial',
       state: { route: '/complete', components: [] }, traceId: candidate.traceId,
     }))
-    const goal = semantic.goals.create({ app: 'web', kind: 'page', name: 'Completed', conditions: [{ on: 'route', op: 'equals', value: '/complete' }] })
+    const goal = await semantic.goals.create({ app: 'web', kind: 'page', name: 'Completed', conditions: [{ on: 'route', op: 'equals', value: '/complete' }] })
     collector = await startCollector({ port: 0, storage: target, metricStorage: target.metrics, semantic })
     const started = performance.now()
     const [overview, health] = await Promise.all([

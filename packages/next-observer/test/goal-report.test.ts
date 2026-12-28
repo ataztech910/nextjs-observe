@@ -49,7 +49,7 @@ describe('goal report for the AI agents', () => {
       span({ traceId: 'y1', spanId: 'y1', name: 'POST /api/pay', durationMs: 7000 }),
       span({ traceId: 'z2', spanId: 'z2', name: 'POST /api/pay', durationMs: 300 }),
     ])
-    buy(store)
+    await buy(store)
     const report = await goalReport(store.goals, storage, { goal: 'buy' }, NOW)
     expect(report).toMatchObject({
       goal: { name: 'Buy', kind: 'steps', app: APP, steps: ['Product', 'Checkout', 'Paid'] },
@@ -72,8 +72,8 @@ describe('goal report for the AI agents', () => {
   it('finds a goal by name case-insensitively, exact match first, and says when several match or none does', async () => {
     store = new SemanticStore(':memory:')
     const storage = new MemoryStorage()
-    buy(store)
-    store.goals.create({ app: APP, kind: 'page', name: 'Buy gift card', conditions: [{ on: 'route', op: 'equals', value: '/gift' }] })
+    await buy(store)
+    await store.goals.create({ app: APP, kind: 'page', name: 'Buy gift card', conditions: [{ on: 'route', op: 'equals', value: '/gift' }] })
     expect(await goalReport(store.goals, storage, { goal: 'BUY' }, NOW)).toMatchObject({ goal: { name: 'Buy' } })
     expect(await goalReport(store.goals, storage, { goal: 'gift' }, NOW)).toMatchObject({ goal: { name: 'Buy gift card', kind: 'page' } })
     const several = await goalReport(store.goals, storage, { goal: 'bu' }, NOW)
@@ -93,7 +93,7 @@ describe('goal report for the AI agents', () => {
     const storage = new MemoryStorage()
     await visit(store, 'old', [{ at: NOW - (MAX_GOAL_MINUTES + 60) * 60_000, route: '/product' }])
     await visit(store, 'new', [{ at: T0, route: '/product' }])
-    store.goals.create({ app: APP, kind: 'page', name: 'Product page', conditions: [{ on: 'route', op: 'equals', value: '/product' }] })
+    await store.goals.create({ app: APP, kind: 'page', name: 'Product page', conditions: [{ on: 'route', op: 'equals', value: '/product' }] })
     const report = await goalReport(store.goals, storage, { goal: 'product page', sinceMinutes: 10 * MAX_GOAL_MINUTES }, NOW)
     expect(report).toMatchObject({ sinceMinutes: MAX_GOAL_MINUTES, visits: 1, converted: 1 })
     expect(report.note).toContain('No visit has trace data')

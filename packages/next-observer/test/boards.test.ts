@@ -393,7 +393,7 @@ describe('goal blocks', () => {
     await step('a', 1, now - 10 * MIN, '/'); await step('a', 2, now - 9 * MIN, '/', 'buy')
     await step('b', 1, now - 5 * MIN, '/')
     await step('c', 1, now - 90 * MIN, '/'); await step('c', 2, now - 89 * MIN, '/', 'buy')
-    const g = semantic.goals.create({ app: 'site', kind: 'event', name: 'Bought', conditions: [{ on: 'event', op: 'equals', value: 'buy' }] })
+    const g = await semantic.goals.create({ app: 'site', kind: 'event', name: 'Bought', conditions: [{ on: 'event', op: 'equals', value: 'buy' }] })
     return { semantic, goalId: g.id, ctx: { storage: new MemoryStorage(), now: () => now, goals: semantic.goals } }
   }
 
@@ -422,8 +422,8 @@ describe('funnel blocks', () => {
     }))
     await step('a', 1, now - 10 * MIN, '/p'); await step('a', 2, now - 9 * MIN, '/p', 'buy')
     await step('b', 1, now - 5 * MIN, '/p')
-    const funnel = semantic.goals.create({ app: 'site', kind: 'steps', name: 'Buy', steps: [{ name: 'Product', conditions: [{ on: 'route', op: 'equals', value: '/p' }] }, { name: 'Bought', conditions: [{ on: 'event', op: 'equals', value: 'buy' }] }] })
-    const single = semantic.goals.create({ app: 'site', kind: 'event', name: 'Bought', conditions: [{ on: 'event', op: 'equals', value: 'buy' }] })
+    const funnel = await semantic.goals.create({ app: 'site', kind: 'steps', name: 'Buy', steps: [{ name: 'Product', conditions: [{ on: 'route', op: 'equals', value: '/p' }] }, { name: 'Bought', conditions: [{ on: 'event', op: 'equals', value: 'buy' }] }] })
+    const single = await semantic.goals.create({ app: 'site', kind: 'event', name: 'Bought', conditions: [{ on: 'event', op: 'equals', value: 'buy' }] })
     const ctx = { storage: new MemoryStorage(), now: () => now, goals: semantic.goals }
     expect(await fetchSource({ kind: 'funnel', goalId: funnel.id, window: '1h' }, ctx)).toEqual({
       kind: 'funnel', goalId: funnel.id, name: 'Buy', visits: 2, steps: [
@@ -472,7 +472,7 @@ describe('charts over time', () => {
     await step('a', 1, now - 50 * MIN); await step('a', 2, now - 50 * MIN + 5000, 'buy')
     await step('b', 1, now - 50 * MIN + 10_000)
     await step('c', 1, now - 5 * MIN)
-    const g = semantic.goals.create({ app: 'site', kind: 'event', name: 'Bought', conditions: [{ on: 'event', op: 'equals', value: 'buy' }] })
+    const g = await semantic.goals.create({ app: 'site', kind: 'event', name: 'Bought', conditions: [{ on: 'event', op: 'equals', value: 'buy' }] })
     const trend = await fetchSource({ kind: 'trend', goalId: g.id, window: '1h', metric: 'conversion' }, { storage: new MemoryStorage(), now: () => now, goals: semantic.goals })
     expect(trend).toEqual({ kind: 'trend', unit: 'ratio', fromMs: now - HOUR_MS, toMs: now, bucketMs: 60_000, lines: [{ name: 'Bought', points: [{ t: now - 50 * MIN, v: 0.5 }, { t: now - 5 * MIN, v: 0 }] }] })
     semantic.close()

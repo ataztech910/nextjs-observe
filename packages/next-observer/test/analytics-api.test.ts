@@ -93,7 +93,7 @@ describe('a goal next to its traces, over the API', () => {
     await record(semantic, 'untraced', ['/'])
     await storage.insertSpans([{ traceId, spanId: 'b'.repeat(16), parentSpanId: null, name: 'GET /', kind: 'server', service: 'shop', serviceVersion: 'v2', scope: null, startTimeMs: NOW - 60_500, durationMs: 80, status: 'error', statusMessage: 'boom', attributes: {}, resource: {}, events: [] }])
     collector = await startCollector({ port: 0, uiDir: false, semantic, storage })
-    const goal = semantic.goals.create({ app: 'shop', kind: 'depth', name: 'Two pages', depth: 2 })
+    const goal = await semantic.goals.create({ app: 'shop', kind: 'depth', name: 'Two pages', depth: 2 })
     const res = await call(`/api/analytics/goals/${goal.id}/traces`)
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({

@@ -51,7 +51,7 @@ describe('conversion_agent', () => {
     store = new SemanticStore(':memory:')
     await visit(store, 'a', ['/product/1', '/thanks'])
     await visit(store, 'b', ['/product/1'])
-    store.goals.create({ app: 'shop', kind: 'steps', name: 'Product to purchase', steps: [
+    await store.goals.create({ app: 'shop', kind: 'steps', name: 'Product to purchase', steps: [
       { name: 'Product', conditions: [{ on: 'route', op: 'starts', value: '/product' }] },
       { name: 'Thanks', conditions: [{ on: 'route', op: 'equals', value: '/thanks' }] },
     ] })
