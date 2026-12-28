@@ -390,9 +390,9 @@ describe('goal blocks', () => {
       sequence: i, timestamp: at, reason: i === 1 ? 'initial' : action ? 'action' : 'navigation', state: { route, components: [] }, ...(action ? { action: { type: action } } : {}),
     }))
     // This hour: 2 visits, 1 converts. The hour before: 1 visit, converts.
-    step('a', 1, now - 10 * MIN, '/'); step('a', 2, now - 9 * MIN, '/', 'buy')
-    step('b', 1, now - 5 * MIN, '/')
-    step('c', 1, now - 90 * MIN, '/'); step('c', 2, now - 89 * MIN, '/', 'buy')
+    await step('a', 1, now - 10 * MIN, '/'); await step('a', 2, now - 9 * MIN, '/', 'buy')
+    await step('b', 1, now - 5 * MIN, '/')
+    await step('c', 1, now - 90 * MIN, '/'); await step('c', 2, now - 89 * MIN, '/', 'buy')
     const g = semantic.goals.create({ app: 'site', kind: 'event', name: 'Bought', conditions: [{ on: 'event', op: 'equals', value: 'buy' }] })
     return { semantic, goalId: g.id, ctx: { storage: new MemoryStorage(), now: () => now, goals: semantic.goals } }
   }
@@ -420,8 +420,8 @@ describe('funnel blocks', () => {
       schema: 'next-observer/semantic-checkpoint@1', app: 'site', sessionId: session, id: `${session}-${i}`, previousId: i > 1 ? `${session}-${i - 1}` : null,
       sequence: i, timestamp: at, reason: i === 1 ? 'initial' : action ? 'action' : 'navigation', state: { route, components: [] }, ...(action ? { action: { type: action } } : {}),
     }))
-    step('a', 1, now - 10 * MIN, '/p'); step('a', 2, now - 9 * MIN, '/p', 'buy')
-    step('b', 1, now - 5 * MIN, '/p')
+    await step('a', 1, now - 10 * MIN, '/p'); await step('a', 2, now - 9 * MIN, '/p', 'buy')
+    await step('b', 1, now - 5 * MIN, '/p')
     const funnel = semantic.goals.create({ app: 'site', kind: 'steps', name: 'Buy', steps: [{ name: 'Product', conditions: [{ on: 'route', op: 'equals', value: '/p' }] }, { name: 'Bought', conditions: [{ on: 'event', op: 'equals', value: 'buy' }] }] })
     const single = semantic.goals.create({ app: 'site', kind: 'event', name: 'Bought', conditions: [{ on: 'event', op: 'equals', value: 'buy' }] })
     const ctx = { storage: new MemoryStorage(), now: () => now, goals: semantic.goals }
@@ -469,9 +469,9 @@ describe('charts over time', () => {
       schema: 'next-observer/semantic-checkpoint@1', app: 'site', sessionId: session, id: `${session}-${i}`, previousId: i > 1 ? `${session}-${i - 1}` : null,
       sequence: i, timestamp: at, reason: i === 1 ? 'initial' : 'action', state: { route: '/', components: [] }, ...(action ? { action: { type: action } } : {}),
     }))
-    step('a', 1, now - 50 * MIN); step('a', 2, now - 50 * MIN + 5000, 'buy')
-    step('b', 1, now - 50 * MIN + 10_000)
-    step('c', 1, now - 5 * MIN)
+    await step('a', 1, now - 50 * MIN); await step('a', 2, now - 50 * MIN + 5000, 'buy')
+    await step('b', 1, now - 50 * MIN + 10_000)
+    await step('c', 1, now - 5 * MIN)
     const g = semantic.goals.create({ app: 'site', kind: 'event', name: 'Bought', conditions: [{ on: 'event', op: 'equals', value: 'buy' }] })
     const trend = await fetchSource({ kind: 'trend', goalId: g.id, window: '1h', metric: 'conversion' }, { storage: new MemoryStorage(), now: () => now, goals: semantic.goals })
     expect(trend).toEqual({ kind: 'trend', unit: 'ratio', fromMs: now - HOUR_MS, toMs: now, bucketMs: 60_000, lines: [{ name: 'Bought', points: [{ t: now - 50 * MIN, v: 0.5 }, { t: now - 5 * MIN, v: 0 }] }] })

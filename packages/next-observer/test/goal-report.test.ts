@@ -19,12 +19,12 @@ function span(o: Partial<NormalizedSpan> = {}): NormalizedSpan {
   }
 }
 type Step = { at: number; route: string; action?: string; traceId?: string }
-function visit(s: SemanticStore, session: string, steps: Step[]) {
-  steps.forEach((step, i) => s.append(JSON.stringify({
+async function visit(s: SemanticStore, session: string, steps: Step[]) {
+  for (const [i, step] of steps.entries()) await s.append(JSON.stringify({
     schema: 'next-observer/semantic-checkpoint@1', app: APP, appVersion: 'v2', sessionId: session, id: `${session}-${i + 1}`,
     previousId: i ? `${session}-${i}` : null, sequence: i + 1, timestamp: step.at, reason: i === 0 ? 'initial' : step.action ? 'action' : 'navigation',
     state: { route: step.route, components: [] }, ...(step.action ? { action: { type: step.action } } : {}), ...(step.traceId ? { traceId: tid(step.traceId) } : {}),
-  })))
+  }))
 }
 const buy = (s: SemanticStore) => s.goals.create({
   app: APP, kind: 'steps', name: 'Buy', steps: [
@@ -39,10 +39,10 @@ describe('goal report for the AI agents', () => {
     store = new SemanticStore(':memory:')
     const storage = new MemoryStorage()
     // All four opened checkout; x and y stopped there after a failed or slow payment, z paid, w has no traces.
-    visit(store, 'x', [{ at: T0, route: '/product' }, { at: T0 + 100, route: '/checkout', traceId: 'x1' }, { at: T0 + 200, route: '/checkout', action: 'pay-failed', traceId: 'x2' }])
-    visit(store, 'y', [{ at: T0, route: '/product' }, { at: T0 + 100, route: '/checkout', traceId: 'y1' }])
-    visit(store, 'z', [{ at: T0, route: '/product' }, { at: T0 + 100, route: '/checkout', traceId: 'z1' }, { at: T0 + 300, route: '/checkout', action: 'paid', traceId: 'z2' }])
-    visit(store, 'w', [{ at: T0, route: '/product' }, { at: T0 + 100, route: '/checkout' }])
+    await visit(store, 'x', [{ at: T0, route: '/product' }, { at: T0 + 100, route: '/checkout', traceId: 'x1' }, { at: T0 + 200, route: '/checkout', action: 'pay-failed', traceId: 'x2' }])
+    await visit(store, 'y', [{ at: T0, route: '/product' }, { at: T0 + 100, route: '/checkout', traceId: 'y1' }])
+    await visit(store, 'z', [{ at: T0, route: '/product' }, { at: T0 + 100, route: '/checkout', traceId: 'z1' }, { at: T0 + 300, route: '/checkout', action: 'paid', traceId: 'z2' }])
+    await visit(store, 'w', [{ at: T0, route: '/product' }, { at: T0 + 100, route: '/checkout' }])
     await storage.insertSpans([
       span({ traceId: 'x2', spanId: 'x2', name: 'POST /api/pay', durationMs: 9000, status: 'error', statusMessage: 'timeout' }),
       span({ traceId: 'x2', spanId: 'x2c', parentSpanId: 'x2', name: 'chargePayment', status: 'error', statusMessage: 'Card declined' }),
@@ -91,8 +91,8 @@ describe('goal report for the AI agents', () => {
   it('says when no visit has trace data, and covers at most 30 days', async () => {
     store = new SemanticStore(':memory:')
     const storage = new MemoryStorage()
-    visit(store, 'old', [{ at: NOW - (MAX_GOAL_MINUTES + 60) * 60_000, route: '/product' }])
-    visit(store, 'new', [{ at: T0, route: '/product' }])
+    await visit(store, 'old', [{ at: NOW - (MAX_GOAL_MINUTES + 60) * 60_000, route: '/product' }])
+    await visit(store, 'new', [{ at: T0, route: '/product' }])
     store.goals.create({ app: APP, kind: 'page', name: 'Product page', conditions: [{ on: 'route', op: 'equals', value: '/product' }] })
     const report = await goalReport(store.goals, storage, { goal: 'product page', sinceMinutes: 10 * MAX_GOAL_MINUTES }, NOW)
     expect(report).toMatchObject({ sinceMinutes: MAX_GOAL_MINUTES, visits: 1, converted: 1 })
