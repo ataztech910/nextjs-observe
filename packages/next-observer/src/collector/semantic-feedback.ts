@@ -67,10 +67,11 @@ export class SemanticFeedbackStore {
       .map((row) => JSON.parse(row.body as string) as T)
   }
 
-  feedback(offset: number) { return this.list<Feedback>('semantic_feedback', offset) }
-  feedbackItem(id: string) { return this.read<Feedback>('semantic_feedback', id) }
-  task(id: string) { return this.read<DevelopmentTask>('semantic_tasks', id) }
-  tasks(offset: number) { return this.list<DevelopmentTask>('semantic_tasks', offset) }
+  // Read and write stay synchronous inside one call, so a check and the write it guards cannot interleave with another.
+  async feedback(offset: number) { return this.list<Feedback>('semantic_feedback', offset) }
+  async feedbackItem(id: string) { return this.read<Feedback>('semantic_feedback', id) }
+  async task(id: string) { return this.read<DevelopmentTask>('semantic_tasks', id) }
+  async tasks(offset: number) { return this.list<DevelopmentTask>('semantic_tasks', offset) }
 
   async create(input: unknown): Promise<Feedback> {
     const { clarify, ...fields } = validate(creation, input)
@@ -91,7 +92,7 @@ export class SemanticFeedbackStore {
     return result
   }
 
-  change(id: string, input: unknown): Feedback {
+  async change(id: string, input: unknown): Promise<Feedback> {
     const updateInput = validate(update, input)
     const current = this.read<Feedback>('semantic_feedback', id)
     if (updateInput.action === 'answer') {
@@ -110,7 +111,7 @@ export class SemanticFeedbackStore {
     return current
   }
 
-  consolidate(input: unknown): DevelopmentTask {
+  async consolidate(input: unknown): Promise<DevelopmentTask> {
     const ids = [...new Set(validate(batch, input).ids)].sort()
     const feedback = ids.map((key) => this.read<Feedback>('semantic_feedback', key))
     if (feedback.some((value) => value.status !== 'approved' || !value.resolution)) throw new CaptureError(409, 'approve all feedback before consolidation')
@@ -136,9 +137,9 @@ export class SemanticFeedbackStore {
     return task
   }
 
-  editTask(id: string, input: unknown): DevelopmentTask {
+  async editTask(id: string, input: unknown): Promise<DevelopmentTask> {
     const update = validate(taskUpdate, input)
-    const task = this.task(id)
+    const task = this.read<DevelopmentTask>('semantic_tasks', id)
     if (task.status === 'approved') throw new CaptureError(409, 'task is already approved')
     if (update.approve && task.conflicts.length && !update.resolutionNotes) throw new CaptureError(409, 'address the flagged alternatives before approval')
     const updated: DevelopmentTask = {

@@ -28,14 +28,15 @@ export class SemanticTaskJobs {
     }), Date.now())
   }
 
-  list(taskId: string, app: string, githubRepo?: string): TaskJob[] {
+  // Each method is one statement after the lease expiry, so two workers cannot claim the same job.
+  async list(taskId: string, app: string, githubRepo?: string): Promise<TaskJob[]> {
     this.expire()
     return this.db.prepare(`SELECT * FROM semantic_task_jobs WHERE task = ? AND app = ?
       AND ((action = 'implement' AND target = '') OR (action = 'github' AND target = ?)) ORDER BY action`)
       .all(taskId, app, githubRepo ?? '').map((row) => readJob(row)!)
   }
 
-  enqueue(task: DevelopmentTask, app: string, action: TaskAction, githubRepo?: string): TaskJob {
+  async enqueue(task: DevelopmentTask, app: string, action: TaskAction, githubRepo?: string): Promise<TaskJob> {
     if (task.status !== 'approved') throw new CaptureError(409, 'approve the task before starting a job')
     if (!task.evidence.length || task.evidence.some((entry) => entry.app !== app)) throw new CaptureError(403, 'task belongs to another application')
     if (action === 'github' && !githubRepo) throw new CaptureError(409, 'GitHub publishing is not configured')
@@ -51,7 +52,7 @@ export class SemanticTaskJobs {
     `).get(randomUUID(), task.id, app, action, target, Date.now()))!
   }
 
-  claim(app: string, githubRepo?: string): { id: string; taskId: string; action: TaskAction; token: string } | undefined {
+  async claim(app: string, githubRepo?: string): Promise<{ id: string; taskId: string; action: TaskAction; token: string } | undefined> {
     this.expire()
     const token = randomUUID()
     const row = this.db.prepare(`
@@ -63,7 +64,7 @@ export class SemanticTaskJobs {
     return row && { id: row.id as string, taskId: row.task as string, action: row.action as TaskAction, token }
   }
 
-  finish(app: string, id: string, token: string, ok: boolean, result: TaskJobResult): TaskJob {
+  async finish(app: string, id: string, token: string, ok: boolean, result: TaskJobResult): Promise<TaskJob> {
     this.expire()
     const row = this.db.prepare(`
       UPDATE semantic_task_jobs SET status = ?, result = ?, token = NULL, lease_until = NULL
