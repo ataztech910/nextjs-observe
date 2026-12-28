@@ -5,8 +5,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { blockFromCard } from '../src/boards/pin.js'
 import { fetchSource } from '../src/boards/sources.js'
 import { BoardError, makeBlock, place, refreshMs, validBlock, type Block } from '../src/boards/spec.js'
-import { SqliteBoardStore } from '../src/boards/sqlite-store.js'
-import { Boards, KEPT_MESSAGES, KEPT_VERSIONS, MemoryBoardStore, type BoardStore } from '../src/boards/store.js'
+import { Boards, KEPT_MESSAGES, KEPT_VERSIONS } from '../src/boards/store.js'
+import type { RecordStore } from '../src/storage/record-store.js'
+import { SqliteRecordStore } from '../src/storage/sqlite-record-store.js'
+import { MemoryRecordStore } from './contract/memory-record-store.js'
 import type { EvidenceCard } from '../src/collector/chat.js'
 import { pinnableCard } from '../src/boards/pin.js'
 import { MemoryStorage } from '../src/collector/memory-storage.js'
@@ -62,10 +64,13 @@ describe('board spec', () => {
 
 let dir: string | undefined
 afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = undefined })
-const stores: [string, () => BoardStore][] = [
-  ['memory', () => new MemoryBoardStore()],
-  ['sqlite', () => new SqliteBoardStore(':memory:')],
+const stores: [string, () => RecordStore][] = [
+  ['memory', () => MemoryRecordStore.open()],
+  ['sqlite', () => SqliteRecordStore.open(':memory:')],
 ]
+/** The Overview setting as stored, read past Boards. */
+const storedHome = async (store: RecordStore) =>
+  (await (await store.collection<{ key: string; value: unknown }>('board_options', { key: ['key'], fields: { key: 'text', value: 'json' } })).get({ key: 'home' }))?.value
 
 describe.each(stores)('%s board store', (_name, make) => {
   it('creates, lists newest first, changes and deletes boards', async () => {
@@ -160,7 +165,8 @@ describe.each(stores)('%s board store', (_name, make) => {
   })
 
   it('puts up to ten boards on the Overview tab, in the order they came, and forgets one when it goes', async () => {
-    const boards = new Boards(make())
+    const store = make()
+    const boards = new Boards(store)
     const a = await boards.create({ title: 'A' })
     const b = await boards.create({ title: 'B' })
     const titles = async () => (await boards.home())?.boards.map((x) => x.title)
@@ -188,10 +194,10 @@ describe.each(stores)('%s board store', (_name, make) => {
     await boards.remove(a.id)
     expect((await titles())?.[0]).toBe('X0')
     // Not just hidden: a deleted board's id is gone from the setting.
-    expect(boards.store.home()?.boardIds).not.toContain(a.id)
+    expect((await storedHome(store) as { boardIds: string[] }).boardIds).not.toContain(a.id)
     await boards.changeHome({ clear: true })
     expect(await boards.home()).toBeUndefined()
-    expect(boards.store.home()).toBeUndefined()
+    expect(await storedHome(store)).toBeUndefined()
   })
 
   it('reads the one-board setting an older observer stored', async () => {
@@ -212,23 +218,39 @@ describe.each(stores)('%s board store', (_name, make) => {
     expect(versions).toHaveLength(KEPT_VERSIONS)
     expect(versions[0].version).toBe(KEPT_VERSIONS + 7)
   })
+
+  it('moves to another store on setStrategy', async () => {
+    const first = make()
+    const boards = new Boards(first)
+    await boards.create({ title: 'First' })
+    expect((await boards.list()).map((x) => x.title)).toEqual(['First'])
+    boards.setStrategy(make())
+    expect(await boards.list()).toEqual([])
+    await boards.create({ title: 'Second' })
+    expect((await boards.list()).map((x) => x.title)).toEqual(['Second'])
+    boards.setStrategy(first)
+    expect((await boards.list()).map((x) => x.title)).toEqual(['First'])
+  })
 })
 
-describe('SqliteBoardStore', () => {
-  it('keeps boards and their versions across a restart', async () => {
+describe('boards in a SQLite file', () => {
+  it('keeps boards, their versions and the Overview setting across a restart', async () => {
     dir = mkdtempSync(join(tmpdir(), 'observer-boards-'))
     const path = join(dir, 'traces.sqlite')
-    const first = new SqliteBoardStore(path)
+    const first = SqliteRecordStore.open(path)
     const boards = new Boards(first)
     const board = await boards.create({ title: 'Kept' })
     await boards.change(board.id, { action: 'add', blocks: [{ title: 'p95', source: operation }] })
-    first.close()
-    const again = new Boards(new SqliteBoardStore(path))
+    await first.close()
+    const second = SqliteRecordStore.open(path)
+    const again = new Boards(second)
     expect(await again.get(board.id)).toMatchObject({ title: 'Kept', version: 2, blocks: [{ title: 'p95', view: 'stat' }] })
     expect((await again.versions(board.id)).map((b) => b.version)).toEqual([2, 1])
     await again.changeHome({ add: board.id, mode: 'board-collapsed' })
-    again.store.close?.()
-    expect(await new Boards(new SqliteBoardStore(path)).home()).toMatchObject({ boards: [{ title: 'Kept' }], mode: 'board-collapsed' })
+    await second.close()
+    const third = SqliteRecordStore.open(path)
+    expect(await new Boards(third).home()).toMatchObject({ boards: [{ title: 'Kept' }], mode: 'board-collapsed' })
+    await third.close()
   })
 })
 

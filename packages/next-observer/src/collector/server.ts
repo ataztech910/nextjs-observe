@@ -36,7 +36,8 @@ import { createAgentQueries } from '../debug/queries.js'
 import { findRegression } from '../debug/regression.js'
 import { createBoardRoutes } from '../boards/routes.js'
 import { BoardError } from '../boards/spec.js'
-import { Boards, MemoryBoardStore } from '../boards/store.js'
+import { Boards } from '../boards/store.js'
+import { SqliteRecordStore } from '../storage/sqlite-record-store.js'
 import type { ChatEvent, ChatHandler, ProactiveEvent } from './chat.js'
 import { withoutObserveTransport } from './observe-transport.js'
 import { ChatHistory } from './chat-history.js'
@@ -275,7 +276,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const storage: StorageAdapter = options.storage ?? new MemoryStorage()
   const metricStorage = options.metricStorage === false ? undefined : options.metricStorage ?? new MemoryMetricStorage()
   const maxBodyBytes = options.maxBodyBytes ?? 10 * 1024 * 1024
-  const boards = options.boards ?? new Boards(new MemoryBoardStore())
+  const boards = options.boards ?? new Boards(SqliteRecordStore.open(':memory:'))
   const sources = { storage, now: Date.now, checks: () => options.checks?.list() ?? [], checkOf: (traceId: string) => options.checks?.checkOf?.(traceId), goals: options.semantic?.goals, recordedApplications: () => options.semantic?.recordedApplications() ?? [], flows: n8n?.flows }
   // The builder pulls in the agent framework: loaded only when there is a model to run it.
   const createBuilder = options.boardModel || options.aiSettings ? (await import('../boards/builder.js')).createBoardBuilder : undefined

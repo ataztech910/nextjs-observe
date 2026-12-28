@@ -265,7 +265,7 @@ describe('run collector with --trace-db', () => {
     const running = run(['collector', '--port', '0', '--trace-db', db], first.deps)
     await until(first.collectorUrl)
     expect(first.logs[0]).toContain(`traces     ${db} · kept 14 days`)
-    expect(first.logs[0]).toContain('boards     /boards · kept with the traces')
+    expect(first.logs[0]).toContain('boards     /boards · kept with the settings')
     const origin = first.collectorUrl()!
     const link = new URL(first.logs[0].match(/owner setup\s+(https?:\/\/\S+)/)![1])
     expect(link.origin).toBe(origin)
