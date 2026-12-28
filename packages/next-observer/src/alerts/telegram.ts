@@ -128,9 +128,9 @@ export class TelegramAlerts {
   }
 
   /** Resolves once the delivery is recorded; Telegram may still be answering. */
-  private async sendInBackground(alert: Alert, origin: string, config: Settings, skip?: string) {
+  private async sendInBackground(alert: Alert, origin: string, config: Settings, skip?: string, claim?: () => Promise<boolean>) {
     try {
-      const { done } = await this.start(alert, origin, config, skip)
+      const { done } = await this.start(alert, origin, config, skip, claim)
       void done.catch(() => console.warn('[next-observer] could not record an alert'))
     } catch {
       console.warn('[next-observer] could not record an alert')
@@ -175,10 +175,8 @@ export class TelegramAlerts {
     const matched = rules.filter(rule => rule.condition.kind === 'external' && rule.enabled && (!rule.condition.app || rule.condition.app === app))
     const rule = matched.find(entry => cooled(entry, now))
     const event = { ...data.data, id: eventId, source: 'external' as const, rule: rule?.name ?? matched[0]?.name }
-    if (!rule || (config.enabled && !await this.rules.fire(rule, now))) {
-      return this.send(event, origin, config, matched.length ? 'Alert rule is in cooldown.' : 'No active alert rule matched this event.')
-    }
-    return this.send(event, origin, config)
+    if (!rule) return this.send(event, origin, config, matched.length ? 'Alert rule is in cooldown.' : 'No active alert rule matched this event.')
+    return this.send(event, origin, config, undefined, () => this.rules.fire(rule, now))
   }
 
   async flowFailure(failure: N8nFailure, origin: string): Promise<void> {
@@ -192,13 +190,12 @@ export class TelegramAlerts {
     const id = createHash('sha256').update(JSON.stringify([failure.sourceId, failure.url, failure.runId])).digest('hex')
     if (await this.exists('flow', id)) return
     const now = Date.now()
-    let rule = matches.find(candidate => cooled(candidate, now))
+    const rule = matches.find(candidate => cooled(candidate, now))
     const link = `/flows/${encodeURIComponent(failure.sourceId)}/runs/${encodeURIComponent(failure.runId)}`
-    if (rule && config.enabled && config.botToken && config.chatId && !await this.rules.fire(rule, now)) rule = undefined
     await this.send({
       id, source: 'flow', link, title: `Workflow failed · ${failure.name}`.slice(0, 160),
       body: `${failure.project} · run #${failure.runId}`.slice(0, 2500), rule: (rule ?? matches[0]).name,
-    }, origin, config, rule ? undefined : 'Alert rule is in cooldown.')
+    }, origin, config, rule ? undefined : 'Alert rule is in cooldown.', rule && (() => this.rules.fire(rule, now)))
   }
 
   /** One message per silence: a topic and its last live message. Waits for the next check when deliveries pile up. */
@@ -217,14 +214,13 @@ export class TelegramAlerts {
       const id = createHash('sha256').update(JSON.stringify([miss.connectionId, miss.topic, miss.liveAt ?? 'never'])).digest('hex')
       if (await this.exists('heartbeat', id)) continue
       const now = Date.now()
-      let rule = matched.find(candidate => cooled(candidate, now))
-      if (rule && !await this.rules.fire(rule, now)) rule = undefined
+      const rule = matched.find(candidate => cooled(candidate, now))
       const last = miss.liveAt === null ? 'no live message since Observer subscribed'
         : `last live message ${new Date(miss.liveAt).toISOString().slice(0, 16).replace('T', ' ')} UTC`
       await this.sendInBackground({
         id, source: 'heartbeat', link: '/settings?section=integrations', title: `Heartbeat missed · ${miss.topic}`.slice(0, 160),
         body: `${miss.project} · expected every ${INTERVALS[miss.expectedSeconds]} · ${last}`.slice(0, 2500), rule: (rule ?? matched[0]).name,
-      }, origin, config, rule ? undefined : 'Alert rule is in cooldown.')
+      }, origin, config, rule ? undefined : 'Alert rule is in cooldown.', rule && (() => this.rules.fire(rule, now)))
     }
   }
 
@@ -269,12 +265,15 @@ export class TelegramAlerts {
     return this.send({ id: randomUUID(), source: 'test', title: 'Observer test alert', body: 'This message verifies your Telegram destination.' }, origin, await this.read())
   }
 
-  private async send(alert: Alert, origin: string, config: Settings, skip?: string): Promise<AlertDelivery> {
-    return (await this.start(alert, origin, config, skip)).done
+  private async send(alert: Alert, origin: string, config: Settings, skip?: string, claim?: () => Promise<boolean>): Promise<AlertDelivery> {
+    return (await this.start(alert, origin, config, skip, claim)).done
   }
 
-  /** Records the delivery and starts it; `done` settles with its outcome. Of the observers on one database, only the one whose insert wins sends. */
-  private async start(alert: Alert, origin: string, config: Settings, skip?: string): Promise<{ done: Promise<AlertDelivery> }> {
+  /**
+   * Records the delivery and starts it; `done` settles with its outcome. Of the observers on one database, only the one
+   * whose insert wins sends; with `claim` (the rule's `fire`) it asks for the rule only then, and skips if it is taken.
+   */
+  private async start(alert: Alert, origin: string, config: Settings, skip?: string, claim?: () => Promise<boolean>): Promise<{ done: Promise<AlertDelivery> }> {
     if (this.closing) throw new AlertError(503, 'Observer is shutting down.')
     const id = `${alert.source}:${alert.id}`
     const configured = Boolean(config.botToken && config.chatId)
@@ -300,6 +299,16 @@ export class TelegramAlerts {
         return { done: this.delivery(id) }
       }
       await this.trim(deliveries, now)
+      // A claim that fails takes its record with it, so the next check retries the alert.
+      const claimed = status !== 'sending' || !claim || await claim().catch(async (error: unknown) => {
+        await deliveries.delete({ id })
+        throw error
+      })
+      if (!claimed) {
+        await deliveries.update({ id }, { status: 'skipped', completedAt: Date.now(), detail: 'Alert rule is in cooldown.' })
+        free()
+        return { done: this.delivery(id) }
+      }
       if (status !== 'sending') return { done: this.delivery(id) }
       const text = [
         alert.title, alert.body, new URL(alert.link ?? '/chat', origin).href,
