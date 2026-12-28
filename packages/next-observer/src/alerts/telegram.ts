@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import type { N8nFailure } from '../settings/n8n-flow-types.js'
 import { matches, type MqttMiss } from '../settings/mqtt-subscriber.js'
@@ -37,8 +36,16 @@ const INTERVALS: Record<HeartbeatSeconds, string> = { 60: '1 min', 300: '5 min',
 type Outcome = Pick<AlertDelivery, 'status' | 'detail' | 'messageId'>
 
 const MAX_IN_FLIGHT = 4
+const HISTORY_LIMIT = 1000
+type StoredDelivery = AlertDelivery & { order: number }
 const settingsTable: CollectionSchema = { key: ['id'], fields: { id: 'text', settings: 'json' } }
-const SELECT_DELIVERY = 'id, source, title, status, started_at AS startedAt, completed_at AS completedAt, detail, message_id AS messageId, rule'
+const deliveryTable: CollectionSchema = {
+  key: ['id'], indexes: [['order']],
+  fields: {
+    id: 'text', source: 'text', title: 'text', status: 'text', startedAt: 'integer', completedAt: 'integer', detail: 'text',
+    messageId: 'integer', rule: 'text', order: 'real',
+  },
+}
 const TITLES: Partial<Record<Anomaly['type'], string>> = {
   high_error_rate: 'Error rate increased',
   high_latency: 'Slow requests increased',
@@ -47,25 +54,15 @@ const TITLES: Partial<Record<Anomaly['type'], string>> = {
   check_failed: 'Synthetic check failed',
 }
 
-/** A Context of the `RecordStore` Strategy for the Telegram settings and (through `rules`) the rules. */
+/** A Context of the `RecordStore` Strategy for the Telegram settings, the delivery history and (through `rules`) the rules. */
 export class TelegramAlerts {
   readonly rules: AlertRules
   private closing = false
-  private readonly inFlight = new Set<Promise<AlertDelivery>>()
-  private opened?: Promise<Collection<{ id: string; settings: Settings }>>
+  private readonly inFlight = new Set<Promise<unknown>>()
+  private opened?: Promise<[Collection<{ id: string; settings: Settings }>, Collection<StoredDelivery>]>
+  private lastOrder = 0
 
-  /** The settings and rules go to `store`; the deliveries stay in `db` for now. */
-  constructor(private readonly db: DatabaseSync, private store: RecordStore, private readonly transport: typeof fetch = fetch) {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS alert_deliveries (
-        id TEXT PRIMARY KEY, source TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
-        started_at INTEGER NOT NULL, completed_at INTEGER, detail TEXT, message_id INTEGER, rule TEXT
-      );
-      CREATE INDEX IF NOT EXISTS alert_deliveries_recent ON alert_deliveries(started_at DESC, id);
-    `)
-    if (!db.prepare('PRAGMA table_info(alert_deliveries)').all().some(column => column.name === 'rule')) {
-      db.exec('ALTER TABLE alert_deliveries ADD COLUMN rule TEXT')
-    }
+  constructor(private store: RecordStore, private readonly transport: typeof fetch = fetch) {
     this.rules = new AlertRules(store)
   }
 
@@ -77,7 +74,10 @@ export class TelegramAlerts {
 
   private open() {
     const store = this.store
-    this.opened ??= store.collection<{ id: string; settings: Settings }>('alert_settings', settingsTable).catch((error) => {
+    this.opened ??= Promise.all([
+      store.collection<{ id: string; settings: Settings }>('alert_settings', settingsTable),
+      store.collection<StoredDelivery>('alert_deliveries', deliveryTable),
+    ]).catch((error) => {
       if (this.store === store) this.opened = undefined
       throw error
     })
@@ -85,11 +85,11 @@ export class TelegramAlerts {
   }
 
   private async persist(config: Settings) {
-    await (await this.open()).put({ id: 'telegram', settings: config })
+    await (await this.open())[0].put({ id: 'telegram', settings: config })
   }
 
   private async read(): Promise<Settings> {
-    const row = await (await this.open()).get({ id: 'telegram' })
+    const row = await (await this.open())[0].get({ id: 'telegram' })
     return row ? storedSettings.parse(row.settings) : { enabled: false, chatId: '' }
   }
 
@@ -113,25 +113,28 @@ export class TelegramAlerts {
     return await this.view(externalAvailable)
   }
 
-  history(): AlertDelivery[] {
-    const rows = this.db.prepare(`SELECT ${SELECT_DELIVERY} FROM alert_deliveries ORDER BY started_at DESC, rowid DESC LIMIT 100`).all()
-    return rows.map(row => this.present(row as unknown as AlertDelivery))
+  async history(): Promise<AlertDelivery[]> {
+    const rows = await (await this.open())[1].find({ orderBy: [['order', 'desc']], limit: 100 })
+    return rows.map(row => this.present(row))
   }
 
-  private present(delivery: AlertDelivery): AlertDelivery {
+  private present({ order: _order, ...delivery }: StoredDelivery): AlertDelivery {
     return delivery.status === 'sending' && delivery.startedAt < Date.now() - 15_000
       ? { ...delivery, status: 'unconfirmed', detail: 'Observer did not record a Telegram response.' } : delivery
   }
 
-  private delivery(id: string): AlertDelivery {
-    const row = this.db.prepare(`SELECT ${SELECT_DELIVERY} FROM alert_deliveries WHERE id = ?`).get(id) as unknown as AlertDelivery
-    return this.present(row)
+  private async delivery(id: string): Promise<AlertDelivery> {
+    return this.present((await (await this.open())[1].get({ id }))!)
   }
 
-  private sendInBackground(alert: Alert, origin: string, config: Settings, skip?: string) {
-    void this.send(alert, origin, config, skip).catch(() => {
+  /** Resolves once the delivery is recorded; Telegram may still be answering. */
+  private async sendInBackground(alert: Alert, origin: string, config: Settings, skip?: string) {
+    try {
+      const { done } = await this.start(alert, origin, config, skip)
+      void done.catch(() => console.warn('[next-observer] could not record an alert'))
+    } catch {
       console.warn('[next-observer] could not record an alert')
-    })
+    }
   }
 
   async incident(anomaly: Anomaly, origin: string): Promise<void> {
@@ -146,13 +149,13 @@ export class TelegramAlerts {
         && (!match.service || (anomaly.subject ? anomaly.subject.service === match.service : anomaly.operations.some(op => op.service === match.service)))
         && cooled(entry, now)
     })
-    if (!rule || this.exists('incident', anomaly.id) || !await this.rules.fire(rule, now)) return
+    if (!rule || await this.exists('incident', anomaly.id) || !await this.rules.fire(rule, now)) return
     const body = [
       anomaly.severity.toUpperCase(),
       anomaly.check?.name ?? [scope?.service, scope?.operation].filter(Boolean).join(' · '),
       anomaly.check?.reason,
     ].filter(Boolean).join('\n').slice(0, 2500)
-    this.sendInBackground({
+    await this.sendInBackground({
       id: anomaly.id, source: 'incident', title: TITLES[anomaly.type] ?? 'Observer incident', body,
       traceId: anomaly.check?.traceId ?? anomaly.integrityFailures?.[0]?.traceId, rule: rule.name,
     }, origin, config)
@@ -165,7 +168,7 @@ export class TelegramAlerts {
     const { app, id } = data.data
     // Keep old, unscoped event IDs compatible while isolating ID spaces of named apps.
     const eventId = app ? `${app}/${id}` : id
-    if (this.exists('external', eventId)) return this.delivery('external:' + eventId)
+    if (await this.exists('external', eventId)) return this.delivery('external:' + eventId)
     const rules = (await this.rules.entries()).filter(rule => rule.condition.kind === 'external')
     if (!rules.length) throw new AlertError(403, 'Create an external alert rule in Observer.')
     const now = Date.now()
@@ -187,7 +190,7 @@ export class TelegramAlerts {
     })
     if (!matches.length) return
     const id = createHash('sha256').update(JSON.stringify([failure.sourceId, failure.url, failure.runId])).digest('hex')
-    if (this.exists('flow', id)) return
+    if (await this.exists('flow', id)) return
     const now = Date.now()
     let rule = matches.find(candidate => cooled(candidate, now))
     const link = `/flows/${encodeURIComponent(failure.sourceId)}/runs/${encodeURIComponent(failure.runId)}`
@@ -212,13 +215,13 @@ export class TelegramAlerts {
       })
       if (!matched.length) continue
       const id = createHash('sha256').update(JSON.stringify([miss.connectionId, miss.topic, miss.liveAt ?? 'never'])).digest('hex')
-      if (this.exists('heartbeat', id)) continue
+      if (await this.exists('heartbeat', id)) continue
       const now = Date.now()
       let rule = matched.find(candidate => cooled(candidate, now))
       if (rule && !await this.rules.fire(rule, now)) rule = undefined
       const last = miss.liveAt === null ? 'no live message since Observer subscribed'
         : `last live message ${new Date(miss.liveAt).toISOString().slice(0, 16).replace('T', ' ')} UTC`
-      this.sendInBackground({
+      await this.sendInBackground({
         id, source: 'heartbeat', link: '/settings?section=integrations', title: `Heartbeat missed · ${miss.topic}`.slice(0, 160),
         body: `${miss.project} · expected every ${INTERVALS[miss.expectedSeconds]} · ${last}`.slice(0, 2500), rule: (rule ?? matched[0]).name,
       }, origin, config, rule ? undefined : 'Alert rule is in cooldown.')
@@ -243,7 +246,7 @@ export class TelegramAlerts {
         }
         if (rule.breached || !cooled(rule, now) || !await this.rules.fire(rule, now, true)) continue
         const unit = condition.metric === 'conversion' ? '%' : ' conversions'
-        this.sendInBackground({
+        await this.sendInBackground({
           id: randomUUID(), source: 'goal', title: rule.name,
           body: `${measurement.name}: ${Number(value.toFixed(2))}${unit} over the last ${condition.window}. Threshold: ${condition.below}${unit}. ${measurement.sessions} visits.`,
           rule: rule.name, link: '/goals/' + condition.goalId,
@@ -258,8 +261,8 @@ export class TelegramAlerts {
     return this.rules.change(raw, validate)
   }
 
-  private exists(source: AlertSource, id: string): boolean {
-    return Boolean(this.db.prepare('SELECT 1 FROM alert_deliveries WHERE id = ?').get(`${source}:${id}`))
+  private async exists(source: AlertSource, id: string): Promise<boolean> {
+    return Boolean(await (await this.open())[1].get({ id: `${source}:${id}` }))
   }
 
   async test(origin: string): Promise<AlertDelivery> {
@@ -267,33 +270,57 @@ export class TelegramAlerts {
   }
 
   private async send(alert: Alert, origin: string, config: Settings, skip?: string): Promise<AlertDelivery> {
+    return (await this.start(alert, origin, config, skip)).done
+  }
+
+  /** Records the delivery and starts it; `done` settles with its outcome. Of the observers on one database, only the one whose insert wins sends. */
+  private async start(alert: Alert, origin: string, config: Settings, skip?: string): Promise<{ done: Promise<AlertDelivery> }> {
     if (this.closing) throw new AlertError(503, 'Observer is shutting down.')
     const id = `${alert.source}:${alert.id}`
     const configured = Boolean(config.botToken && config.chatId)
     const enabled = alert.source === 'test' || config.enabled
     const status = skip || !enabled || !configured ? 'skipped' : this.inFlight.size >= MAX_IN_FLIGHT ? 'failed' : 'sending'
-    const now = Date.now()
-    const detail = skip ?? (!configured ? 'Save a bot token and chat ID.' : !enabled ? 'Telegram delivery is disabled.'
-      : status === 'failed' ? 'Other deliveries are in progress. Try again shortly.' : null)
-    const inserted = this.db.prepare(`
-      INSERT INTO alert_deliveries(id, source, title, status, started_at, completed_at, detail, rule)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
-    `).run(id, alert.source, alert.title, status, now, status === 'sending' ? null : now, detail, alert.rule ?? null)
-    if (!inserted.changes) return this.delivery(id)
-    this.db.prepare(`DELETE FROM alert_deliveries WHERE (status <> 'sending' OR started_at < ?)
-      AND id IN (SELECT id FROM alert_deliveries ORDER BY started_at DESC, rowid DESC LIMIT -1 OFFSET 1000)`).run(now - 15_000)
-    if (status !== 'sending') return this.delivery(id)
-    const text = [
-      alert.title, alert.body, new URL(alert.link ?? '/chat', origin).href,
-      alert.traceId && /^[a-f0-9]{32}$/.test(alert.traceId) ? new URL('/traces/' + alert.traceId, origin).href : undefined,
-    ].filter(Boolean).join('\n')
-    const task = this.deliver(config.botToken!, config.chatId, text).then(result => {
-      this.db.prepare('UPDATE alert_deliveries SET status = ?, completed_at = ?, detail = ?, message_id = ? WHERE id = ?')
-        .run(result.status, Date.now(), result.detail, result.messageId, id)
-      return this.delivery(id)
-    }).finally(() => this.inFlight.delete(task))
-    this.inFlight.add(task)
-    return task
+    // The slot is taken before the first await, so a burst cannot pass the limit while its inserts are pending.
+    let release = () => {}
+    const slot = status === 'sending' ? new Promise<void>(resolve => { release = resolve }) : undefined
+    if (slot) this.inFlight.add(slot)
+    const free = () => { if (slot) this.inFlight.delete(slot); release() }
+    try {
+      const now = Date.now()
+      const detail = skip ?? (!configured ? 'Save a bot token and chat ID.' : !enabled ? 'Telegram delivery is disabled.'
+        : status === 'failed' ? 'Other deliveries are in progress. Try again shortly.' : null)
+      const [, deliveries] = await this.open()
+      this.lastOrder = Math.max(now, this.lastOrder + 0.001)
+      const record: StoredDelivery = {
+        id, source: alert.source, title: alert.title, status, startedAt: now, completedAt: status === 'sending' ? null : now,
+        detail, messageId: null, rule: alert.rule ?? null, order: this.lastOrder,
+      }
+      if (!await deliveries.insert(record)) {
+        free()
+        return { done: this.delivery(id) }
+      }
+      await this.trim(deliveries, now)
+      if (status !== 'sending') return { done: this.delivery(id) }
+      const text = [
+        alert.title, alert.body, new URL(alert.link ?? '/chat', origin).href,
+        alert.traceId && /^[a-f0-9]{32}$/.test(alert.traceId) ? new URL('/traces/' + alert.traceId, origin).href : undefined,
+      ].filter(Boolean).join('\n')
+      const done = this.deliver(config.botToken!, config.chatId, text).then(async (result) => {
+        await deliveries.update({ id }, { status: result.status, completedAt: Date.now(), detail: result.detail, messageId: result.messageId })
+        return this.delivery(id)
+      }).finally(free)
+      return { done }
+    } catch (error) {
+      free()
+      throw error
+    }
+  }
+
+  /** Keeps the newest deliveries; one past the limit that is still `sending` and young stays for its sender to update. */
+  private async trim(deliveries: Collection<StoredDelivery>, now: number) {
+    for (const old of await deliveries.find({ orderBy: [['order', 'desc']], offset: HISTORY_LIMIT })) {
+      if (old.status !== 'sending' || old.startedAt < now - 15_000) await deliveries.delete({ id: old.id })
+    }
   }
 
   private async deliver(token: string, chat: string, text: string): Promise<Outcome> {

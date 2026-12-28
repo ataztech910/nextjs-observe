@@ -214,8 +214,7 @@ export class OwnerAuthStore {
   private bootstrap?: string
   private working = false
 
-  /** The rules go to `records`; the Telegram settings and deliveries stay in this file for now. */
-  telegramAlerts(records: RecordStore) { return new TelegramAlerts(this.db, records) }
+  telegramAlerts(records: RecordStore) { return new TelegramAlerts(records) }
 
   mcpKeys() { return new McpKeys(this.data, this.now) }
 
