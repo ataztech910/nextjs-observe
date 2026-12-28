@@ -1,6 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
-import { AlertRules } from '../src/alerts/rules.js'
 import { TelegramAlerts } from '../src/alerts/telegram.js'
 import { OwnerAuthStore } from '../src/auth/owner-store.js'
 import { startCollector } from '../src/collector/server.js'
@@ -132,7 +131,7 @@ it('sends one goal alert per breach and rearms after recovery', async () => {
   } finally { await alerts.close(); db.close() }
 })
 
-it('shares the rules, their cooldown and a goal breach between two observers on one store', async () => {
+it('shares the bot, the rules, their cooldown and a goal breach between two observers on one store', async () => {
   const records = MemoryRecordStore.open()
   const transport = vi.fn<typeof fetch>(async () => Response.json({ ok: true, result: { message_id: 31 } }))
   const [dbA, dbB] = [new DatabaseSync(':memory:'), new DatabaseSync(':memory:')]
@@ -141,7 +140,10 @@ it('shares the rules, their cooldown and a goal breach between two observers on 
   const origin = 'https://observer.example'
   const connectionId = '00000000-0000-4000-8000-000000000002'
   try {
-    for (const alerts of [a, b]) await alerts.save({ enabled: true, chatId: settings.chatId, botToken }, false)
+    await a.save({ enabled: true, chatId: settings.chatId, botToken }, false)
+    expect(await b.view(false)).toMatchObject({ enabled: true, chatId: settings.chatId, hasBotToken: true })
+    expect(await b.test(origin)).toMatchObject({ status: 'sent' })
+    expect(String(transport.mock.calls[0][0])).toContain(`/bot${botToken}/`)
     const [created] = await a.changeRules({ action: 'create', rule: {
       name: 'Gateway', enabled: true, cooldownMinutes: 10, condition: { kind: 'heartbeat', connectionId },
     } }, () => {})
@@ -149,7 +151,7 @@ it('shares the rules, their cooldown and a goal breach between two observers on 
     // Both read the rule before either fired it: the store decides who sends.
     const miss = (topic: string) => [{ connectionId, project: 'shop', topic, liveAt: null, expectedSeconds: 60 as const }]
     await Promise.all([a.heartbeatMisses(miss('gate/a'), origin), b.heartbeatMisses(miss('gate/b'), origin)])
-    expect([...a.history(), ...b.history()].map(delivery => delivery.status).sort()).toEqual(['sending', 'skipped'])
+    expect([...a.history(), ...b.history()].filter(delivery => delivery.source === 'heartbeat').map(delivery => delivery.status).sort()).toEqual(['sending', 'skipped'])
 
     await a.changeRules({ action: 'create', rule: {
       name: 'Sales', enabled: true, cooldownMinutes: 0,
@@ -159,22 +161,30 @@ it('shares the rules, their cooldown and a goal breach between two observers on 
     await Promise.all([a.evaluateGoals(origin, low), b.evaluateGoals(origin, low)])
     await a.close()
     await b.close()
-    expect(transport).toHaveBeenCalledTimes(2)
+    expect(transport).toHaveBeenCalledTimes(3)
 
     await a.changeRules({ action: 'delete', id: created.id }, () => {})
     expect((await b.rules.list()).map(rule => rule.name)).toEqual(['Sales'])
   } finally { await a.close(); await b.close(); dbA.close(); dbB.close() }
 })
 
-it('moves the rules to another store with setStrategy', async () => {
+it('moves the settings and the rules to another store with setStrategy', async () => {
   const rule = (name: string) => ({ action: 'create', rule: { name, enabled: true, cooldownMinutes: 0, condition: { kind: 'external' } } })
-  const rules = new AlertRules(MemoryRecordStore.open())
-  await rules.change(rule('First'))
-  const other = MemoryRecordStore.open()
-  rules.setStrategy(other)
-  expect(await rules.list()).toEqual([])
-  await rules.change(rule('Second'))
-  expect((await new AlertRules(other).list()).map(item => item.name)).toEqual(['Second'])
+  const db = new DatabaseSync(':memory:')
+  const [first, other] = [MemoryRecordStore.open(), MemoryRecordStore.open()]
+  const alerts = new TelegramAlerts(db, first, vi.fn<typeof fetch>())
+  await alerts.save({ enabled: false, chatId: '-100111' }, false)
+  await alerts.changeRules(rule('First'), () => {})
+  alerts.setStrategy(other)
+  expect(await alerts.view(false)).toMatchObject({ chatId: '' })
+  expect(await alerts.rules.list()).toEqual([])
+  await alerts.save({ enabled: false, chatId: '-100222' }, false)
+  await alerts.changeRules(rule('Second'), () => {})
+  const moved = new TelegramAlerts(db, other)
+  expect(await moved.view(false)).toMatchObject({ chatId: '-100222' })
+  expect((await moved.rules.list()).map(item => item.name)).toEqual(['Second'])
+  expect(await new TelegramAlerts(db, first).view(false)).toMatchObject({ chatId: '-100111' })
+  db.close()
 })
 
 it('matches only newly failed n8n runs and keeps cooldown and deduplication across concurrent deliveries', async () => {
