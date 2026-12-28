@@ -1,7 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { startCollector, type Collector } from '../src/collector/server.js'
 import { SemanticStore } from '../src/collector/semantic.js'
 import type { DevelopmentTask } from '../src/collector/semantic-feedback-types.js'
+import { SemanticTaskJobs } from '../src/collector/semantic-task-jobs.js'
+import { SqliteRecordStore } from '../src/storage/sqlite-record-store.js'
+import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 let collector: Collector | undefined
 let store: SemanticStore | undefined
@@ -17,32 +20,50 @@ const task = (status: DevelopmentTask['status'], app = 'shop'): DevelopmentTask 
   evidence: [{ id: 'f1', app, sessionId: 's1', checkpointId: 'c2', problem: 'p', resolution: { requirement: 'r', acceptance: 'a', topic: 't' } }],
 })
 
-describe('the task job queue', () => {
+describe.each([
+  ['in memory', () => MemoryRecordStore.open()],
+  ['in SQLite', () => SqliteRecordStore.open(':memory:')],
+])('the task job queue %s', (_, open) => {
   it('starts a job only for an approved task of the same application, and hands it out once', async () => {
-    store = new SemanticStore(':memory:')
-    await expect(store.jobs.enqueue(task('draft'), 'shop', 'implement')).rejects.toThrow('approve the task')
-    await expect(store.jobs.enqueue(task('approved', 'other'), 'shop', 'implement')).rejects.toThrow('another application')
-    await expect(store.jobs.enqueue(task('approved'), 'shop', 'github')).rejects.toThrow('GitHub publishing')
-    const job = await store.jobs.enqueue(task('approved'), 'shop', 'implement')
+    const jobs = new SemanticTaskJobs(open())
+    await expect(jobs.enqueue(task('draft'), 'shop', 'implement')).rejects.toThrow('approve the task')
+    await expect(jobs.enqueue(task('approved', 'other'), 'shop', 'implement')).rejects.toThrow('another application')
+    await expect(jobs.enqueue(task('approved'), 'shop', 'github')).rejects.toThrow('GitHub publishing')
+    const job = await jobs.enqueue(task('approved'), 'shop', 'implement')
     expect(job).toMatchObject({ taskId: task('approved').id, action: 'implement', status: 'queued' })
     // The same job again, not a second one.
-    expect((await store.jobs.enqueue(task('approved'), 'shop', 'implement')).id).toBe(job.id)
-    expect(await store.jobs.claim('other')).toBeUndefined()
-    const [a, b] = await Promise.all([store.jobs.claim('shop'), store.jobs.claim('shop')])
+    expect((await jobs.enqueue(task('approved'), 'shop', 'implement')).id).toBe(job.id)
+    expect(await jobs.claim('other')).toBeUndefined()
+    // Both look for the oldest queued job before either takes it: only one gets it.
+    const [a, b] = await Promise.all([jobs.claim('shop'), jobs.claim('shop')])
     expect([a, b].filter(Boolean)).toHaveLength(1)
-    expect(await store.jobs.claim('shop')).toBeUndefined()
-    expect(await store.jobs.list(job.taskId, 'shop')).toMatchObject([{ id: job.id, status: 'running' }])
+    expect(await jobs.claim('shop')).toBeUndefined()
+    expect(await jobs.list(job.taskId, 'shop')).toMatchObject([{ id: job.id, status: 'running' }])
   })
 
   it('takes a result only from the worker holding the claim, and queues a failed job again', async () => {
-    store = new SemanticStore(':memory:')
-    const job = await store.jobs.enqueue(task('approved'), 'shop', 'implement')
-    const claim = (await store.jobs.claim('shop'))!
-    await expect(store.jobs.finish('shop', job.id, 'stale-token', true, { message: 'done' })).rejects.toThrow('no longer active')
-    expect(await store.jobs.finish('shop', job.id, claim.token, false, { message: 'tests failed' })).toMatchObject({ status: 'failed', result: { message: 'tests failed' } })
-    await expect(store.jobs.finish('shop', job.id, claim.token, true, { message: 'again' })).rejects.toThrow('no longer active')
-    expect(await store.jobs.enqueue(task('approved'), 'shop', 'implement')).toMatchObject({ id: job.id, status: 'queued' })
-    expect((await store.jobs.claim('shop'))?.id).toBe(job.id)
+    const jobs = new SemanticTaskJobs(open())
+    const job = await jobs.enqueue(task('approved'), 'shop', 'implement')
+    const claim = (await jobs.claim('shop'))!
+    await expect(jobs.finish('shop', job.id, 'stale-token', true, { message: 'done' })).rejects.toThrow('no longer active')
+    expect(await jobs.finish('shop', job.id, claim.token, false, { message: 'tests failed' })).toMatchObject({ status: 'failed', result: { message: 'tests failed' } })
+    await expect(jobs.finish('shop', job.id, claim.token, true, { message: 'again' })).rejects.toThrow('no longer active')
+    expect(await jobs.enqueue(task('approved'), 'shop', 'implement')).toMatchObject({ id: job.id, status: 'queued' })
+    expect((await jobs.claim('shop'))?.id).toBe(job.id)
+  })
+
+  it('gives a GitHub job only to a worker for its repository, and fails a claim whose lease ran out', async () => {
+    const jobs = new SemanticTaskJobs(open())
+    const job = await jobs.enqueue(task('approved'), 'shop', 'github', 'owner/repo')
+    expect(await jobs.claim('shop')).toBeUndefined()
+    expect(await jobs.claim('shop', 'owner/other')).toBeUndefined()
+    const claim = (await jobs.claim('shop', 'owner/repo'))!
+    expect(claim).toMatchObject({ id: job.id, action: 'github' })
+    vi.useFakeTimers({ now: Date.now() + 16 * 60_000 })
+    try {
+      expect(await jobs.list(job.taskId, 'shop', 'owner/repo')).toMatchObject([{ status: 'failed', result: { message: expect.stringContaining('worker stopped') } }])
+      await expect(jobs.finish('shop', job.id, claim.token, true, { message: 'late' })).rejects.toThrow('no longer active')
+    } finally { vi.useRealTimers() }
   })
 })
 

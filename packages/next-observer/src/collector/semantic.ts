@@ -7,6 +7,7 @@ import { goalSignalColumns, PROMPT_SENT, REPORT_RENDERED } from './semantic-goal
 import type { SessionGoalSource } from '../boards/session-goal.js'
 import type { RecordedTraffic, RecordedVisits, RecordedVisitsBucket } from './overview.js'
 import { CaptureError } from './run-manifest.js'
+import { SqliteRecordStore } from '../storage/sqlite-record-store.js'
 
 export const MAX_CHECKPOINT_BYTES = 64 * 1024
 function validateStructure(payload: unknown) {
@@ -55,7 +56,9 @@ export class SemanticStore {
         PRIMARY KEY (app, session)
       );
     `)
-    this.jobs = new SemanticTaskJobs(this.db)
+    // Moved collections share this connection, so the SQL below that is not moved yet sees them. While both are here,
+    // the semantic code opens no RecordStore transaction: SQL run on `db` meanwhile would run inside it.
+    this.jobs = new SemanticTaskJobs(SqliteRecordStore.over(this.db))
     this.goals = new SemanticGoals(this.db)
     this.product = new SemanticFeedbackStore(this.db, (app, session, id) => this.read(app, session, id))
   }

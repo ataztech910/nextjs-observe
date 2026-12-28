@@ -39,6 +39,15 @@ export class SqliteRecordStore implements RecordStore {
     return new SqliteRecordStore(new Connection(db), false)
   }
 
+  /**
+   * A store on a connection that is already open: its collections live in the same database, visible to SQL run on
+   * `db` directly. Closing `db` stays with its owner. SQL run on `db` while a transaction of this store is open would
+   * run inside it.
+   */
+  static over(db: DatabaseSync): SqliteRecordStore {
+    return new SqliteRecordStore(new Connection(db), false)
+  }
+
   private run<R>(work: () => R): Promise<R> {
     return this.inTransaction ? Promise.resolve().then(work) : this.connection.queue(work)
   }
