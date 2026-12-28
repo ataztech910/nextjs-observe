@@ -747,7 +747,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (url.pathname === '/api/alerts' || url.pathname === '/api/alerts/settings' || url.pathname === '/api/alerts/test' || url.pathname === '/api/alerts/rules') {
       if (!ownerAuth || !alerts) throw new HttpError(404, 'alert management requires owner authentication')
       if (req.method === 'GET' && url.pathname === '/api/alerts') {
-        return send(res, 200, { settings: await alerts.view(Boolean(options.apiKey)), deliveries: alerts.history(), rules: await alerts.rules.list(), goalsAvailable: Boolean(options.semantic) })
+        return send(res, 200, { settings: await alerts.view(Boolean(options.apiKey)), deliveries: await alerts.history(), rules: await alerts.rules.list(), goalsAvailable: Boolean(options.semantic) })
       }
       if (req.method === 'POST' && url.pathname === '/api/alerts/settings') {
         if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
