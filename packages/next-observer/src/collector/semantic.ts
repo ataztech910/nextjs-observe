@@ -87,7 +87,7 @@ export class SemanticStore {
   }
 
   /** `automated`: the browser that recorded it is driven by automation — the session is kept, marked as not a person. */
-  append(raw: string, browser?: string, automated = false): SemanticCheckpoint {
+  async append(raw: string, browser?: string, automated = false): Promise<SemanticCheckpoint> {
     if (browser !== undefined && !/^[0-9a-f]{64}$/.test(browser)) throw new CaptureError(400, 'invalid browser identifier')
     const value = this.parse(raw)
 
@@ -120,7 +120,7 @@ export class SemanticStore {
     }
   }
 
-  recordedVisits(fromMs: number, toMs: number, app?: string): RecordedVisits {
+  async recordedVisits(fromMs: number, toMs: number, app?: string): Promise<RecordedVisits> {
     const row = this.db.prepare(`
       WITH active AS (
         SELECT app, session FROM semantic_checkpoints
@@ -140,11 +140,11 @@ export class SemanticStore {
     }
   }
 
-  recordedApplications(): string[] {
+  async recordedApplications(): Promise<string[]> {
     return this.db.prepare('SELECT DISTINCT app FROM semantic_checkpoints ORDER BY app').all().map((row) => row.app as string)
   }
 
-  recordedTraffic(fromMs: number, toMs: number, buckets: number, { app, endExclusive = false }: { app?: string; endExclusive?: boolean } = {}): RecordedTraffic {
+  async recordedTraffic(fromMs: number, toMs: number, buckets: number, { app, endExclusive = false }: { app?: string; endExclusive?: boolean } = {}): Promise<RecordedTraffic> {
     const durationMs = toMs - fromMs
     const bucketMs = durationMs / buckets
     const previousFromMs = fromMs - durationMs
@@ -152,8 +152,8 @@ export class SemanticStore {
     const previousToMs = Math.ceil(fromMs) - 1
     const currentToMs = endExclusive ? Math.ceil(toMs) - 1 : toMs
     return {
-      ...this.recordedVisits(fromMs, currentToMs, app),
-      previous: this.recordedVisits(previousFromMs, previousToMs, app),
+      ...await this.recordedVisits(fromMs, currentToMs, app),
+      previous: await this.recordedVisits(previousFromMs, previousToMs, app),
       series: this.visitSeries(fromMs, currentToMs, buckets, bucketMs, app),
       previousSeries: this.visitSeries(previousFromMs, previousToMs, buckets, bucketMs, app),
     }
@@ -183,15 +183,15 @@ export class SemanticStore {
     return series
   }
 
-  list(offset: number): SemanticSession[] {
+  async list(offset: number): Promise<SemanticSession[]> {
     return this.db.prepare(`SELECT app, session AS sessionId, count(*) AS count, max(timestamp) AS updatedAt
       FROM semantic_checkpoints GROUP BY app, session ORDER BY updatedAt DESC, app, session LIMIT 50 OFFSET ?`).all(offset) as unknown as SemanticSession[]
   }
 
   /** `traffic`: 'people' — sessions without a source mark; 'automated' — the ones an automated browser recorded. */
-  sessionIndex({ offset, app, session, since, query, traffic }: {
+  async sessionIndex({ offset, app, session, since, query, traffic }: {
     offset: number; app?: string; session?: string; since?: number; query?: string; traffic?: 'people' | 'automated'
-  }): { sessions: SemanticSessionSummary[]; nextOffset: number | null } {
+  }): Promise<{ sessions: SemanticSessionSummary[]; nextOffset: number | null }> {
     const term = query?.toLowerCase() || null
     const rows = this.db.prepare(`
       WITH recent AS (
@@ -230,7 +230,7 @@ export class SemanticStore {
     return { sessions, nextOffset: rows.length > sessions.length ? offset + sessions.length : null }
   }
 
-  activity(app: string, session: string, offset: number): SemanticActivity[] {
+  async activity(app: string, session: string, offset: number): Promise<SemanticActivity[]> {
     const rows = this.db.prepare(`
       WITH page AS (
         SELECT * FROM semantic_checkpoints WHERE app = ? AND session = ? ORDER BY seq LIMIT 50 OFFSET ?
@@ -278,7 +278,7 @@ export class SemanticStore {
   }
 
   /** Only countable routes and event identifiers are sent to the board model. */
-  goalEvidence({ app, session, checkpoint }: SessionGoalSource) {
+  async goalEvidence({ app, session, checkpoint }: SessionGoalSource) {
     const select = `SELECT c.id, c.seq, json_extract(c.body, '$.reason') AS reason,
       json_extract(c.body, '$.state.route') AS route, json_extract(c.body, '$.action.type') AS action,
       ${goalSignalColumns} FROM semantic_checkpoints c WHERE c.app = ? AND c.session = ?`
@@ -307,7 +307,7 @@ export class SemanticStore {
     return { selected: focus && signal(focus), candidates: candidates.slice(0, 40), limited: recent.length === 100 || candidates.length > 40 }
   }
 
-  timeline(app: string, session: string, offset: number): SemanticSummary[] {
+  async timeline(app: string, session: string, offset: number): Promise<SemanticSummary[]> {
     const rows = this.db.prepare(`SELECT id, seq AS sequence, timestamp,
       json_extract(body, '$.reason') AS reason, json_extract(body, '$.state.route') AS route,
       json_extract(body, '$.traceId') AS traceId, json_extract(body, '$.incomplete') AS incomplete
@@ -317,7 +317,7 @@ export class SemanticStore {
     })) as SemanticSummary[]
   }
 
-  interactions(app: string, session: string, offset: number): SemanticTurn[] {
+  async interactions(app: string, session: string, offset: number): Promise<SemanticTurn[]> {
     return this.db.prepare(`SELECT id AS checkpointId, seq AS sequence,
       json_extract(body, '$.state.route') AS route, json_extract(body, '$.interaction') AS interaction
       FROM semantic_checkpoints WHERE app = ? AND session = ? AND json_type(body, '$.interaction') = 'object'
@@ -326,8 +326,8 @@ export class SemanticStore {
     })) as SemanticTurn[]
   }
 
-  stateAt(app: string, session: string, checkpointId: string): SemanticCheckpoint {
-    const selected = this.read(app, session, checkpointId)
+  async stateAt(app: string, session: string, checkpointId: string): Promise<SemanticCheckpoint> {
+    const selected = await this.read(app, session, checkpointId)
     if (selected.state.components.length || !selected.interaction) return selected
     const row = this.db.prepare(`SELECT body FROM semantic_checkpoints WHERE app = ? AND session = ? AND seq <= ?
       AND json_extract(body, '$.state.route') = ? AND json_array_length(body, '$.state.components') > 0
@@ -335,7 +335,7 @@ export class SemanticStore {
     return row ? JSON.parse(row.body as string) as SemanticCheckpoint : selected
   }
 
-  read(app: string, session: string, checkpointId?: string): SemanticCheckpoint {
+  async read(app: string, session: string, checkpointId?: string): Promise<SemanticCheckpoint> {
     const row = checkpointId === undefined
       ? this.db.prepare('SELECT body FROM semantic_checkpoints WHERE app = ? AND session = ? ORDER BY seq DESC LIMIT 1').get(app, session)
       : this.db.prepare('SELECT body FROM semantic_checkpoints WHERE app = ? AND session = ? AND id = ?').get(app, session, checkpointId)

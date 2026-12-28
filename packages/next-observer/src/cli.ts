@@ -533,7 +533,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
   // --demo with Semantic: a week of shop visits with their server traces, and goals, so Goals has something to count.
   if (args.demo && semantic) {
     const visitSpans: NormalizedSpan[] = []
-    const seeded = (await import('./debug/demo-sessions.js')).seedDemoSessions(semantic, Date.now(), undefined, visitSpans)
+    const seeded = await (await import('./debug/demo-sessions.js')).seedDemoSessions(semantic, Date.now(), undefined, visitSpans)
     if (visitSpans.length) await storage.insertSpans(visitSpans)
     if (seeded) deps.log(`  demo       ${seeded} shop visits over 7 days in Semantic, with goals — /goals`)
   }

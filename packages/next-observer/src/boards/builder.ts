@@ -119,7 +119,7 @@ How to work:
 
 Calling functions: every call is exactly one JSON object {"tool_call":{"name":"…","args":{…}}} and nothing else in that reply. Never write XML tags such as <invoke> or <parameter>.`
 
-export function createBoardBuilder(options: { boards: Boards; sources: SourceContext; model: BaseLlm | string; busyBoards?: Set<string>; goalEvidence?: (source: SessionGoalSource) => SessionGoalEvidence | undefined }): BoardBuilder {
+export function createBoardBuilder(options: { boards: Boards; sources: SourceContext; model: BaseLlm | string; busyBoards?: Set<string>; goalEvidence?: (source: SessionGoalSource) => Promise<SessionGoalEvidence | undefined> }): BoardBuilder {
   const { boards } = options
   const busy = options.busyBoards ?? new Set<string>()
 
@@ -170,7 +170,7 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
           step('list_goals')
           if (!goals) return noGoals
           const existing = goals.list()
-          const applications = options.sources.recordedApplications?.() ?? [...new Set(existing.map((goal) => goal.app))]
+          const applications = await options.sources.recordedApplications?.() ?? [...new Set(existing.map((goal) => goal.app))]
           return { applications, goals: existing.map((g) => ({ id: g.id, app: g.app, name: g.name, kind: g.kind, ...(g.kind === 'depth' ? { depth: g.depth } : g.kind === 'steps' ? { steps: g.steps } : { conditions: g.conditions }) })) }
         },
       }),
@@ -318,7 +318,7 @@ export function createBoardBuilder(options: { boards: Boards; sources: SourceCon
       try {
         const history = (await boards.messages(boardId)).filter((entry) => entry.role !== 'assistant' || !isBoardToolReply(entry.text)).slice(-CONTEXT_MESSAGES)
         const source = goalSource ?? history.findLast((entry) => entry.goalSource)?.goalSource
-        const evidence = source && options.goalEvidence?.(source)
+        const evidence = source && await options.goalEvidence?.(source)
         if (goalSource && !evidence) throw new BoardError(404, 'The attached session or event is no longer available.')
         await boards.addMessage(boardId, { role: 'user', text, atMs: Date.now(), ...(goalSource ? { goalSource } : {}) })
         const prompt = [

@@ -277,7 +277,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const metricStorage = options.metricStorage === false ? undefined : options.metricStorage ?? new MemoryMetricStorage()
   const maxBodyBytes = options.maxBodyBytes ?? 10 * 1024 * 1024
   const boards = options.boards ?? new Boards(SqliteRecordStore.open(':memory:'))
-  const sources = { storage, now: Date.now, checks: () => options.checks?.list() ?? [], checkOf: (traceId: string) => options.checks?.checkOf?.(traceId), goals: options.semantic?.goals, recordedApplications: () => options.semantic?.recordedApplications() ?? [], flows: n8n?.flows }
+  const sources = { storage, now: Date.now, checks: () => options.checks?.list() ?? [], checkOf: (traceId: string) => options.checks?.checkOf?.(traceId), goals: options.semantic?.goals, recordedApplications: async () => await options.semantic?.recordedApplications() ?? [], flows: n8n?.flows }
   // The builder pulls in the agent framework: loaded only when there is a model to run it.
   const createBuilder = options.boardModel || options.aiSettings ? (await import('../boards/builder.js')).createBoardBuilder : undefined
   const busyBoards = new Set<string>()
@@ -289,7 +289,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       const model = options.boardModel
       if (model !== lastModel) {
         lastModel = model
-        builder = model && createBuilder ? createBuilder({ boards, sources, model, busyBoards, goalEvidence: source => options.semantic?.goalEvidence(source) }) : undefined
+        builder = model && createBuilder ? createBuilder({ boards, sources, model, busyBoards, goalEvidence: async source => options.semantic?.goalEvidence(source) }) : undefined
       }
       return builder
     },
@@ -531,7 +531,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       throw new HttpError(400, 'action is update, archive, restore or delete')
     }
     if (req.method !== 'GET') throw new HttpError(404, 'not found')
-    if (pathname === '/api/analytics/apps') return sendSemantic(res, 200, options.semantic.recordedApplications())
+    if (pathname === '/api/analytics/apps') return sendSemantic(res, 200, await options.semantic.recordedApplications())
     const app = stringParam(q, 'app')
     if (pathname === '/api/analytics/goals') return sendSemantic(res, 200, goals.list(app, booleanParam(q, 'archived') ?? false))
     const detail = /^\/api\/analytics\/goals\/([0-9a-f]{16})(\/traces)?$/.exec(pathname)
@@ -947,7 +947,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         if (resource === 'feedback') {
           // For the app: feedback on its own visitor's session only — left by them, answered and confirmed by them.
           ownSession(id ? product.feedbackItem(id).sessionId : (input as { sessionId?: unknown } | null)?.sessionId)
-          return sendSemantic(res, id ? 200 : 201, id ? product.change(id, input) : product.create(input))
+          return sendSemantic(res, id ? 200 : 201, id ? product.change(id, input) : await product.create(input))
         }
         return sendSemantic(res, id ? 200 : 201, id ? product.editTask(id, input) : product.consolidate(input))
       }
@@ -963,8 +963,8 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) throw new HttpError(400, 'since must be a nonnegative integer')
       if (query && query.length > 200) throw new HttpError(400, 'search must be at most 200 characters')
       return sendSemantic(res, 200, {
-        ...options.semantic.sessionIndex({ offset, app, since, query, traffic }),
-        applications: options.semantic.recordedApplications(), replayOrigin,
+        ...await options.semantic.sessionIndex({ offset, app, since, query, traffic }),
+        applications: await options.semantic.recordedApplications(), replayOrigin,
       })
     }
     const semanticRoute = /^\/api\/semantic\/sessions(?:\/([A-Za-z0-9._-]{1,100})\/([A-Za-z0-9._-]{1,100})(?:\/(timeline|interactions|activity|summary|latest|state\/[A-Za-z0-9._-]{1,100}|checkpoints\/[A-Za-z0-9._-]{1,100}))?)?$/.exec(url.pathname)
@@ -980,23 +980,23 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         // so the recorder in the page carries on.
         if (fromApp) ownSession(options.semantic.parse(raw).sessionId)
         if (req.headers[CHECK_HEADER] !== undefined) return sendSemantic(res, 202, options.semantic.parse(raw))
-        return sendSemantic(res, 201, options.semantic.append(raw, browser, req.headers['x-observe-automated'] === '1'))
+        return sendSemantic(res, 201, await options.semantic.append(raw, browser, req.headers['x-observe-automated'] === '1'))
       }
       if (req.method === 'GET') {
         ownSession(session)
-        if (app && session && action?.startsWith('state/')) return sendSemantic(res, 200, options.semantic.stateAt(app, session, action.slice('state/'.length)))
-        if (app && session && action?.startsWith('checkpoints/')) return sendSemantic(res, 200, options.semantic.read(app, session, action.slice('checkpoints/'.length)))
-        if (app && session && action === 'latest') return sendSemantic(res, 200, options.semantic.read(app, session))
+        if (app && session && action?.startsWith('state/')) return sendSemantic(res, 200, await options.semantic.stateAt(app, session, action.slice('state/'.length)))
+        if (app && session && action?.startsWith('checkpoints/')) return sendSemantic(res, 200, await options.semantic.read(app, session, action.slice('checkpoints/'.length)))
+        if (app && session && action === 'latest') return sendSemantic(res, 200, await options.semantic.read(app, session))
         if (app && session && action === 'summary') {
-          const [summary] = options.semantic.sessionIndex({ offset: 0, app, session }).sessions
+          const [summary] = (await options.semantic.sessionIndex({ offset: 0, app, session })).sessions
           if (!summary) throw new HttpError(404, 'semantic session not found')
           return sendSemantic(res, 200, summary)
         }
         const offset = semanticOffset(q)
-        if (!app) return sendSemantic(res, 200, options.semantic.list(offset))
-        if (session && action === 'activity') return sendSemantic(res, 200, options.semantic.activity(app, session, offset))
-        if (session && action === 'interactions') return sendSemantic(res, 200, options.semantic.interactions(app, session, offset))
-        if (session && action === 'timeline') return sendSemantic(res, 200, options.semantic.timeline(app, session, offset))
+        if (!app) return sendSemantic(res, 200, await options.semantic.list(offset))
+        if (session && action === 'activity') return sendSemantic(res, 200, await options.semantic.activity(app, session, offset))
+        if (session && action === 'interactions') return sendSemantic(res, 200, await options.semantic.interactions(app, session, offset))
+        if (session && action === 'timeline') return sendSemantic(res, 200, await options.semantic.timeline(app, session, offset))
       }
       throw new HttpError(404, 'semantic route not found')
     }
@@ -1126,10 +1126,10 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
           ? await storage.getOverview(query)
           : computeOverview(await storage.querySpans({ fromMs: nowMs - 2 * windowMs, toMs: nowMs, service, kind: 'server', limit: Number.MAX_SAFE_INTEGER }), overviewOptions)
         if (options.semantic) {
-          overview.recordedVisits = options.semantic.recordedTraffic(overview.fromMs, overview.toMs, OVERVIEW_BUCKETS, {
+          overview.recordedVisits = await options.semantic.recordedTraffic(overview.fromMs, overview.toMs, OVERVIEW_BUCKETS, {
             app: overviewOptions.service, endExclusive,
           })
-          overview.recordedApps = options.semantic.recordedApplications()
+          overview.recordedApps = await options.semantic.recordedApplications()
         }
         return send(res, 200, overview)
       }

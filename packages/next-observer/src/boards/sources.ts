@@ -19,7 +19,7 @@ export interface SourceContext {
   checkOf?: (traceId: string) => string | undefined
   /** Product goals, when the observer records sessions (--semantic-db). */
   goals?: SemanticGoals
-  recordedApplications?: () => string[]
+  recordedApplications?: () => Promise<string[]>
   flows?: FlowBoardQueries
 }
 
