@@ -884,12 +884,12 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     }
     const workflowRoute = /^\/api\/semantic\/tasks\/([a-f0-9]{32})\/workflow$/.exec(url.pathname)
     if (workflowRoute && options.semantic) {
-      const task = options.semantic.product.task(workflowRoute[1])
+      const task = await options.semantic.product.task(workflowRoute[1])
       const config = options.taskWorkflow
       const enabled = !!config && task.evidence.length > 0 && task.evidence.every(({ app }) => app === config.app)
       if (req.method === 'GET') {
         const view: TaskWorkflow = enabled && config
-          ? { enabled: true, app: config.app, githubRepo: config.githubRepo, jobs: options.semantic.jobs.list(task.id, config.app, config.githubRepo) }
+          ? { enabled: true, app: config.app, githubRepo: config.githubRepo, jobs: await options.semantic.jobs.list(task.id, config.app, config.githubRepo) }
           : { enabled: false, jobs: [] }
         return sendSemantic(res, 200, view)
       }
@@ -897,7 +897,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         const input = parseSemanticJson(await semanticBody(req, 2048))
         const action = taskAction.safeParse(input && typeof input === 'object' && 'action' in input ? input.action : undefined)
         if (!action.success) throw new HttpError(400, 'invalid task action')
-        return sendSemantic(res, 200, options.semantic.jobs.enqueue(task, config.app, action.data, config.githubRepo))
+        return sendSemantic(res, 200, await options.semantic.jobs.enqueue(task, config.app, action.data, config.githubRepo))
       }
       throw new HttpError(403, 'local task workflow is disabled for this application')
     }
@@ -911,10 +911,10 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       if (workerRoute[1] === 'claim') {
         if (!body || typeof body !== 'object' || !('app' in body) || body.app !== config.app) throw new HttpError(403, 'worker application does not match')
         const githubRepo = 'githubRepo' in body && body.githubRepo === config.githubRepo ? config.githubRepo : undefined
-        const work = options.semantic.jobs.claim(config.app, githubRepo)
+        const work = await options.semantic.jobs.claim(config.app, githubRepo)
         if (!work) return sendSemantic(res, 200, null)
         const claim: TaskClaim = {
-          id: work.id, token: work.token, action: work.action, task: options.semantic.product.task(work.taskId),
+          id: work.id, token: work.token, action: work.action, task: await options.semantic.product.task(work.taskId),
           ...(work.action === 'github' ? { githubRepo } : {}),
         }
         return sendSemantic(res, 200, claim)
@@ -925,7 +925,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       }
       const result = jobResult.safeParse('result' in body ? body.result : undefined)
       if (!result.success) throw new HttpError(400, 'invalid job result')
-      return sendSemantic(res, 200, options.semantic.jobs.finish(config.app, body.id, body.token, body.ok, result.data))
+      return sendSemantic(res, 200, await options.semantic.jobs.finish(config.app, body.id, body.token, body.ok, result.data))
     }
     const productRoute = /^\/api\/semantic\/(feedback|tasks)(?:\/([A-Za-z0-9_-]{1,100})(?:\/(markdown))?)?$/.exec(url.pathname)
     if (productRoute && options.semantic) {
@@ -934,7 +934,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       res.setHeader('cache-control', 'no-store')
       if (req.method === 'GET') {
         if (resource === 'tasks' && id) {
-          const task = product.task(id)
+          const task = await product.task(id)
           if (format === 'markdown') {
             const { taskMarkdown } = await import('./semantic-task-format.js')
             return void res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' }).end(taskMarkdown(task))
@@ -943,17 +943,17 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         }
         if (!id) {
           const offset = semanticOffset(q)
-          return sendSemantic(res, 200, resource === 'feedback' ? product.feedback(offset) : product.tasks(offset))
+          return sendSemantic(res, 200, resource === 'feedback' ? await product.feedback(offset) : await product.tasks(offset))
         }
       }
       if (req.method === 'POST' && !format) {
         const input = parseSemanticJson(await semanticBody(req, Math.min(20 * 1024, maxBodyBytes)))
         if (resource === 'feedback') {
           // For the app: feedback on its own visitor's session only — left by them, answered and confirmed by them.
-          ownSession(id ? product.feedbackItem(id).sessionId : (input as { sessionId?: unknown } | null)?.sessionId)
-          return sendSemantic(res, id ? 200 : 201, id ? product.change(id, input) : await product.create(input))
+          ownSession(id ? (await product.feedbackItem(id)).sessionId : (input as { sessionId?: unknown } | null)?.sessionId)
+          return sendSemantic(res, id ? 200 : 201, id ? await product.change(id, input) : await product.create(input))
         }
-        return sendSemantic(res, id ? 200 : 201, id ? product.editTask(id, input) : product.consolidate(input))
+        return sendSemantic(res, id ? 200 : 201, id ? await product.editTask(id, input) : await product.consolidate(input))
       }
       throw new HttpError(404, 'semantic route not found')
     }
