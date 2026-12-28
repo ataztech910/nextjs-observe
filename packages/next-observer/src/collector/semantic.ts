@@ -58,9 +58,10 @@ export class SemanticStore {
     `)
     // Moved collections share this connection, so the SQL below that is not moved yet sees them. While both are here,
     // the semantic code opens no RecordStore transaction: SQL run on `db` meanwhile would run inside it.
-    this.jobs = new SemanticTaskJobs(SqliteRecordStore.over(this.db))
+    const records = SqliteRecordStore.over(this.db)
+    this.jobs = new SemanticTaskJobs(records)
     this.goals = new SemanticGoals(this.db)
-    this.product = new SemanticFeedbackStore(this.db, (app, session, id) => this.read(app, session, id))
+    this.product = new SemanticFeedbackStore(records, (app, session, id) => this.read(app, session, id))
   }
 
   close() { this.db.close() }
@@ -196,6 +197,7 @@ export class SemanticStore {
     offset: number; app?: string; session?: string; since?: number; query?: string; traffic?: 'people' | 'automated'
   }): Promise<{ sessions: SemanticSessionSummary[]; nextOffset: number | null }> {
     const term = query?.toLowerCase() || null
+    await this.product.ready()
     const rows = this.db.prepare(`
       WITH recent AS (
         SELECT source.app, source.session, count(*) AS count,
@@ -223,8 +225,7 @@ export class SemanticStore {
           ORDER BY seq LIMIT 1) AS firstPrompt,
         (SELECT id FROM semantic_checkpoints
           WHERE app = recent.app AND session = recent.session ORDER BY seq DESC LIMIT 1) AS latestCheckpointId,
-        (SELECT count(*) FROM semantic_feedback WHERE json_extract(body, '$.app') = recent.app
-          AND json_extract(body, '$.sessionId') = recent.session) AS feedbackCount,
+        (SELECT count(*) FROM product_feedback WHERE app = recent.app AND session = recent.session) AS feedbackCount,
         origin.kind AS source
       FROM recent LEFT JOIN semantic_session_sources origin ON origin.app = recent.app AND origin.session = recent.session
       ORDER BY recent.updatedAt DESC, recent.app, recent.session
@@ -234,6 +235,7 @@ export class SemanticStore {
   }
 
   async activity(app: string, session: string, offset: number): Promise<SemanticActivity[]> {
+    await this.product.ready()
     const rows = this.db.prepare(`
       WITH page AS (
         SELECT * FROM semantic_checkpoints WHERE app = ? AND session = ? ORDER BY seq LIMIT 50 OFFSET ?
@@ -248,11 +250,9 @@ export class SemanticStore {
           json_extract(body, '$.action.type') AS actionType,
           substr(json_extract(body, '$.action.payload.label'), 1, 200) AS actionLabel,
           CASE WHEN json_extract(body, '$.reason') = 'feedback' THEN (
-            SELECT json_object('problem', substr(json_extract(feedback.body, '$.problem'), 1, 200),
-              'desired', substr(json_extract(feedback.body, '$.desired'), 1, 200)) FROM semantic_feedback feedback
-            WHERE json_extract(feedback.body, '$.app') = page.app
-              AND json_extract(feedback.body, '$.sessionId') = page.session
-              AND json_extract(feedback.body, '$.checkpointId') = page.id LIMIT 1
+            SELECT json_object('problem', substr(json_extract(item.feedback, '$.problem'), 1, 200),
+              'desired', substr(json_extract(item.feedback, '$.desired'), 1, 200)) FROM product_feedback item
+            WHERE item.app = page.app AND item.session = page.session AND item.checkpoint = page.id LIMIT 1
           ) END AS feedback,
           (SELECT item.value FROM json_each(body, '$.state.components') item
             WHERE json_extract(item.value, '$.type') = 'studio-report' LIMIT 1) AS report
