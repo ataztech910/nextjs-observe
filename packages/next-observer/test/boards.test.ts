@@ -6,7 +6,7 @@ import { blockFromCard } from '../src/boards/pin.js'
 import { fetchSource } from '../src/boards/sources.js'
 import { BoardError, makeBlock, place, refreshMs, validBlock, type Block } from '../src/boards/spec.js'
 import { Boards, KEPT_MESSAGES, KEPT_VERSIONS } from '../src/boards/store.js'
-import type { RecordStore } from '../src/storage/record-store.js'
+import type { CollectionSchema, RecordStore } from '../src/storage/record-store.js'
 import { SqliteRecordStore } from '../src/storage/sqlite-record-store.js'
 import { MemoryRecordStore } from './contract/memory-record-store.js'
 import type { EvidenceCard } from '../src/collector/chat.js'
@@ -68,6 +68,28 @@ const stores: [string, () => RecordStore][] = [
   ['memory', () => MemoryRecordStore.open()],
   ['sqlite', () => SqliteRecordStore.open(':memory:')],
 ]
+/** The store with slow board reads: two changes at once both read before either saves, unless a transaction parts them. */
+function slowReads(store: RecordStore): RecordStore {
+  return {
+    async collection<T extends object>(name: string, schema: CollectionSchema) {
+      const collection = await store.collection<T>(name, schema)
+      return name !== 'board_docs' ? collection : new Proxy(collection, {
+        get(target, key) {
+          const value = Reflect.get(target, key) as unknown
+          if (typeof value !== 'function') return value
+          if (key !== 'get') return value.bind(target)
+          return async (...args: unknown[]) => {
+            const read: unknown = await value.apply(target, args)
+            await new Promise((resolve) => setTimeout(resolve, 5))
+            return read
+          }
+        },
+      })
+    },
+    transaction: (work) => store.transaction((tx) => work(slowReads(tx))),
+    close: () => store.close(),
+  }
+}
 /** The Overview setting as stored, read past Boards. */
 const storedHome = async (store: RecordStore) =>
   (await (await store.collection<{ key: string; value: unknown }>('board_options', { key: ['key'], fields: { key: 'text', value: 'json' } })).get({ key: 'home' }))?.value
@@ -217,6 +239,22 @@ describe.each(stores)('%s board store', (_name, make) => {
     const versions = await boards.versions(board.id)
     expect(versions).toHaveLength(KEPT_VERSIONS)
     expect(versions[0].version).toBe(KEPT_VERSIONS + 7)
+  })
+
+  it('shares boards between two observers on one store and saves only one of two changes made on the same version', async () => {
+    const store = slowReads(make())
+    const a = new Boards(store)
+    const b = new Boards(store)
+    const board = await a.create({ title: 'Shared' })
+    // Both list first: both are open when the two changes start, so neither waits for its collections.
+    for (const observer of [a, b]) expect((await observer.list()).map((x) => x.title)).toEqual(['Shared'])
+    const results = await Promise.allSettled([
+      a.change(board.id, { action: 'rename', title: 'From A' }, board.version),
+      b.change(board.id, { action: 'rename', title: 'From B' }, board.version),
+    ])
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
+    expect(results.find((r) => r.status === 'rejected')).toMatchObject({ reason: { status: 409 } })
+    expect((await b.get(board.id)).version).toBe(board.version + 1)
   })
 
   it('moves to another store on setStrategy', async () => {
