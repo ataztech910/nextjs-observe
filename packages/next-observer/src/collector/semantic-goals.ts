@@ -222,34 +222,43 @@ export class SemanticGoals {
     db.exec(`CREATE TABLE IF NOT EXISTS semantic_goals (id TEXT PRIMARY KEY, app TEXT NOT NULL, body TEXT NOT NULL, updated_at INTEGER NOT NULL)`)
   }
 
-  list(app?: string, archived = false): Goal[] {
+  async list(app?: string, archived = false): Promise<Goal[]> {
+    return this.rows(app, archived)
+  }
+
+  // Read and write stay synchronous inside one call, so a check and the write it guards cannot interleave with another.
+  private rows(app?: string, archived = false): Goal[] {
     return this.db.prepare(`SELECT body FROM semantic_goals WHERE (? IS NULL OR app = ?) ORDER BY updated_at DESC`).all(app ?? null, app ?? null)
       .map((row) => JSON.parse(row.body as string) as Goal)
       .filter((goal) => archived || !goal.archived)
   }
 
-  get(id: string): Goal {
+  async get(id: string): Promise<Goal> {
+    return this.read(id)
+  }
+
+  private read(id: string): Goal {
     const row = this.db.prepare(`SELECT body FROM semantic_goals WHERE id = ?`).get(id)
     if (!row) throw new CaptureError(404, 'goal not found')
     return JSON.parse(row.body as string) as Goal
   }
 
-  create(input: unknown): Goal {
+  async create(input: unknown): Promise<Goal> {
     return this.insert(parse(input))
   }
 
   /** Reuse a matching active definition when a board asks to track a goal. */
-  findOrCreate(input: unknown): { goal: Goal; created: boolean } {
+  async findOrCreate(input: unknown): Promise<{ goal: Goal; created: boolean }> {
     const parsed = parse(input)
     const { name: _name, ...definition } = parsed
-    const existing = this.list(parsed.app).find(({ id, version, createdAt, updatedAt, archived, name, ...candidate }) =>
+    const existing = this.rows(parsed.app).find(({ id, version, createdAt, updatedAt, archived, name, ...candidate }) =>
       isDeepStrictEqual(candidate, definition))
     if (existing) return { goal: existing, created: false }
     return { goal: this.insert(parsed), created: true }
   }
 
   private insert(parsed: GoalInput): Goal {
-    if (this.list(parsed.app, true).length >= MAX_GOALS) throw new CaptureError(409, `an application has at most ${MAX_GOALS} goals`)
+    if (this.rows(parsed.app, true).length >= MAX_GOALS) throw new CaptureError(409, `an application has at most ${MAX_GOALS} goals`)
     const nowMs = this.now()
     const goal: Goal = { ...parsed, id: randomBytes(8).toString('hex'), version: 1, createdAt: nowMs, updatedAt: nowMs }
     this.save(goal)
@@ -257,8 +266,8 @@ export class SemanticGoals {
   }
 
   /** New conditions make a new version: a report says which version it counted. */
-  update(id: string, input: unknown): Goal {
-    const current = this.get(id)
+  async update(id: string, input: unknown): Promise<Goal> {
+    const current = this.read(id)
     const parsed = parse(input)
     if (parsed.app !== current.app) throw new CaptureError(400, 'a goal stays with its application')
     const goal: Goal = { ...parsed, id, version: current.version + 1, createdAt: current.createdAt, updatedAt: this.now(), ...(current.archived ? { archived: true } : {}) }
@@ -267,15 +276,15 @@ export class SemanticGoals {
   }
 
   /** Archived goals keep their definition but are not counted or listed (Metrica's archive). */
-  archive(id: string, archived: boolean): Goal {
-    const { archived: _, ...current } = this.get(id)
+  async archive(id: string, archived: boolean): Promise<Goal> {
+    const { archived: _, ...current } = this.read(id)
     const goal: Goal = { ...current, ...(archived ? { archived: true as const } : {}), updatedAt: this.now() }
     this.save(goal)
     return goal
   }
 
-  remove(id: string): void {
-    this.get(id)
+  async remove(id: string): Promise<void> {
+    this.read(id)
     this.db.prepare(`DELETE FROM semantic_goals WHERE id = ?`).run(id)
   }
 
@@ -288,7 +297,7 @@ export class SemanticGoals {
    * People's sessions of an application that started in [fromMs, toMs): sessions an automated browser recorded are not
    * visits. Each with its page views and actions in order.
    */
-  sessions(app: string, fromMs: number, toMs: number): SessionEvents[] {
+  async sessions(app: string, fromMs: number, toMs: number): Promise<SessionEvents[]> {
     const rows = this.db.prepare(`
       WITH started AS (
         SELECT session, min(timestamp) AS start FROM semantic_checkpoints WHERE app = ? GROUP BY session HAVING start >= ? AND start < ?
@@ -331,17 +340,17 @@ export class SemanticGoals {
   }
 
   /** The Conversions report: every goal of the application over [fromMs, toMs), the period before it, and buckets. */
-  conversions(app: string, fromMs: number, toMs: number, bucketMs: number): GoalResult[] {
-    const current = this.sessions(app, fromMs, toMs)
-    const before = this.sessions(app, fromMs - (toMs - fromMs), fromMs)
-    return this.list(app).map((goal) => resultOf(goal, current, before, fromMs, toMs, bucketMs))
+  async conversions(app: string, fromMs: number, toMs: number, bucketMs: number): Promise<GoalResult[]> {
+    const current = await this.sessions(app, fromMs, toMs)
+    const before = await this.sessions(app, fromMs - (toMs - fromMs), fromMs)
+    return this.rows(app).map((goal) => resultOf(goal, current, before, fromMs, toMs, bucketMs))
   }
 
   /** One goal up close: its report row, conversion by version and by entry page, where it is reached, and its visits. */
-  detail(id: string, fromMs: number, toMs: number, bucketMs: number): GoalDetail {
-    const goal = this.get(id)
-    const current = this.sessions(goal.app, fromMs, toMs)
-    const before = this.sessions(goal.app, fromMs - (toMs - fromMs), fromMs)
+  async detail(id: string, fromMs: number, toMs: number, bucketMs: number): Promise<GoalDetail> {
+    const goal = this.read(id)
+    const current = await this.sessions(goal.app, fromMs, toMs)
+    const before = await this.sessions(goal.app, fromMs - (toMs - fromMs), fromMs)
     const byVersion = new Map<string, { sessions: number; convertedSessions: number }>()
     const byEntry = new Map<string, { sessions: number; convertedSessions: number }>()
     const byPage = new Map<string, number>()
@@ -374,11 +383,11 @@ export class SemanticGoals {
   }
 
   /** What the application records — page routes and action types, with how many sessions have them — for choosing goals. */
-  catalog(app: string, fromMs: number, toMs: number): { routes: { route: string; views: number; sessions: number }[]; events: { type: string; count: number; sessions: number; fields: string[]; values: Record<string, (string | number | boolean)[]> }[] } {
+  async catalog(app: string, fromMs: number, toMs: number): Promise<{ routes: { route: string; views: number; sessions: number }[]; events: { type: string; count: number; sessions: number; fields: string[]; values: Record<string, (string | number | boolean)[]> }[] }> {
     const routes = new Map<string, { views: number; sessions: Set<string> }>()
     // Per event: its payload fields and, for each, how often each short value occurs — "channel: x, telegram, native".
     const events = new Map<string, { count: number; sessions: Set<string>; fields: Set<string>; values: Map<string, Map<string | number | boolean, number>> }>()
-    for (const session of this.sessions(app, fromMs, toMs)) {
+    for (const session of await this.sessions(app, fromMs, toMs)) {
       for (const event of session.events) {
         if (event.pageView) {
           const entry = routes.get(event.route) ?? { views: 0, sessions: new Set() }

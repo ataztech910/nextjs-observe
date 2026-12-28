@@ -21,7 +21,7 @@ export interface GoalReportArgs {
 const named = (goal: Goal) => ({ name: goal.name, app: goal.app })
 
 export async function goalReport(goals: SemanticGoals, storage: StorageAdapter, args: GoalReportArgs, now = Date.now()) {
-  const all = goals.list(args.app)
+  const all = await goals.list(args.app)
   const wanted = args.goal.trim().toLowerCase()
   const exact = all.filter((goal) => goal.name.toLowerCase() === wanted)
   const matches = exact.length ? exact : all.filter((goal) => wanted && goal.name.toLowerCase().includes(wanted))
@@ -34,7 +34,7 @@ export async function goalReport(goals: SemanticGoals, storage: StorageAdapter, 
   const minutes = Math.min(MAX_GOAL_MINUTES, args.sinceMinutes !== undefined && args.sinceMinutes > 0 ? args.sinceMinutes : DAY_MINUTES)
   const toMs = now
   const fromMs = now - minutes * 60_000
-  const detail = goals.detail(goal.id, fromMs, toMs, toMs - fromMs)
+  const detail = await goals.detail(goal.id, fromMs, toMs, toMs - fromMs)
   const traced = await goalTraces(goals, storage, goal.id, fromMs, toMs)
 
   const notes: string[] = []

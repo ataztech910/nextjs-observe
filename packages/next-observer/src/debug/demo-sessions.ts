@@ -128,11 +128,11 @@ export async function seedDemoSessions(semantic: SemanticStore, now: number = Da
       at += 4_000 + Math.floor(rand() * 50_000)
     }
   }
-  if (semantic.goals.list(DEMO_APP, true).length === 0) {
-    semantic.goals.create({ app: DEMO_APP, kind: 'page', name: 'Viewed a product', conditions: [{ on: 'route', op: 'starts', value: '/products/' }] })
-    semantic.goals.create({ app: DEMO_APP, kind: 'event', name: 'Added to cart', conditions: [{ on: 'event', op: 'equals', value: 'cart.add' }] })
-    semantic.goals.create({ app: DEMO_APP, kind: 'event', name: 'Paid', conditions: [{ on: 'event', op: 'equals', value: 'checkout.paid' }] })
-    semantic.goals.create({
+  if ((await semantic.goals.list(DEMO_APP, true)).length === 0) {
+    await semantic.goals.create({ app: DEMO_APP, kind: 'page', name: 'Viewed a product', conditions: [{ on: 'route', op: 'starts', value: '/products/' }] })
+    await semantic.goals.create({ app: DEMO_APP, kind: 'event', name: 'Added to cart', conditions: [{ on: 'event', op: 'equals', value: 'cart.add' }] })
+    await semantic.goals.create({ app: DEMO_APP, kind: 'event', name: 'Paid', conditions: [{ on: 'event', op: 'equals', value: 'checkout.paid' }] })
+    await semantic.goals.create({
       app: DEMO_APP, kind: 'steps', name: 'Purchase funnel', steps: [
         { name: 'Viewed a product', conditions: [{ on: 'route', op: 'starts', value: '/products/' }] },
         { name: 'Added to cart', conditions: [{ on: 'event', op: 'equals', value: 'cart.add' }] },

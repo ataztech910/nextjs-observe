@@ -60,8 +60,8 @@ const p95 = (values: number[]) => (values.length ? round(percentile([...values].
 type Traced = { session: SessionEvents; converted: boolean; reachedAt: number | null; traces: Map<string, NormalizedSpan[]> }
 
 export async function goalTraces(goals: SemanticGoals, storage: StorageAdapter, goalId: string, fromMs: number, toMs: number): Promise<GoalTraces> {
-  const goal = goals.get(goalId)
-  const sessions = goals.sessions(goal.app, fromMs, toMs)
+  const goal = await goals.get(goalId)
+  const sessions = await goals.sessions(goal.app, fromMs, toMs)
   const examined = [...sessions].sort((a, b) => b.startMs - a.startMs).slice(0, MAX_TRACED_VISITS)
   const cache = new Map<string, NormalizedSpan[]>()
   const visits: Traced[] = []

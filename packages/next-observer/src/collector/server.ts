@@ -519,13 +519,13 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (req.method === 'POST') {
       if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}` && req.headers.origin !== `https://${req.headers.host}`) throw new HttpError(403, 'expected same origin')
       const body = parseSemanticJson(await semanticBody(req, 32 * 1024)) as Record<string, unknown> | null
-      if (pathname === '/api/analytics/goals') return sendSemantic(res, 201, goals.create(body))
+      if (pathname === '/api/analytics/goals') return sendSemantic(res, 201, await goals.create(body))
       const one = /^\/api\/analytics\/goals\/([0-9a-f]{16})$/.exec(pathname)
       if (!one || !body) throw new HttpError(404, 'not found')
-      if (body.action === 'update') return sendSemantic(res, 200, goals.update(one[1], body.goal))
-      if (body.action === 'archive' || body.action === 'restore') return sendSemantic(res, 200, goals.archive(one[1], body.action === 'archive'))
+      if (body.action === 'update') return sendSemantic(res, 200, await goals.update(one[1], body.goal))
+      if (body.action === 'archive' || body.action === 'restore') return sendSemantic(res, 200, await goals.archive(one[1], body.action === 'archive'))
       if (body.action === 'delete') {
-        goals.remove(one[1])
+        await goals.remove(one[1])
         return sendSemantic(res, 200, { deleted: one[1] })
       }
       throw new HttpError(400, 'action is update, archive, restore or delete')
@@ -533,7 +533,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (req.method !== 'GET') throw new HttpError(404, 'not found')
     if (pathname === '/api/analytics/apps') return sendSemantic(res, 200, await options.semantic.recordedApplications())
     const app = stringParam(q, 'app')
-    if (pathname === '/api/analytics/goals') return sendSemantic(res, 200, goals.list(app, booleanParam(q, 'archived') ?? false))
+    if (pathname === '/api/analytics/goals') return sendSemantic(res, 200, await goals.list(app, booleanParam(q, 'archived') ?? false))
     const detail = /^\/api\/analytics\/goals\/([0-9a-f]{16})(\/traces)?$/.exec(pathname)
     if (!app && !detail) throw new HttpError(400, 'app is required')
     const toMs = numberParam(q, 'toMs') ?? Date.now()
@@ -543,9 +543,9 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     const bucketMs = toMs - fromMs <= 2 * DAY_MS ? 3_600_000 : DAY_MS
     // The technical side reads traces: asked for apart from the goal, so the goal's page does not wait for it.
     if (detail?.[2]) return sendSemantic(res, 200, { fromMs, toMs, ...(await goalTraces(goals, storage, detail[1], fromMs, toMs)) })
-    if (detail) return sendSemantic(res, 200, { fromMs, toMs, bucketMs, ...goals.detail(detail[1], fromMs, toMs, bucketMs) })
-    if (pathname === '/api/analytics/catalog') return sendSemantic(res, 200, goals.catalog(app!, fromMs, toMs))
-    if (pathname === '/api/analytics/conversions') return sendSemantic(res, 200, { app, fromMs, toMs, bucketMs, goals: goals.conversions(app!, fromMs, toMs, bucketMs) })
+    if (detail) return sendSemantic(res, 200, { fromMs, toMs, bucketMs, ...await goals.detail(detail[1], fromMs, toMs, bucketMs) })
+    if (pathname === '/api/analytics/catalog') return sendSemantic(res, 200, await goals.catalog(app!, fromMs, toMs))
+    if (pathname === '/api/analytics/conversions') return sendSemantic(res, 200, { app, fromMs, toMs, bucketMs, goals: await goals.conversions(app!, fromMs, toMs, bucketMs) })
     throw new HttpError(404, 'not found')
   }
 
@@ -760,6 +760,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         const input = parseSemanticJson((await readBody(req, 8192)).toString('utf8'))
         const flowSources = await n8n?.flows.sources()
         const brokers = await mqtt?.list()
+        const goalList = await options.semantic?.goals.list(undefined, true)
         return send(res, 200, await alerts.changeRules(input, rule => {
           if (!rule.enabled) return
           if (rule.condition.kind === 'external' && !options.apiKey) throw new AlertError(400, 'Set an Observer ingest key to use external rules.')
@@ -779,7 +780,10 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         }
         if (rule.condition.kind === 'goal') {
             if (!options.semantic) throw new AlertError(400, 'Enable semantic recording to use goal rules.')
-            if (options.semantic.goals.get(rule.condition.goalId).archived) throw new AlertError(400, 'Choose an active goal.')
+            const { goalId } = rule.condition
+            const goal = goalList?.find(item => item.id === goalId)
+            if (!goal) throw new CaptureError(404, 'goal not found')
+            if (goal.archived) throw new AlertError(400, 'Choose an active goal.')
           }
         }))
       }
@@ -1217,9 +1221,9 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   const goalStore = options.semantic?.goals
   const goalTimer = alerts && goalStore ? setInterval(() => {
     const windows = new Map<string, ReturnType<typeof goalStore.sessions>>()
-    void alerts.evaluateGoals(alertOrigin(), (rule, from, to) => {
+    void alerts.evaluateGoals(alertOrigin(), async (rule, from, to) => {
       let goal
-      try { goal = goalStore.get(rule.goalId) }
+      try { goal = await goalStore.get(rule.goalId) }
       catch (error) {
         if (error instanceof CaptureError && error.status === 404) return
         throw error
@@ -1231,7 +1235,8 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         visits = goalStore.sessions(goal.app, from, to)
         windows.set(key, visits)
       }
-      return { name: goal.name, sessions: visits.length, converted: goalStore.measure(goal, visits) }
+      const sessions = await visits
+      return { name: goal.name, sessions: sessions.length, converted: goalStore.measure(goal, sessions) }
     }).catch(() => console.warn('[next-observer] could not evaluate goal alerts'))
   }, 60_000) : undefined
   goalTimer?.unref()

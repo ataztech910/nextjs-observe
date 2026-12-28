@@ -163,7 +163,7 @@ export async function fetchSource(source: Source, ctx: SourceContext): Promise<B
     case 'goal': {
       if (!ctx.goals) throw new BoardError(503, 'goals count recorded sessions: start the observer with --semantic-db')
       const windowMs = windowMinutes(source.window) * 60_000
-      const { goal, result } = ctx.goals.detail(source.goalId, nowMs - windowMs, nowMs, windowMs)
+      const { goal, result } = await ctx.goals.detail(source.goalId, nowMs - windowMs, nowMs, windowMs)
       const pick = { conversion: [result.conversion, result.previous.conversion], reaches: [result.reaches, null], converted: [result.convertedSessions, result.previous.convertedSessions], visits: [result.sessions, result.previous.sessions] } as const
       const [value, previous] = pick[source.metric]
       return { kind: 'goal', goalId: goal.id, name: goal.name, metric: source.metric, unit: source.metric === 'conversion' ? 'ratio' : 'count', value, previous, visits: result.sessions, previousVisits: result.previous.sessions }
@@ -171,13 +171,13 @@ export async function fetchSource(source: Source, ctx: SourceContext): Promise<B
     case 'funnel': {
       if (!ctx.goals) throw new BoardError(503, 'goals count recorded sessions: start the observer with --semantic-db')
       const windowMs = windowMinutes(source.window) * 60_000
-      const { goal, result, funnel } = ctx.goals.detail(source.goalId, nowMs - windowMs, nowMs, windowMs)
+      const { goal, result, funnel } = await ctx.goals.detail(source.goalId, nowMs - windowMs, nowMs, windowMs)
       if (!funnel) throw new BoardError(400, `“${goal.name}” is not a funnel: show it as a goal number instead`)
       return { kind: 'funnel', goalId: goal.id, name: goal.name, visits: result.sessions, steps: funnel.map(({ droppedVisits: _, ...step }) => step) }
     }
     case 'cohorts': {
       if (!ctx.goals) throw new BoardError(503, 'goals count recorded sessions: start the observer with --semantic-db')
-      const goal = ctx.goals.get(source.goalId)
+      const goal = await ctx.goals.get(source.goalId)
       const traced = await goalTraces(ctx.goals, ctx.storage, goal.id, nowMs - windowMinutes(source.window) * 60_000, nowMs)
       return { kind: 'cohorts', goalId: goal.id, name: goal.name, visits: traced.examined, cohorts: traced.cohorts, byVersion: traced.byVersion }
     }
@@ -199,7 +199,7 @@ export async function fetchSource(source: Source, ctx: SourceContext): Promise<B
       const bucketMs = SERIES_BUCKET_MS[source.window]
       const toMs = Math.ceil(nowMs / bucketMs) * bucketMs
       const fromMs = toMs - windowMinutes(source.window) * 60_000
-      const { goal, result } = ctx.goals.detail(source.goalId, fromMs, toMs, bucketMs)
+      const { goal, result } = await ctx.goals.detail(source.goalId, fromMs, toMs, bucketMs)
       // A conversion needs visits: a bucket without any has no point rather than 0 %.
       const points = result.series.filter((b) => source.metric !== 'conversion' || b.sessions > 0).map((b) => ({
         t: b.startMs, v: source.metric === 'conversion' ? Math.round((b.convertedSessions / b.sessions) * 10_000) / 10_000 : source.metric === 'converted' ? b.convertedSessions : b.sessions,
@@ -211,7 +211,7 @@ export async function fetchSource(source: Source, ctx: SourceContext): Promise<B
       const windowMs = windowMinutes(source.window) * 60_000
       return {
         kind: 'goals',
-        rows: ctx.goals.conversions(source.app, nowMs - windowMs, nowMs, windowMs).map((r) => ({
+        rows: (await ctx.goals.conversions(source.app, nowMs - windowMs, nowMs, windowMs)).map((r) => ({
           goalId: r.goalId, name: r.name, conversion: r.conversion, previous: r.previous.conversion, previousSessions: r.previous.sessions, convertedSessions: r.convertedSessions, sessions: r.sessions, reaches: r.reaches,
         })),
       }

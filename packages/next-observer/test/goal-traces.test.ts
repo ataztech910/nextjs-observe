@@ -75,7 +75,7 @@ describe('a goal next to its traces', () => {
       span({ traceId: 'tc1', spanId: 'c1', durationMs: 1000, serviceVersion: 'v2', attributes: { 'http.status_code': 500 } }), span({ traceId: 'tc2', spanId: 'c2', durationMs: 2000, serviceVersion: 'v2' }),
       span({ traceId: 'td1', spanId: 'd1', durationMs: 3000, serviceVersion: 'v2', status: 'error' }),
     ])
-    const goal = store.goals.create({ app: APP, kind: 'event', name: 'Paid', conditions: [{ on: 'event', op: 'equals', value: 'paid' }] })
+    const goal = await store.goals.create({ app: APP, kind: 'event', name: 'Paid', conditions: [{ on: 'event', op: 'equals', value: 'paid' }] })
     const result = await goalTraces(store.goals, storage, goal.id, T0 - 1, T0 + 60_000)
     expect(result).toMatchObject({ visits: 6, examined: 6 })
     expect(result.steps).toBeUndefined()
@@ -112,7 +112,7 @@ describe('a goal next to its traces', () => {
       // After the step: not part of how long the step took.
       span({ traceId: 'z3', spanId: 'z3', name: 'GET /checkout', durationMs: 5000 }),
     ])
-    const goal = store.goals.create({
+    const goal = await store.goals.create({
       app: APP, kind: 'steps', name: 'Buy', steps: [
         { name: 'Product', conditions: [{ on: 'route', op: 'equals', value: '/product' }] },
         { name: 'Checkout', conditions: [{ on: 'route', op: 'equals', value: '/checkout' }] },
@@ -143,7 +143,7 @@ describe('demo visits with traces', () => {
     const now = Date.now()
     expect(await seedDemoSessions(store, now, 360, spans)).toBe(360)
     await storage.insertSpans(spans)
-    const paid = store.goals.list('shop').find((g) => g.name === 'Paid')!
+    const paid = (await store.goals.list('shop')).find((g) => g.name === 'Paid')!
     const result = await goalTraces(store.goals, storage, paid.id, now - 7 * 86_400_000, now)
     expect(result.examined).toBe(360)
     const [v1, v2] = ['v1', 'v2'].map((v) => result.byVersion.find((r) => r.version === v)!)
@@ -153,7 +153,7 @@ describe('demo visits with traces', () => {
     expect(cohort.unknown.sessions).toBeGreaterThan(0)
     expect(cohort.errors.sessions + cohort.clean.sessions + cohort.unknown.sessions).toBe(360)
     expect(cohort.errors.conversion!).toBeLessThan(cohort.clean.conversion! / 2)
-    const funnel = store.goals.list('shop').find((g) => g.kind === 'steps')!
+    const funnel = (await store.goals.list('shop')).find((g) => g.kind === 'steps')!
     const { steps } = await goalTraces(store.goals, storage, funnel.id, now - 7 * 86_400_000, now)
     const atPayment = steps!.find((s) => s.name === 'Paid')!
     expect(atPayment.errors[0]).toMatchObject({ name: 'POST /api/checkout', message: 'Payment provider did not answer in time' })
@@ -171,7 +171,7 @@ describe('a cohorts block on a board', () => {
     const now = T0 + 3_600_000
     await visit(store, 'a', 'v1', [{ at: T0, route: '/', traceId: 'ta' }, { at: T0 + 1, route: '/', action: 'paid' }])
     await storage.insertSpans([span({ traceId: 'ta', spanId: 'a', durationMs: 50 })])
-    const goal = store.goals.create({ app: APP, kind: 'event', name: 'Paid', conditions: [{ on: 'event', op: 'equals', value: 'paid' }] })
+    const goal = await store.goals.create({ app: APP, kind: 'event', name: 'Paid', conditions: [{ on: 'event', op: 'equals', value: 'paid' }] })
     const data = await fetchSource({ kind: 'cohorts', goalId: goal.id, window: '24h' }, { storage, now: () => now, goals: store.goals })
     expect(data).toMatchObject({ kind: 'cohorts', name: 'Paid', visits: 1, cohorts: [{ cohort: 'errors', sessions: 0 }, { cohort: 'clean', sessions: 1, conversion: 1 }, { cohort: 'unknown', sessions: 0 }], byVersion: [{ version: 'v1', p95Ms: 50 }] })
     expect(makeBlock({ title: 'Failures and Paid', source: { kind: 'cohorts', goalId: goal.id, window: '7d' } }, [], 'b-1')).toMatchObject({ view: 'table', layout: { w: 6, h: 5 } })

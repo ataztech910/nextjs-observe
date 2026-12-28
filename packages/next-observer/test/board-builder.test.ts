@@ -6,7 +6,7 @@ import { Boards } from '../src/boards/store.js'
 import { MemoryStorage, startCollector, type Collector, type NormalizedSpan } from '../src/collector/index.js'
 import { MemoryRecordStore } from './contract/memory-record-store.js'
 
-type Step = { call: string; args: Record<string, unknown> | (() => Record<string, unknown>) } | { text: string } | 'hang'
+type Step = { call: string; args: Record<string, unknown> | (() => Record<string, unknown> | Promise<Record<string, unknown>>) } | { text: string } | 'hang'
 
 /** A model that follows a script: each request gets the next step — a function call or the final text. */
 class ScriptedLlm extends BaseLlm {
@@ -19,7 +19,7 @@ class ScriptedLlm extends BaseLlm {
     this.requests.push(request)
     const step = this.steps[this.next++] ?? { text: '(no script)' }
     if (step === 'hang') await new Promise((_, reject) => signal?.addEventListener('abort', () => reject(new Error('aborted'))))
-    else if ('call' in step) yield { content: { role: 'model', parts: [{ functionCall: { name: step.call, args: typeof step.args === 'function' ? step.args() : step.args } }] }, turnComplete: true }
+    else if ('call' in step) yield { content: { role: 'model', parts: [{ functionCall: { name: step.call, args: typeof step.args === 'function' ? await step.args() : step.args } }] }, turnComplete: true }
     else yield { content: { role: 'model', parts: [{ text: step.text }] }, turnComplete: true }
   }
   async connect(): Promise<BaseLlmConnection> {
@@ -328,7 +328,7 @@ describe('board builder and product goals', () => {
       { call: 'create_goal', args: { goal } },
       { call: 'create_goal', args: { goal: { ...goal, name: 'Equivalent definition' } } },
       { call: 'create_goal', args: { goal: { app: 'site', kind: 'event', name: 'Bad', conditions: [{ on: 'event', op: 'starts', value: 'x' }] } } },
-      { call: 'add_blocks', args: () => ({ blocks: [{ title: 'Conversions', source: { kind: 'goal', goalId: semantic.goals.list('site')[0].id, window: '7d' } }] }) },
+      { call: 'add_blocks', args: async () => ({ blocks: [{ title: 'Conversions', source: { kind: 'goal', goalId: (await semantic.goals.list('site'))[0].id, window: '7d' } }] }) },
       { text: 'Created the goal and added the Conversions report.' },
     ])
     const builder = createBoardBuilder({ boards, sources: { storage: new MemoryStorage(), now: () => now, goals: semantic.goals, recordedApplications: () => semantic.recordedApplications() }, model: llm })
@@ -340,7 +340,7 @@ describe('board builder and product goals', () => {
     expect(created.created).toBe(true)
     expect(reused).toMatchObject({ id: created.id, created: false })
     expect(refused.error).toBeTruthy()
-    expect(semantic.goals.list('site').map((g) => g.name)).toEqual(['Went to Kalshi'])
+    expect((await semantic.goals.list('site')).map((g) => g.name)).toEqual(['Went to Kalshi'])
     expect((await boards.get(board.id)).blocks).toMatchObject([{ source: { kind: 'goal', goalId: created.id }, view: 'stat' }])
     semantic.close()
   })
