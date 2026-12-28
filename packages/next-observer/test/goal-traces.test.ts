@@ -141,7 +141,7 @@ describe('demo visits with traces', () => {
     const storage = new MemoryStorage()
     const spans: NormalizedSpan[] = []
     const now = Date.now()
-    expect(seedDemoSessions(store, now, 360, spans)).toBe(360)
+    expect(await seedDemoSessions(store, now, 360, spans)).toBe(360)
     await storage.insertSpans(spans)
     const paid = store.goals.list('shop').find((g) => g.name === 'Paid')!
     const result = await goalTraces(store.goals, storage, paid.id, now - 7 * 86_400_000, now)

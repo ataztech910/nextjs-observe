@@ -20,23 +20,23 @@ afterEach(async () => {
 })
 
 describe('semantic sessions: people, automated browsers and our own checks', () => {
-  it('marks a session an automated browser recorded and filters the index by it; a person stays unmarked', () => {
+  it('marks a session an automated browser recorded and filters the index by it; a person stays unmarked', async () => {
     db = new SemanticStore(':memory:')
-    db.append(point('person'))
-    db.append(point('bot'), undefined, true)
+    await db.append(point('person'))
+    await db.append(point('bot'), undefined, true)
     // The mark is the session's: a later checkpoint without it does not make the session a person.
-    db.append(point('bot', 2, 101))
-    const by = Object.fromEntries(db.sessionIndex({ offset: 0 }).sessions.map((s) => [s.sessionId, s.source]))
+    await db.append(point('bot', 2, 101))
+    const by = Object.fromEntries((await db.sessionIndex({ offset: 0 })).sessions.map((s) => [s.sessionId, s.source]))
     expect(by).toEqual({ person: null, bot: 'automated' })
-    expect(db.sessionIndex({ offset: 0, traffic: 'people' }).sessions.map((s) => s.sessionId)).toEqual(['person'])
-    expect(db.sessionIndex({ offset: 0, traffic: 'automated' }).sessions.map((s) => s.sessionId)).toEqual(['bot'])
+    expect((await db.sessionIndex({ offset: 0, traffic: 'people' })).sessions.map((s) => s.sessionId)).toEqual(['person'])
+    expect((await db.sessionIndex({ offset: 0, traffic: 'automated' })).sessions.map((s) => s.sessionId)).toEqual(['bot'])
   })
 
-  it('validates without storing: parse is append without the write', () => {
+  it('validates without storing: parse is append without the write', async () => {
     db = new SemanticStore(':memory:')
     expect(db.parse(point('check')).sessionId).toBe('check')
     expect(() => db!.parse('{"not":"a checkpoint"}')).toThrow('invalid semantic checkpoint')
-    expect(db.sessionIndex({ offset: 0 }).sessions).toEqual([])
+    expect((await db.sessionIndex({ offset: 0 })).sessions).toEqual([])
   })
 
   it('does not keep what a check run recorded, answers it like a stored one, and marks automated browsers', async () => {

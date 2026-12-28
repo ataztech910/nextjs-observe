@@ -58,8 +58,8 @@ function spansOf(traceId: string, version: string, at: number, requests: Request
  * recorded visits (a restart on the same --semantic-db must not add another week). With `spans`, the server spans of
  * every visit are added to it, for the caller to store. Returns how many visits it recorded.
  */
-export function seedDemoSessions(semantic: SemanticStore, now: number = Date.now(), visits = 360, spans?: NormalizedSpan[]): number {
-  if (semantic.recordedApplications().includes(DEMO_APP)) return 0
+export async function seedDemoSessions(semantic: SemanticStore, now: number = Date.now(), visits = 360, spans?: NormalizedSpan[]): Promise<number> {
+  if ((await semantic.recordedApplications()).includes(DEMO_APP)) return 0
   const rand = random(20261213)
   const pick = <T>(list: T[]) => list[Math.floor(rand() * list.length)]
   const between = (low: number, high: number) => Math.round(low + rand() * (high - low))
@@ -116,17 +116,17 @@ export function seedDemoSessions(semantic: SemanticStore, now: number = Date.now
     const traced = rand() >= 0.08
     const session = `demo-visit-${n + 1}`
     let at = start
-    steps.forEach((step, i) => {
+    for (const [i, step] of steps.entries()) {
       const traceId = traced ? hex(`demo-trace-${session}-${i + 1}`, 32) : undefined
       if (traceId && spans) spans.push(...spansOf(traceId, version, at - step.requests.reduce((ms, r) => ms + r.ms + 5, 0), step.requests))
-      semantic.append(JSON.stringify({
+      await semantic.append(JSON.stringify({
         schema: 'next-observer/semantic-checkpoint@1', app: DEMO_APP, appVersion: version, sessionId: session, id: `${session}-${i + 1}`,
         previousId: i ? `${session}-${i}` : null, sequence: i + 1, timestamp: at,
         reason: i === 0 ? 'initial' : step.action ? 'action' : 'navigation',
         state: { route: step.route, components: [] }, ...(step.action ? { action: step.action } : {}), ...(traceId ? { traceId } : {}),
       }), pick(browsers))
       at += 4_000 + Math.floor(rand() * 50_000)
-    })
+    }
   }
   if (semantic.goals.list(DEMO_APP, true).length === 0) {
     semantic.goals.create({ app: DEMO_APP, kind: 'page', name: 'Viewed a product', conditions: [{ on: 'route', op: 'starts', value: '/products/' }] })

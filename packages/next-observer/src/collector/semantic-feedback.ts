@@ -47,7 +47,7 @@ const mockClarifier: Clarifier = {
 export class SemanticFeedbackStore {
   constructor(
     private readonly db: DatabaseSync,
-    private readonly readCheckpoint: (app: string, session: string, id: string) => SemanticCheckpoint,
+    private readonly readCheckpoint: (app: string, session: string, id: string) => Promise<SemanticCheckpoint>,
     private readonly clarifier: Clarifier = mockClarifier,
   ) {
     db.exec(`
@@ -72,9 +72,9 @@ export class SemanticFeedbackStore {
   task(id: string) { return this.read<DevelopmentTask>('semantic_tasks', id) }
   tasks(offset: number) { return this.list<DevelopmentTask>('semantic_tasks', offset) }
 
-  create(input: unknown): Feedback {
+  async create(input: unknown): Promise<Feedback> {
     const { clarify, ...fields } = validate(creation, input)
-    const capture = this.readCheckpoint(fields.app, fields.sessionId, fields.checkpointId)
+    const capture = await this.readCheckpoint(fields.app, fields.sessionId, fields.checkpointId)
     if (capture.reason !== 'feedback' || capture.incomplete) throw new CaptureError(409, 'feedback requires a complete feedback checkpoint')
     if (fields.componentId && !capture.state.components.some((entry) => entry.id === fields.componentId)) {
       throw new CaptureError(400, 'component does not exist in this checkpoint')
