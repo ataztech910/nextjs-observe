@@ -58,12 +58,31 @@ describe('checkpoints in their collection', () => {
     await store.append(point(1))
     await store.append(point(2), browser(7))
     await store.append(point(3), browser(8), true)
-    await store.append(point(4))
+    await store.append(point(4, { reason: 'action', interaction: { id: 'm1', prompt: 'Hi', status: 'completed' } }), browser(9))
     const db = new DatabaseSync(path)
     try {
-      expect(db.prepare('SELECT seq, browser, automated, sessionStart FROM session_checkpoints ORDER BY seq').all().map((row) => ({ ...row }))).toEqual(
-        [1, 2, 3, 4].map((seq) => ({ seq, browser: browser(7), automated: 1, sessionStart: 1001 })),
+      expect(db.prepare('SELECT seq, browser, automated, sessionStart, prompt FROM session_checkpoints ORDER BY seq').all().map((row) => ({ ...row }))).toEqual(
+        [1, 2, 3, 4].map((seq) => ({ seq, browser: browser(7), automated: 1, sessionStart: 1001, prompt: seq === 4 ? 'Hi' : null })),
       )
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'semantic_session_%'").all()).toEqual([])
+    } finally { db.close() }
+    const [summary] = (await store.sessionIndex({ offset: 0, traffic: 'automated' })).sessions
+    expect(summary).toMatchObject({ sessionId: 's1', source: 'automated' })
+    expect((await store.sessionIndex({ offset: 0, traffic: 'people' })).sessions).toEqual([])
+    expect(await store.recordedVisits(0, 2000)).toEqual({ sessions: 1, browsers: 1, sessionsWithoutBrowser: 0 })
+  })
+
+  it('gives a session its browser when a stored checkpoint is posted again with one', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'semantic-checkpoints-'))
+    const path = join(dir, 'semantic.sqlite')
+    store = new SemanticStore(path)
+    await store.append(point(1))
+    await store.append(point(2))
+    await store.append(point(1), browser(7))
+    await store.append(point(2), browser(8))
+    const db = new DatabaseSync(path)
+    try {
+      expect(db.prepare('SELECT browser FROM session_checkpoints ORDER BY seq').all().map((row) => row.browser)).toEqual([browser(7), browser(7)])
     } finally { db.close() }
   })
 

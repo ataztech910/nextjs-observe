@@ -42,6 +42,8 @@ interface CheckpointRecord {
   automated: boolean
   route: string
   interaction: boolean
+  /** The interaction's prompt when it is text. */
+  prompt: string | null
   components: number
   body: string
 }
@@ -50,7 +52,7 @@ const CHECKPOINTS: CollectionSchema = {
   key: ['app', 'session', 'seq'],
   fields: {
     app: 'text', session: 'text', seq: 'integer', id: 'text', timestamp: 'integer', sessionStart: 'integer',
-    browser: 'text', automated: 'boolean', route: 'text', interaction: 'boolean', components: 'integer', body: 'text',
+    browser: 'text', automated: 'boolean', route: 'text', interaction: 'boolean', prompt: 'text', components: 'integer', body: 'text',
   },
   unique: [['app', 'session', 'id']],
   indexes: [['timestamp'], ['app', 'sessionStart']],
@@ -70,18 +72,7 @@ export class SemanticStore {
     this.db.function('semantic_contains', { deterministic: true }, (value, query) => (
       typeof value === 'string' && typeof query === 'string' && value.toLowerCase().includes(query)
     ) ? 1 : 0)
-    this.db.exec(`
-      PRAGMA busy_timeout = 2000;
-      CREATE TABLE IF NOT EXISTS semantic_session_browsers (
-        app TEXT NOT NULL, session TEXT NOT NULL, browser TEXT NOT NULL,
-        PRIMARY KEY (app, session)
-      );
-      -- Sessions that were not a person. 'automated': the browser said it is driven by automation (navigator.webdriver).
-      CREATE TABLE IF NOT EXISTS semantic_session_sources (
-        app TEXT NOT NULL, session TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('automated')),
-        PRIMARY KEY (app, session)
-      );
-    `)
+    this.db.exec('PRAGMA busy_timeout = 2000')
     // Moved collections share this connection, so the SQL below that is not moved yet sees them. While both are here,
     // the semantic code opens no RecordStore transaction: SQL run on `db` meanwhile would run inside it.
     const records = SqliteRecordStore.over(this.db)
@@ -131,34 +122,33 @@ export class SemanticStore {
       if (existing && existing.body !== raw) throw new CaptureError(409, 'checkpoint id already exists with different content')
       return existing
     }
-    if (!await stored()) {
+    // The session's marks: the ones it already has win over the ones posted now (the first browser of a session stays).
+    const marks = (known?: CheckpointRecord) => ({ browser: known?.browser ?? browser ?? null, automated: !!known?.automated || automated })
+    let existing = await stored()
+    let session = marks(existing)
+    if (!existing) {
       const previous = value.sequence > 1 ? await checkpoints.get({ ...place, seq: value.sequence - 1 }) : undefined
       if (value.previousId !== (previous?.id ?? null) || (value.sequence > 1 && !previous)) {
         throw new CaptureError(409, 'checkpoint predecessor is missing or stale')
       }
       if (value.sequence > 500) throw new CaptureError(413, 'session checkpoint limit reached')
+      session = marks(previous)
+      const prompt = value.interaction?.prompt
       const inserted = await checkpoints.insert({
         ...place, seq: value.sequence, id: value.id, timestamp: value.timestamp, sessionStart: previous?.sessionStart ?? value.timestamp,
-        browser: null, automated: false, route: value.state.route, interaction: !!value.interaction, components: value.state.components.length, body: raw,
+        ...session, route: value.state.route, interaction: !!value.interaction, prompt: typeof prompt === 'string' ? prompt : null,
+        components: value.state.components.length, body: raw,
       })
-      // Another writer took this place or this id first: the same checkpoint is fine, anything else is stale.
-      if (!inserted && !await stored()) throw new CaptureError(409, 'checkpoint predecessor is missing or stale')
+      if (!inserted) {
+        // Another writer took this place or this id first: the same checkpoint is fine, anything else is stale.
+        existing = await stored()
+        if (!existing) throw new CaptureError(409, 'checkpoint predecessor is missing or stale')
+        session = marks(existing)
+      }
     }
-    // The first browser and automation mark of a session win.
-    if (browser !== undefined) {
-      this.db.prepare(`INSERT INTO semantic_session_browsers VALUES (?, ?, ?)
-        ON CONFLICT (app, session) DO NOTHING`).run(value.app, value.sessionId, browser)
-    }
-    if (automated) {
-      this.db.prepare(`INSERT INTO semantic_session_sources VALUES (?, ?, 'automated')
-        ON CONFLICT (app, session) DO NOTHING`).run(value.app, value.sessionId)
-    }
-    // ...and are on every checkpoint of the session, the ones written before they were known too.
-    const known = this.db.prepare('SELECT browser FROM semantic_session_browsers WHERE app = ? AND session = ?').get(value.app, value.sessionId)
-    if (known) await checkpoints.update({ ...place, browser: { isNull: true } }, { browser: known.browser as string })
-    if (this.db.prepare('SELECT 1 FROM semantic_session_sources WHERE app = ? AND session = ?').get(value.app, value.sessionId)) {
-      await checkpoints.update({ ...place, automated: false }, { automated: true })
-    }
+    // A mark known now is on every checkpoint of the session, the ones written before it arrived too.
+    if (session.browser) await checkpoints.update({ ...place, browser: { isNull: true } }, { browser: session.browser })
+    if (session.automated) await checkpoints.update({ ...place, automated: false }, { automated: true })
     return value
   }
 
@@ -169,12 +159,9 @@ export class SemanticStore {
 
   async recordedVisits(fromMs: number, toMs: number, app?: string): Promise<RecordedVisits> {
     const row = this.db.prepare(`
-      WITH active AS (
-        SELECT app, session FROM session_checkpoints
+      WITH identified AS (
+        SELECT app, max(browser) AS browser FROM session_checkpoints
         WHERE timestamp BETWEEN ? AND ? AND (? IS NULL OR app = ?) GROUP BY app, session
-      ), identified AS (
-        SELECT active.app, browser.browser FROM active
-        LEFT JOIN semantic_session_browsers browser USING (app, session)
       )
       SELECT count(*) AS sessions, count(*) - count(browser) AS sessionsWithoutBrowser,
         (SELECT count(*) FROM (SELECT DISTINCT app, browser FROM identified WHERE browser IS NOT NULL)) AS browsers
@@ -213,12 +200,12 @@ export class SemanticStore {
     const rows = this.db.prepare(`
       WITH active AS (
         SELECT min(?, CAST((checkpoint.timestamp - ?) / ? AS INTEGER)) AS bucket,
-          checkpoint.app, checkpoint.session
+          checkpoint.app, max(checkpoint.browser) AS browser
         FROM session_checkpoints checkpoint WHERE checkpoint.timestamp BETWEEN ? AND ? AND (? IS NULL OR checkpoint.app = ?)
         GROUP BY bucket, checkpoint.app, checkpoint.session
       )
-      SELECT bucket, count(*) AS sessions, count(DISTINCT active.app || ':' || browser.browser) AS browsers
-      FROM active LEFT JOIN semantic_session_browsers browser USING (app, session) GROUP BY bucket
+      SELECT bucket, count(*) AS sessions, count(DISTINCT app || ':' || browser) AS browsers
+      FROM active GROUP BY bucket
     `).all(buckets - 1, fromMs, bucketMs, fromMs, toMs, app ?? null, app ?? null)
     for (const row of rows) {
       const bucket = series[Number(row.bucket)]
@@ -244,11 +231,10 @@ export class SemanticStore {
     const rows = this.db.prepare(`
       WITH recent AS (
         SELECT source.app, source.session, count(*) AS count,
-          min(source.timestamp) AS startedAt, max(source.timestamp) AS updatedAt
+          min(source.timestamp) AS startedAt, max(source.timestamp) AS updatedAt, max(source.automated) AS automated
         FROM session_checkpoints source
         WHERE (? IS NULL OR source.app = ?) AND (? IS NULL OR source.session = ?)
-          AND (? IS NULL OR (? = 'automated') = EXISTS (SELECT 1 FROM semantic_session_sources origin
-            WHERE origin.app = source.app AND origin.session = source.session))
+          AND (? IS NULL OR (? = 'automated') = source.automated)
         GROUP BY source.app, source.session
         HAVING max(source.timestamp) >= ? AND (
           ? IS NULL OR semantic_contains(source.session, ?) OR EXISTS (
@@ -269,8 +255,8 @@ export class SemanticStore {
         (SELECT id FROM session_checkpoints
           WHERE app = recent.app AND session = recent.session ORDER BY seq DESC LIMIT 1) AS latestCheckpointId,
         (SELECT count(*) FROM product_feedback WHERE app = recent.app AND session = recent.session) AS feedbackCount,
-        origin.kind AS source
-      FROM recent LEFT JOIN semantic_session_sources origin ON origin.app = recent.app AND origin.session = recent.session
+        CASE WHEN recent.automated THEN 'automated' END AS source
+      FROM recent
       ORDER BY recent.updatedAt DESC, recent.app, recent.session
     `).all(app ?? null, app ?? null, session ?? null, session ?? null, traffic ?? null, traffic ?? null, since ?? 0, term, term, term, term, offset)
     const sessions = rows.slice(0, 50) as unknown as SemanticSessionSummary[]
