@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { OwnerAuthStore } from '../src/auth/owner-store.js'
 import { startCollector, type Collector } from '../src/collector/server.js'
+import { activationSigner } from '../src/registration/activation.js'
 import { InstallationRegistration } from '../src/registration/client.js'
 import { startRegistrationIssuer } from '../src/registration/issuer.js'
 
@@ -90,13 +91,13 @@ it('emails the activation key to the owner, binds it to the installation and wor
     owner.close()
     owner = new OwnerAuthStore(database)
     const reopened = await InstallationRegistration.connect(owner, origin, publicKey)
-    expect(reopened.required).toBe(false)
+    expect(await reopened.required()).toBe(false)
     expect(reopened.id).toBe(registration.id)
     const changedIssuer = await InstallationRegistration.connect(owner, 'https://registration.example.test', publicKey)
-    expect(changedIssuer.required).toBe(true)
+    expect(await changedIssuer.required()).toBe(true)
     const changedKey = generateKeyPairSync('ed25519', { publicKeyEncoding: { type: 'spki', format: 'pem' } }).publicKey
     const rotated = await InstallationRegistration.connect(owner, origin, changedKey)
-    expect(rotated.required).toBe(true)
+    expect(await rotated.required()).toBe(true)
     collector = await startCollector({ port: 0, ownerAuth: owner, registration: reopened })
     expect((await api('/api/checks')).status).toBe(200)
     expect((await api('/activation')).headers.get('location')).toBe('/')
@@ -105,6 +106,29 @@ it('emails the activation key to the owner, binds it to the installation and wor
     await issuer?.close()
     owner?.close()
     another?.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('counts a key applied on one observer for every observer on the same owner database', async () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519', {
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  })
+  const issuer = 'http://127.0.0.1:9'
+  const directory = await mkdtemp(join(tmpdir(), 'observe-registration-'))
+  const a = new OwnerAuthStore(join(directory, 'owner.sqlite'))
+  const b = new OwnerAuthStore(join(directory, 'owner.sqlite'))
+  try {
+    await a.setup(a.setupCode, 'owner@example.test', 'A long fixture password 8')
+    const first = await InstallationRegistration.connect(a, issuer, publicKey)
+    const second = await InstallationRegistration.connect(b, issuer, publicKey)
+    expect([await first.required(), await second.required()]).toEqual([true, true])
+    await first.apply(await (await activationSigner(privateKey, issuer))(first.id, 'owner@example.test', Date.now()), 'owner@example.test')
+    expect(await second.required()).toBe(false)
+  } finally {
+    await a.close()
+    await b.close()
     await rm(directory, { recursive: true, force: true })
   }
 })

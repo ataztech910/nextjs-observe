@@ -17,21 +17,30 @@ export class InstallationRegistration {
   static async connect(auth: OwnerAuthStore, url: string, publicKey: string): Promise<InstallationRegistration> {
     const origin = registrationOrigin(url)
     const verify = await activationVerifier(publicKey, origin)
-    const { id, activationKey } = await auth.installation()
+    const { id } = await auth.installation()
     const registration = new InstallationRegistration(auth, verify, origin, id)
-    const email = await auth.ownerEmail()
+    await registration.required()
+    return registration
+  }
+
+  /**
+   * Until activated, reads the stored key again each time: another observer on the same database may have applied it.
+   * Once activated, stays so.
+   */
+  async required(): Promise<boolean> {
+    if (this.activated) return false
+    const { activationKey } = await this.auth.installation()
+    const email = await this.auth.ownerEmail()
     if (activationKey && email) {
       try {
-        await verify(activationKey, registration.id, email)
-        registration.activated = true
+        await this.verify(activationKey, this.id, email)
+        this.activated = true
       } catch (error) {
         if (!(error instanceof RegistrationError)) throw error
       }
     }
-    return registration
+    return !this.activated
   }
-
-  get required(): boolean { return !this.activated }
 
   private async request(body: object): Promise<void> {
     let response: Response
@@ -56,12 +65,12 @@ export class InstallationRegistration {
   }
 
   async sendKey(email: string): Promise<void> {
-    if (!this.required) return
+    if (!await this.required()) return
     await this.request({ installationId: this.id, email })
   }
 
   async apply(value: unknown, email: string): Promise<void> {
-    if (!this.required) return
+    if (!await this.required()) return
     if (typeof value !== 'string' || value.length > MAX_ACTIVATION_KEY || !value.trim()) {
       throw new RegistrationError(400, 'Enter the activation key from your email.')
     }
