@@ -71,6 +71,7 @@ import type { InstallationRegistration } from '../registration/client.js'
 import { RegistrationError } from '../registration/protocol.js'
 import { flowFilters } from '../settings/n8n-flow-report.js'
 import type { N8nSettings } from '../settings/n8n.js'
+import type { N8nFailure } from '../settings/n8n-flow-types.js'
 import type { MqttSettings } from '../settings/mqtt.js'
 import { SettingsError, type AiSettings } from '../settings/ai.js'
 import type { Env } from '../agents/model.js'
@@ -161,6 +162,11 @@ export interface Collector {
   metricStorage?: MetricStorageAdapter
   /** Answers one request: the routing and the error answers of the server. */
   handle(req: IncomingMessage, res: ServerResponse): void
+  /**
+   * One round of what the timers run (the detector's check, an n8n sync, the goal alerts every 60 s), for an observer
+   * without timers; resolves when it and the investigations it started are done.
+   */
+  background(): Promise<void>
   close(): Promise<void>
 }
 
@@ -1193,6 +1199,38 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     throw new HttpError(404, 'not found')
   }
 
+  const goalStore = options.semantic?.goals
+  const goalAlerts = alerts && goalStore ? () => {
+    const windows = new Map<string, ReturnType<typeof goalStore.sessions>>()
+    return alerts.evaluateGoals(alertOrigin(), async (rule, from, to) => {
+      let goal
+      try { goal = await goalStore.get(rule.goalId) }
+      catch (error) {
+        if (error instanceof CaptureError && error.status === 404) return
+        throw error
+      }
+      if (goal.archived) return
+      const key = `${goal.app}:${from}:${to}`
+      let visits = windows.get(key)
+      if (!visits) {
+        visits = goalStore.sessions(goal.app, from, to)
+        windows.set(key, visits)
+      }
+      const sessions = await visits
+      return { name: goal.name, sessions: sessions.length, converted: goalStore.measure(goal, sessions) }
+    }).catch(() => console.warn('[next-observer] could not evaluate goal alerts'))
+  } : undefined
+  const flowFailure = alerts ? (failure: N8nFailure) => alerts.flowFailure(failure, alertOrigin()) : undefined
+  let goalsAt = 0
+  /** One round of what the timers run, for an observer without them; done when the investigations it started are. */
+  const background = async () => {
+    onAnomalies()
+    const now = Date.now()
+    const goals = goalAlerts && now - goalsAt >= 60_000 ? (goalsAt = now, goalAlerts()) : undefined
+    await Promise.all([n8n?.syncOnce(flowFailure).catch((error: unknown) => console.error('[next-observer n8n sync]', error)), goals])
+    await investigations
+  }
+
   const handle = (req: IncomingMessage, res: ServerResponse) => {
     route(req, res).catch((error: unknown) => {
       if (res.headersSent) return
@@ -1215,7 +1253,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   let port = 0
   if (options.listen === false) {
     return {
-      url: '', port, storage, metricStorage, handle,
+      url: '', port, storage, metricStorage, handle, background,
       close: async () => {
         for (const res of subscribers) res.end()
         subscribers.clear()
@@ -1230,7 +1268,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     server.listen(options.port ?? 4318, options.host ?? '127.0.0.1', resolve)
   })
   port = (server.address() as AddressInfo).port
-  const stopN8n = n8n?.startSync(alerts ? failure => alerts.flowFailure(failure, alertOrigin()) : undefined)
+  const stopN8n = n8n?.startSync(flowFailure)
   const stopMqtt = mqtt?.startSync()
   const heartbeatTimer = alerts && mqtt ? setInterval(() => {
     void mqtt.missed().then(misses => alerts.heartbeatMisses(misses, alertOrigin()))
@@ -1238,27 +1276,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
   }, 15_000) : undefined
   heartbeatTimer?.unref()
   const detectorTimer = options.detector || options.checks?.anomalies ? setInterval(onAnomalies, options.detectorIntervalMs ?? 5000) : undefined
-  const goalStore = options.semantic?.goals
-  const goalTimer = alerts && goalStore ? setInterval(() => {
-    const windows = new Map<string, ReturnType<typeof goalStore.sessions>>()
-    void alerts.evaluateGoals(alertOrigin(), async (rule, from, to) => {
-      let goal
-      try { goal = await goalStore.get(rule.goalId) }
-      catch (error) {
-        if (error instanceof CaptureError && error.status === 404) return
-        throw error
-      }
-      if (goal.archived) return
-      const key = `${goal.app}:${from}:${to}`
-      let visits = windows.get(key)
-      if (!visits) {
-        visits = goalStore.sessions(goal.app, from, to)
-        windows.set(key, visits)
-      }
-      const sessions = await visits
-      return { name: goal.name, sessions: sessions.length, converted: goalStore.measure(goal, sessions) }
-    }).catch(() => console.warn('[next-observer] could not evaluate goal alerts'))
-  }, 60_000) : undefined
+  const goalTimer = goalAlerts ? setInterval(() => void goalAlerts(), 60_000) : undefined
   goalTimer?.unref()
 
   // A comment line every 15 s keeps proxies from closing idle SSE connections.
@@ -1276,6 +1294,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     storage,
     metricStorage,
     handle,
+    background,
     close: () =>
       new Promise<void>((resolve, reject) => {
         clearInterval(detectorTimer)

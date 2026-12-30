@@ -291,4 +291,27 @@ describe('collector: without listening (serverless)', () => {
       await serverless.close()
     }
   })
+
+  it('runs the timers\' round on background(): the anomaly the detector raises reaches the event stream', async () => {
+    const raised = [{ id: 'raised-in-background', type: 'error_rate' }]
+    const serverless = await startCollector({ listen: false, uiDir: false, detector: { observe: () => {}, check: () => raised.splice(0) as never } })
+    const platform = createServer(serverless.handle)
+    await new Promise<void>((resolve) => platform.listen(0, '127.0.0.1', resolve))
+    try {
+      const stream = (await fetch(`http://127.0.0.1:${(platform.address() as AddressInfo).port}/api/chat/events`)).body!.getReader()
+      await serverless.background()
+      let text = ''
+      const deadline = Date.now() + 2000
+      while (!text.includes('raised-in-background') && Date.now() < deadline) {
+        const chunk = await Promise.race([stream.read(), new Promise<null>((resolve) => setTimeout(() => resolve(null), 200))])
+        if (chunk?.value) text += new TextDecoder().decode(chunk.value)
+      }
+      await stream.cancel()
+      expect(text).toContain('"type":"anomaly"')
+      expect(text).toContain('raised-in-background')
+    } finally {
+      platform.close()
+      await serverless.close()
+    }
+  })
 })
