@@ -3,8 +3,10 @@ import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http'
 import { resourceFromAttributes } from '@opentelemetry/resources'
 import { JsonTraceSerializer, ProtobufTraceSerializer } from '@opentelemetry/otlp-transformer'
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { gzipSync } from 'node:zlib'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { startCollector, type Collector } from '../src/collector/index.js'
 
 let collector: Collector
@@ -258,4 +260,35 @@ it('filters telemetry uploads and their children, then pages distinct traces wit
       if (storage instanceof SqliteStorage) storage.close()
     }
   }
+})
+
+describe('collector: without listening (serverless)', () => {
+  it('answers ingest, queries and errors through handle, and starts no timer', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'setTimeout'] })
+    let serverless: Collector
+    try {
+      serverless = await startCollector({ listen: false, uiDir: false, detector: { observe: () => {}, check: () => [] } })
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect({ url: serverless.url, port: serverless.port }).toEqual({ url: '', port: 0 })
+    // The platform's server, not the collector's: the function gets each request from it.
+    const platform = createServer(serverless.handle)
+    await new Promise<void>((resolve) => platform.listen(0, '127.0.0.1', resolve))
+    const url = `http://127.0.0.1:${(platform.address() as AddressInfo).port}`
+    try {
+      const now = Date.now()
+      const span = { traceId: 'a'.repeat(32), spanId: 'b'.repeat(16), name: 'GET /serverless', kind: 2,
+        startTimeUnixNano: `${now}000000`, endTimeUnixNano: `${now + 5}000000` }
+      const body = { resourceSpans: [{ resource: { attributes: [{ key: 'service.name', value: { stringValue: 'edge' } }] }, scopeSpans: [{ spans: [span] }] }] }
+      expect((await post(JSON.stringify(body), undefined, url)).status).toBe(200)
+      expect(await (await fetch(`${url}/api/traces?operation=serverless`)).json()).toMatchObject([{ rootName: 'GET /serverless', spanCount: 1 }])
+      const [bad, listening] = await Promise.all([post('x', { 'content-type': 'text/xml' }, url), post('x', { 'content-type': 'text/xml' })])
+      expect({ status: bad.status, body: await bad.json() }).toEqual({ status: listening.status, body: await listening.json() })
+    } finally {
+      platform.close()
+      await serverless.close()
+    }
+  })
 })
