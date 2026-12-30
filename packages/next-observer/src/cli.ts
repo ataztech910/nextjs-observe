@@ -100,6 +100,8 @@ export interface CliArgs {
   demo: boolean
   proxy: boolean
   nextArgs: string[]
+  /** Built for a serverless platform: nothing on disk, no port, no timers, no file watching. */
+  serverless?: boolean
 }
 
 export function parseCliArgs(argv: string[], env: Env, cwd: string): CliArgs {
@@ -381,6 +383,9 @@ function chooseStorage(env: Env): StorageChoice {
 
 async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collector; chatLine: string; setupUrl?: string; stop: () => Promise<void> }> {
   const chosen = chooseStorage(deps.env)
+  if (args.serverless && [chosen.auth, chosen.records, chosen.telemetry].some((area) => area.storage !== 'postgres')) {
+    throw new CliError('On a serverless platform the disk does not last: set OBSERVE_STORAGE=postgres and OBSERVE_DATABASE_URL.')
+  }
   const ownerPostgres = chosen.auth.storage === 'postgres' ? chosen.auth.url : undefined
   // Semantic data is records: on PostgreSQL it goes to the records database, with SQLite to its own file.
   const semanticInRecords = Boolean(args.semanticDb) && chosen.records.storage === 'postgres'
@@ -406,7 +411,7 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
   }
   if (args.dataDirectory) await mkdir(args.dataDirectory, { recursive: true, mode: 0o700 })
   // An app's `.observe/` is git-ignored, so a fresh clone has none: SQLite cannot open a file in a missing folder.
-  for (const file of [args.traceDb, semanticInRecords ? undefined : args.semanticDb, args.authDb]) if (file) await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+  for (const file of args.serverless ? [] : [args.traceDb, semanticInRecords ? undefined : args.semanticDb, args.authDb]) if (file) await mkdir(dirname(file), { recursive: true, mode: 0o700 })
   /** Where boards go without a chosen RecordStore (no auth file): the trace file, as before, or memory. */
   let boardStore: RecordStore | undefined
   let traces: { close(): void | Promise<void> } | undefined
@@ -576,8 +581,8 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
     const capture = args.captureDir ? new RunCapture(args.captureDir) : undefined
     if (args.performanceReportDir && !capture) throw new CliError('--performance-report-dir requires --capture-dir')
     const performanceReports = args.performanceReportDir && capture ? new PerformanceReports(args.performanceReportDir, capture) : undefined
-    const collector = await startCollector({ port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, ownerAuth, registration, publicUrl: args.publicUrl, standaloneOwnerSetup: args.command === 'start', storage, metricStorage, chat, detector, budget, checks, boards: new Boards(boardStore), get boardModel() { return boardModel }, aiSettings, ...(ownerAuth && records ? { n8n: ownerAuth.n8nSettings(records), mqtt: ownerAuth.mqttSettings(records), alerts: ownerAuth.telegramAlerts(records) } : {}), activateAi, telemetry, ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
-    current.runner?.start()
+    const collector = await startCollector({ listen: !args.serverless, port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, ownerAuth, registration, publicUrl: args.publicUrl, standaloneOwnerSetup: args.command === 'start', storage, metricStorage, chat, detector, budget, checks, boards: new Boards(boardStore), get boardModel() { return boardModel }, aiSettings, ...(ownerAuth && records ? { n8n: ownerAuth.n8nSettings(records), mqtt: ownerAuth.mqttSettings(records), alerts: ownerAuth.telegramAlerts(records) } : {}), activateAi, telemetry, ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
+    if (!args.serverless) current.runner?.start()
     const stopDemo = args.demo ? startLiveDemo({ storage, detector }) : undefined
 
     // Reloads, one at a time. A file that does not load keeps what was running — with a line saying why. Trade-offs,
@@ -610,7 +615,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
     }
     // One queue for both files: two imports must not overlap (importProjectFile swaps process.emitWarning meanwhile).
     let queue = Promise.resolve()
-    const stopWatching = watchProjectFiles(args.root, (kind) => {
+    const stopWatching = args.serverless ? () => {} : watchProjectFiles(args.root, (kind) => {
       queue = queue.then(kind === 'checks' ? reloadChecks : reloadAgents)
     })
     const code = ownerAuth?.setupCode
@@ -636,6 +641,23 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
     }
     throw error
   }
+}
+
+/**
+ * The observer `next-observer start` builds, for a serverless platform: from `env`, everything in PostgreSQL, owner
+ * authentication and semantic data on, public (`0.0.0.0`: HTTPS OBSERVE_PUBLIC_URL and OBSERVE_API_KEY required).
+ * Requests go to `collector.handle`.
+ */
+export async function serverlessObserver(env: Env): Promise<Collector> {
+  const cwd = process.cwd()
+  // On PostgreSQL the auth path names no file and semantic data goes to the records database: ':memory:' only turns them on.
+  const args: CliArgs = { command: 'start', serverless: true, root: cwd, port: 0, host: '0.0.0.0', apiKey: env.OBSERVE_API_KEY,
+    authDb: ':memory:', publicUrl: env.OBSERVE_PUBLIC_URL, semanticDb: ':memory:', demo: false, proxy: false, nextArgs: [] }
+  const { collector } = await start(args, {
+    env, cwd, log: (line) => console.log(line), shutdownSignal: new Promise(() => {}),
+    spawn: () => { throw new Error('no child processes on a serverless platform') },
+  })
+  return collector
 }
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])

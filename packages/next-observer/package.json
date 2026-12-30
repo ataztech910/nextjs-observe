@@ -43,6 +43,10 @@
     "./agents": {
       "types": "./dist/agents/index.d.ts",
       "default": "./dist/agents/index.js"
+    },
+    "./serverless": {
+      "types": "./dist/serverless.d.ts",
+      "default": "./dist/serverless.js"
     }
   },
   "files": [
