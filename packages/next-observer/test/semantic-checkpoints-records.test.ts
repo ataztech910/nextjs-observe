@@ -1,0 +1,79 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, describe, expect, it } from 'vitest'
+import { SemanticStore } from '../src/collector/semantic.js'
+
+let store: SemanticStore | undefined
+let dir: string | undefined
+afterEach(() => {
+  store?.close()
+  if (dir) rmSync(dir, { recursive: true, force: true })
+  store = dir = undefined
+})
+
+const browser = (n: number) => n.toString(16).padStart(64, '0')
+/** Checkpoint `sequence` of session s1, after `previousId` (by default the one before it in order). */
+function point(sequence: number, extra: Record<string, unknown> = {}, id = `c${sequence}`, previousId: string | null = sequence > 1 ? `c${sequence - 1}` : null) {
+  return JSON.stringify({
+    schema: 'next-observer/semantic-checkpoint@1', app: 'shop', sessionId: 's1', id, previousId, sequence,
+    timestamp: 1000 + sequence, reason: sequence === 1 ? 'initial' : 'navigation', state: { route: '/', components: [] }, ...extra,
+  })
+}
+
+describe('checkpoints in their collection', () => {
+  it('stores one of two checkpoints written for the same place at the same time, and answers the other 409', async () => {
+    store = new SemanticStore(':memory:')
+    await store.append(point(1))
+    const results = await Promise.allSettled([store.append(point(2, {}, 'c2a', 'c1')), store.append(point(2, {}, 'c2b', 'c1'))])
+    expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected'])
+    expect(results.find((result) => result.status === 'rejected')).toMatchObject({ reason: { status: 409 } })
+    const stored = (results.find((result) => result.status === 'fulfilled') as PromiseFulfilledResult<{ id: string }>).value
+    expect((await store.read('shop', 's1')).id).toBe(stored.id)
+    // One id with two bodies: the second is a conflict, not a new checkpoint.
+    const sameId = await Promise.allSettled([store.append(point(3, {}, 'c3', stored.id)), store.append(point(3, { timestamp: 9 }, 'c3', stored.id))])
+    expect(sameId.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected'])
+    expect(await store.timeline('shop', 's1', 0)).toHaveLength(3)
+  })
+
+  it('answers the same checkpoint posted twice at the same time both times, and stores it once', async () => {
+    store = new SemanticStore(':memory:')
+    const [a, b] = await Promise.all([store.append(point(1)), store.append(point(1))])
+    expect(a).toEqual(b)
+    expect(await store.timeline('shop', 's1', 0)).toEqual([{ id: 'c1', sequence: 1, timestamp: 1001, reason: 'initial', route: '/' }])
+    await expect(store.append(point(3))).rejects.toMatchObject({ status: 409 })
+  })
+
+  it('refuses a 501st checkpoint of a session', async () => {
+    store = new SemanticStore(':memory:')
+    for (let sequence = 1; sequence <= 500; sequence++) await store.append(point(sequence))
+    await expect(store.append(point(501))).rejects.toMatchObject({ status: 413 })
+  })
+
+  it('writes the session browser and automation mark on all its checkpoints, the ones before them too', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'semantic-checkpoints-'))
+    const path = join(dir, 'semantic.sqlite')
+    store = new SemanticStore(path)
+    await store.append(point(1))
+    await store.append(point(2), browser(7))
+    await store.append(point(3), browser(8), true)
+    await store.append(point(4))
+    const db = new DatabaseSync(path)
+    try {
+      expect(db.prepare('SELECT seq, browser, automated, sessionStart FROM session_checkpoints ORDER BY seq').all().map((row) => ({ ...row }))).toEqual(
+        [1, 2, 3, 4].map((seq) => ({ seq, browser: browser(7), automated: 1, sessionStart: 1001 })),
+      )
+    } finally { db.close() }
+  })
+
+  it('shows the last state with components on the same route for a turn without its own', async () => {
+    store = new SemanticStore(':memory:')
+    const table = { id: 'table', type: 'markets' }
+    await store.append(point(1, { state: { route: '/a', components: [table] } }))
+    await store.append(point(2, { state: { route: '/b', components: [table] } }))
+    await store.append(point(3, { reason: 'action', state: { route: '/a', components: [] }, interaction: { id: 'm1', prompt: 'Hi', status: 'completed' } }))
+    expect((await store.stateAt('shop', 's1', 'c3')).id).toBe('c1')
+    expect(await store.interactions('shop', 's1', 0)).toEqual([{ checkpointId: 'c3', sequence: 3, route: '/a', interaction: { id: 'm1', prompt: 'Hi', status: 'completed' } }])
+  })
+})
