@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 
 import { checkBucket, havingConditions, type AggregateOp, type Aggregation, type Collection, type CollectionSchema, type Query, type RecordStore, type Value, type Where } from './record-store.js'
-import { decodeRow, decodeValue, encode, filterSql, knownField, orderSql, pageSql, queriedColumn, quoted, tableSql, whereSql } from './sqlite-sql.js'
+import { CONTAINS, contains, decodeRow, decodeValue, encode, filterSql, knownField, orderSql, pageSql, queriedColumn, quoted, tableSql, whereSql } from './sqlite-sql.js'
 
 // The SQLite Concrete Strategy of `RecordStore` (docs/STORAGE_ARCHITECTURE.md); its SQL comes from `sqlite-sql.ts`.
 
@@ -11,7 +11,9 @@ class Connection {
   closed = false
   private tail: Promise<unknown> = Promise.resolve()
 
-  constructor(readonly db: DatabaseSync) {}
+  constructor(readonly db: DatabaseSync) {
+    db.function(CONTAINS, { deterministic: true }, contains)
+  }
 
   /**
    * Runs `work` after everything queued before it: each call outside a transaction, and each transaction whole. One
