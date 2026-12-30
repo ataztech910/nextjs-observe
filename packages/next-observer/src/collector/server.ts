@@ -629,7 +629,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     if (url.pathname === '/mcp') {
       res.setHeader('Cache-Control', 'no-store')
       if (!mcpKeys || !n8n) throw new HttpError(404, 'Observer MCP requires owner authentication')
-      if (registration?.required) throw new HttpError(403, 'activate this Observer installation')
+      if (await registration?.required()) throw new HttpError(403, 'activate this Observer installation')
       const origin = ownerRequestOrigin(req)
       const peer = req.socket.remoteAddress
       const localPeer = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1'
@@ -701,7 +701,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       return send(res, 200, status ? {
         enabled: true, ...status,
         ...(status.setupRequired && canSetUpWithoutCode(req) ? { setupWithoutCode: true } : {}),
-        ...(registration && status.email ? { registrationRequired: registration.required } : {}),
+        ...(registration && status.email ? { registrationRequired: await registration.required() } : {}),
       } : { enabled: false })
     }
     if (ownerAuth && url.pathname.startsWith('/api/auth/')) {
@@ -736,11 +736,11 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         return registrationAction(req, res, url.pathname, auth.email)
       }
       if (auth.email && activation && req.method === 'GET') {
-        if (!registration?.required) return void redirect(returnTo)
+        if (!await registration?.required()) return void redirect(returnTo)
         if (uiDir && await serveUi(uiDir, url.pathname, res)) return
         throw new HttpError(404, 'the Observer UI is not installed')
       }
-      if (auth.email && registration?.required && !asset) {
+      if (auth.email && !asset && await registration?.required()) {
         if (req.method === 'GET' && !url.pathname.startsWith('/api/') && !url.pathname.startsWith('/v1/')) {
           return void redirect(`/activation?returnTo=${encodeURIComponent(returnTo)}`)
         }
