@@ -86,6 +86,9 @@ export class N8nSettings {
 
   startSync(onFailure?: (event: N8nFailure) => Promise<void>) { return this.sync.start(onFailure) }
 
+  /** One sync, as `startSync` runs every 5 s: for an observer without timers (serverless). */
+  syncOnce(onFailure?: (event: N8nFailure) => Promise<void>) { return this.sync.runOnce(undefined, onFailure) }
+
   /** The saved connections with their selected workflows, ordered by project and URL. Sync and Flows read them here. */
   async connections(project?: string, store?: RecordStore): Promise<N8nStoredConnection[]> {
     const [connections, workflows] = store ? await collections(store) : await this.open()

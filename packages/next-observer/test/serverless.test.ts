@@ -88,6 +88,30 @@ describe('next-observer/serverless', () => {
       const activate = await fetch(`${other}/api/registration/activate`, { method: 'POST', headers: { origin: PUBLIC, cookie, 'content-type': 'application/json' }, body: JSON.stringify({ key: activation }) })
       expect(activate.status).toBe(200)
       expect(await (await fetch(`${other}/api/traces?operation=from-vercel`, { headers: { cookie } })).json()).toMatchObject([{ rootName: 'GET /from-vercel' }])
+
+      // Vercel's request context, as the platform sets it: what the background rounds are handed to.
+      const handed: Promise<unknown>[] = []
+      const context = Symbol.for('@vercel/request-context')
+      ;(globalThis as Record<symbol, unknown>)[context] = { get: () => ({ waitUntil: (work: Promise<unknown>) => handed.push(work) }) }
+      try {
+        const cronToken = randomUUID()
+        const third = await platform(createHandler({ ...env, CRON_SECRET: cronToken }))
+        await fetch(`${third}/health`)
+        await fetch(`${third}/health`)
+        expect(handed).toHaveLength(1)
+        const later = Date.now() + 6_000
+        vi.spyOn(Date, 'now').mockReturnValue(later)
+        await fetch(`${third}/health`)
+        vi.mocked(Date.now).mockRestore()
+        expect(handed).toHaveLength(2)
+        await Promise.all(handed)
+        expect((await fetch(`${third}/api/cron`)).status).toBe(401)
+        expect((await fetch(`${third}/api/cron`, { headers: { authorization: 'Bearer wrong' } })).status).toBe(401)
+        const cron = await fetch(`${third}/api/cron`, { headers: { authorization: `Bearer ${cronToken}` } })
+        expect({ status: cron.status, body: await cron.json() }).toEqual({ status: 200, body: { ran: true } })
+      } finally {
+        delete (globalThis as Record<symbol, unknown>)[context]
+      }
     })
   })
 })
