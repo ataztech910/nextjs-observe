@@ -86,6 +86,67 @@ describe('checkpoints in their collection', () => {
     } finally { db.close() }
   })
 
+  it('finds sessions by a route or a prompt of any checkpoint and by the session id, in any case', async () => {
+    store = new SemanticStore(':memory:')
+    await store.append(point(1))
+    await store.append(point(2, { state: { route: '/Cart/Checkout', components: [] } }))
+    await store.append(point(3, { reason: 'action', interaction: { id: 'm1', prompt: 'Show BITCOIN', status: 'completed' } }))
+    await store.append(point(1, { sessionId: 's2' }))
+    await store.append(point(1, { sessionId: 'needle-ABC' }))
+    const found = async (query: string) => (await store!.sessionIndex({ offset: 0, query })).sessions.map((session) => session.sessionId)
+    expect(await found('checkout')).toEqual(['s1'])
+    expect(await found('bitcoin')).toEqual(['s1'])
+    expect(await found('abc')).toEqual(['needle-ABC'])
+    expect(await found('nowhere')).toEqual([])
+  })
+
+  it('gives each session of a page its first route, first prompt cut to 200 characters, latest checkpoint and feedback', async () => {
+    store = new SemanticStore(':memory:')
+    const long = '😀'.repeat(250)
+    await store.append(point(1, { state: { route: '/start', components: [] } }))
+    await store.append(point(2, { reason: 'action', interaction: { id: 'm1', prompt: long, status: 'completed' } }))
+    await store.append(point(3, { reason: 'action', interaction: { id: 'm2', prompt: 'later', status: 'completed' } }))
+    await store.append(point(1, { sessionId: 's2', timestamp: 900, reason: 'feedback' }))
+    await store.product.create({ app: 'shop', sessionId: 's2', checkpointId: 'c1', author: 'Ann', problem: 'Slow', desired: 'Faster', clarify: false })
+    const { sessions, nextOffset } = await store.sessionIndex({ offset: 0 })
+    expect(nextOffset).toBeNull()
+    expect(sessions).toEqual([
+      { app: 'shop', sessionId: 's1', count: 3, startedAt: 1001, updatedAt: 1003, firstRoute: '/start', firstPrompt: '😀'.repeat(200), latestCheckpointId: 'c3', feedbackCount: 0, source: null },
+      { app: 'shop', sessionId: 's2', count: 1, startedAt: 900, updatedAt: 900, firstRoute: '/', firstPrompt: null, latestCheckpointId: 'c1', feedbackCount: 1, source: null },
+    ])
+  })
+
+  it('pages sessions 50 at a time', async () => {
+    store = new SemanticStore(':memory:')
+    for (let n = 0; n < 51; n++) await store.append(point(1, { sessionId: `s${n}`, timestamp: 1000 + n }))
+    const first = await store.sessionIndex({ offset: 0 })
+    expect([first.sessions.length, first.sessions[0].sessionId, first.nextOffset]).toEqual([50, 's50', 50])
+    const second = await store.sessionIndex({ offset: 50 })
+    expect([second.sessions.map((session) => session.sessionId), second.nextOffset]).toEqual([['s0'], null])
+  })
+
+  it('counts visits and browsers per application, and sessions without a browser', async () => {
+    store = new SemanticStore(':memory:')
+    await store.append(point(1), browser(7))
+    await store.append(point(1, { sessionId: 's2' }))
+    await store.append(point(1, { app: 'blog' }), browser(7))
+    expect(await store.recordedVisits(0, 2000)).toEqual({ sessions: 3, browsers: 2, sessionsWithoutBrowser: 1 })
+    expect(await store.recordedVisits(0, 2000, 'shop')).toEqual({ sessions: 2, browsers: 1, sessionsWithoutBrowser: 1 })
+    expect(await store.recordedApplications()).toEqual(['blog', 'shop'])
+  })
+
+  it('puts the end of the chart window in the last bucket, or leaves it out when the end is exclusive', async () => {
+    store = new SemanticStore(':memory:')
+    for (const [session, timestamp] of [['a', 1000], ['b', 1050], ['c', 1100], ['d', 999]] as const) {
+      await store.append(point(1, { sessionId: session, timestamp }), browser(timestamp))
+    }
+    const sessions = (series: { sessions: number }[]) => series.map((bucket) => bucket.sessions)
+    const traffic = await store.recordedTraffic(1000, 1100, 2)
+    expect([sessions(traffic.series), traffic.sessions, traffic.browsers]).toEqual([[1, 2], 3, 3])
+    expect([sessions(traffic.previousSeries), traffic.previous.sessions]).toEqual([[0, 1], 1])
+    expect(sessions((await store.recordedTraffic(1000, 1100, 2, { endExclusive: true })).series)).toEqual([1, 1])
+  })
+
   it('shows the last state with components on the same route for a turn without its own', async () => {
     store = new SemanticStore(':memory:')
     const table = { id: 'table', type: 'markets' }

@@ -7,7 +7,7 @@ import { goalSignalColumns, PROMPT_SENT, REPORT_RENDERED } from './semantic-goal
 import type { SessionGoalSource } from '../boards/session-goal.js'
 import type { RecordedTraffic, RecordedVisits, RecordedVisitsBucket } from './overview.js'
 import { CaptureError } from './run-manifest.js'
-import type { Collection, CollectionSchema, RecordStore } from '../storage/record-store.js'
+import type { Collection, CollectionSchema, RecordStore, Value, Where } from '../storage/record-store.js'
 import { SqliteRecordStore } from '../storage/sqlite-record-store.js'
 import { tableSql } from '../storage/sqlite-sql.js'
 
@@ -69,9 +69,6 @@ export class SemanticStore {
 
   constructor(path: string) {
     this.db = new DatabaseSync(path)
-    this.db.function('semantic_contains', { deterministic: true }, (value, query) => (
-      typeof value === 'string' && typeof query === 'string' && value.toLowerCase().includes(query)
-    ) ? 1 : 0)
     this.db.exec('PRAGMA busy_timeout = 2000')
     // Moved collections share this connection, so the SQL below that is not moved yet sees them. While both are here,
     // the semantic code opens no RecordStore transaction: SQL run on `db` meanwhile would run inside it.
@@ -157,25 +154,20 @@ export class SemanticStore {
     return this.opened
   }
 
+  /** Sessions and browsers are counted per application, then summed: an id is an application's own. */
   async recordedVisits(fromMs: number, toMs: number, app?: string): Promise<RecordedVisits> {
-    const row = this.db.prepare(`
-      WITH identified AS (
-        SELECT app, max(browser) AS browser FROM session_checkpoints
-        WHERE timestamp BETWEEN ? AND ? AND (? IS NULL OR app = ?) GROUP BY app, session
-      )
-      SELECT count(*) AS sessions, count(*) - count(browser) AS sessionsWithoutBrowser,
-        (SELECT count(*) FROM (SELECT DISTINCT app, browser FROM identified WHERE browser IS NOT NULL)) AS browsers
-      FROM identified
-    `).get(fromMs, toMs, app ?? null, app ?? null)
-    return {
-      sessions: Number(row?.sessions),
-      browsers: Number(row?.browsers),
-      sessionsWithoutBrowser: Number(row?.sessionsWithoutBrowser),
-    }
+    const checkpoints = await this.checkpoints()
+    const where: Where = { timestamp: { gte: fromMs, lte: toMs }, ...(app === undefined ? {} : { app }) }
+    const visits = { sessions: { countDistinct: 'session' }, browsers: { countDistinct: 'browser' } } as const
+    const all = await checkpoints.aggregate({ where, groupBy: ['app'], aggregate: visits })
+    const anonymous = await checkpoints.aggregate({ where: { ...where, browser: { isNull: true } }, groupBy: ['app'], aggregate: visits })
+    const sum = (rows: Record<string, Value>[], field: string) => rows.reduce((total, row) => total + Number(row[field]), 0)
+    return { sessions: sum(all, 'sessions'), browsers: sum(all, 'browsers'), sessionsWithoutBrowser: sum(anonymous, 'sessions') }
   }
 
   async recordedApplications(): Promise<string[]> {
-    return this.db.prepare('SELECT DISTINCT app FROM session_checkpoints ORDER BY app').all().map((row) => row.app as string)
+    const rows = await (await this.checkpoints()).aggregate({ groupBy: ['app'], aggregate: {}, orderBy: [['app', 'asc']] })
+    return rows.map((row) => row.app as string)
   }
 
   async recordedTraffic(fromMs: number, toMs: number, buckets: number, { app, endExclusive = false }: { app?: string; endExclusive?: boolean } = {}): Promise<RecordedTraffic> {
@@ -188,79 +180,97 @@ export class SemanticStore {
     return {
       ...await this.recordedVisits(fromMs, currentToMs, app),
       previous: await this.recordedVisits(previousFromMs, previousToMs, app),
-      series: this.visitSeries(fromMs, currentToMs, buckets, bucketMs, app),
-      previousSeries: this.visitSeries(previousFromMs, previousToMs, buckets, bucketMs, app),
+      series: await this.visitSeries(fromMs, currentToMs, buckets, bucketMs, app),
+      previousSeries: await this.visitSeries(previousFromMs, previousToMs, buckets, bucketMs, app),
     }
   }
 
-  private visitSeries(fromMs: number, toMs: number, buckets: number, bucketMs: number, app?: string): RecordedVisitsBucket[] {
+  /** The window's end is `toMs`, not the end of the last bucket: an exclusive end is one millisecond before it. */
+  private async visitSeries(fromMs: number, toMs: number, buckets: number, bucketMs: number, app?: string): Promise<RecordedVisitsBucket[]> {
     const series = Array.from({ length: buckets }, (_, bucket) => ({
       startMs: fromMs + bucket * bucketMs, sessions: 0, browsers: 0,
     }))
-    const rows = this.db.prepare(`
-      WITH active AS (
-        SELECT min(?, CAST((checkpoint.timestamp - ?) / ? AS INTEGER)) AS bucket,
-          checkpoint.app, max(checkpoint.browser) AS browser
-        FROM session_checkpoints checkpoint WHERE checkpoint.timestamp BETWEEN ? AND ? AND (? IS NULL OR checkpoint.app = ?)
-        GROUP BY bucket, checkpoint.app, checkpoint.session
-      )
-      SELECT bucket, count(*) AS sessions, count(DISTINCT app || ':' || browser) AS browsers
-      FROM active GROUP BY bucket
-    `).all(buckets - 1, fromMs, bucketMs, fromMs, toMs, app ?? null, app ?? null)
+    const rows = await (await this.checkpoints()).aggregate({
+      where: { timestamp: { lte: toMs }, ...(app === undefined ? {} : { app }) },
+      bucket: { field: 'timestamp', fromMs, sizeMs: bucketMs, count: buckets },
+      groupBy: ['app'],
+      aggregate: { sessions: { countDistinct: 'session' }, browsers: { countDistinct: 'browser' } },
+    })
     for (const row of rows) {
       const bucket = series[Number(row.bucket)]
       if (bucket) {
-        bucket.sessions = Number(row.sessions)
-        bucket.browsers = Number(row.browsers)
+        bucket.sessions += Number(row.sessions)
+        bucket.browsers += Number(row.browsers)
       }
     }
     return series
   }
 
   async list(offset: number): Promise<SemanticSession[]> {
-    return this.db.prepare(`SELECT app, session AS sessionId, count(*) AS count, max(timestamp) AS updatedAt
-      FROM session_checkpoints GROUP BY app, session ORDER BY updatedAt DESC, app, session LIMIT 50 OFFSET ?`).all(offset) as unknown as SemanticSession[]
+    const rows = await (await this.checkpoints()).aggregate({
+      groupBy: ['app', 'session'], aggregate: { count: { count: true }, updatedAt: { max: 'timestamp' } },
+      orderBy: [['updatedAt', 'desc'], ['app', 'asc'], ['session', 'asc']], limit: 50, offset,
+    })
+    return rows.map((row) => ({ app: row.app as string, sessionId: row.session as string, count: Number(row.count), updatedAt: Number(row.updatedAt) }))
   }
 
   /** `traffic`: 'people' — sessions without a source mark; 'automated' — the ones an automated browser recorded. */
   async sessionIndex({ offset, app, session, since, query, traffic }: {
     offset: number; app?: string; session?: string; since?: number; query?: string; traffic?: 'people' | 'automated'
   }): Promise<{ sessions: SemanticSessionSummary[]; nextOffset: number | null }> {
-    const term = query?.toLowerCase() || null
-    await this.product.ready()
-    const rows = this.db.prepare(`
-      WITH recent AS (
-        SELECT source.app, source.session, count(*) AS count,
-          min(source.timestamp) AS startedAt, max(source.timestamp) AS updatedAt, max(source.automated) AS automated
-        FROM session_checkpoints source
-        WHERE (? IS NULL OR source.app = ?) AND (? IS NULL OR source.session = ?)
-          AND (? IS NULL OR (? = 'automated') = source.automated)
-        GROUP BY source.app, source.session
-        HAVING max(source.timestamp) >= ? AND (
-          ? IS NULL OR semantic_contains(source.session, ?) OR EXISTS (
-            SELECT 1 FROM session_checkpoints match
-            WHERE match.app = source.app AND match.session = source.session
-            AND (semantic_contains(json_extract(match.body, '$.interaction.prompt'), ?)
-              OR semantic_contains(json_extract(match.body, '$.state.route'), ?))
-          )
-        )
-        ORDER BY updatedAt DESC, source.app, source.session LIMIT 51 OFFSET ?
-      )
-      SELECT recent.app, recent.session AS sessionId, recent.count, recent.startedAt, recent.updatedAt,
-        (SELECT json_extract(body, '$.state.route') FROM session_checkpoints
-          WHERE app = recent.app AND session = recent.session ORDER BY seq LIMIT 1) AS firstRoute,
-        (SELECT substr(json_extract(body, '$.interaction.prompt'), 1, 200) FROM session_checkpoints
-          WHERE app = recent.app AND session = recent.session AND json_type(body, '$.interaction.prompt') = 'text'
-          ORDER BY seq LIMIT 1) AS firstPrompt,
-        (SELECT id FROM session_checkpoints
-          WHERE app = recent.app AND session = recent.session ORDER BY seq DESC LIMIT 1) AS latestCheckpointId,
-        (SELECT count(*) FROM product_feedback WHERE app = recent.app AND session = recent.session) AS feedbackCount,
-        CASE WHEN recent.automated THEN 'automated' END AS source
-      FROM recent
-      ORDER BY recent.updatedAt DESC, recent.app, recent.session
-    `).all(app ?? null, app ?? null, session ?? null, session ?? null, traffic ?? null, traffic ?? null, since ?? 0, term, term, term, term, offset)
-    const sessions = rows.slice(0, 50) as unknown as SemanticSessionSummary[]
-    return { sessions, nextOffset: rows.length > sessions.length ? offset + sessions.length : null }
+    const checkpoints = await this.checkpoints()
+    const where: Where = {
+      ...(app === undefined ? {} : { app }),
+      ...(session === undefined ? {} : { session }),
+      ...(traffic === undefined ? {} : { automated: traffic === 'automated' }),
+    }
+    const text = query || undefined
+    const rows = await checkpoints.aggregate({
+      where,
+      groupBy: ['app', 'session'],
+      aggregate: {
+        count: { count: true }, startedAt: { min: 'timestamp' }, updatedAt: { max: 'timestamp' },
+        automated: { count: true, where: { automated: true } },
+        ...(text ? { matches: { count: true, or: [{ session: { contains: text } }, { prompt: { contains: text } }, { route: { contains: text } }] } } : {}),
+      },
+      having: { updatedAt: { gte: since ?? 0 }, ...(text ? { matches: { gt: 0 } } : {}) },
+      orderBy: [['updatedAt', 'desc'], ['app', 'asc'], ['session', 'asc']],
+      limit: 51, offset,
+    })
+    const page = rows.slice(0, 50)
+    const key = (...parts: Value[]) => JSON.stringify(parts)
+    const places = page.map((row) => ({ app: row.app as string, session: row.session as string }))
+    // The first text prompt of each session, then the first, the latest and that checkpoint of each, without bodies:
+    // sequence numbers start at 1 with no gaps, so the latest is the count.
+    const prompts = places.length
+      ? await checkpoints.aggregate({ where: { prompt: { isNull: false } }, or: places, groupBy: ['app', 'session'], aggregate: { seq: { min: 'seq' } } })
+      : []
+    const promptSeq = new Map(prompts.map((row) => [key(row.app, row.session), Number(row.seq)]))
+    const wanted = page.map((row) => {
+      const seq = promptSeq.get(key(row.app, row.session))
+      return { app: row.app, session: row.session, seq: { in: [1, Number(row.count), ...(seq === undefined ? [] : [seq])] } }
+    })
+    const details = wanted.length
+      ? await checkpoints.aggregate({ or: wanted, groupBy: ['app', 'session', 'seq', 'id', 'route', 'prompt'], aggregate: {} })
+      : []
+    const at = new Map(details.map((row) => [key(row.app, row.session, Number(row.seq)), row]))
+    const feedback = new Map((await this.product.counts(places)).map((row) => [key(row.app, row.session), row.count]))
+    const sessions = page.map((row): SemanticSessionSummary => {
+      const count = Number(row.count)
+      const seq = promptSeq.get(key(row.app, row.session))
+      const prompt = seq === undefined ? undefined : at.get(key(row.app, row.session, seq))?.prompt
+      return {
+        app: row.app as string, sessionId: row.session as string, count,
+        startedAt: Number(row.startedAt), updatedAt: Number(row.updatedAt),
+        firstRoute: at.get(key(row.app, row.session, 1))?.route as string,
+        // As SQLite's substr: 200 characters, not UTF-16 units.
+        firstPrompt: typeof prompt === 'string' ? Array.from(prompt).slice(0, 200).join('') : null,
+        latestCheckpointId: at.get(key(row.app, row.session, count))?.id as string,
+        feedbackCount: feedback.get(key(row.app, row.session)) ?? 0,
+        source: Number(row.automated) > 0 ? 'automated' : null,
+      }
+    })
+    return { sessions, nextOffset: rows.length > page.length ? offset + page.length : null }
   }
 
   async activity(app: string, session: string, offset: number): Promise<SemanticActivity[]> {
