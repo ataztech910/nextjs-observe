@@ -1,18 +1,17 @@
-import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 import { MAX_GOALS, SemanticGoals } from '../src/collector/semantic-goals.js'
 import { SqliteRecordStore } from '../src/storage/sqlite-record-store.js'
 import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 // Goal definitions on each Concrete Strategy: what two requests at the same time leave behind. The sessions are not
-// read here, so they get an empty database.
+// read here.
 const depth = (name: string, depth = 2) => ({ app: 'shop', kind: 'depth', name, depth })
 
 describe.each([
   ['in memory', () => MemoryRecordStore.open()],
   ['in SQLite', () => SqliteRecordStore.open(':memory:')],
 ])('goal definitions %s', (_, open) => {
-  const goals = () => new SemanticGoals(open(), new DatabaseSync(':memory:'))
+  const goals = () => new SemanticGoals(open(), () => Promise.reject(new Error('the sessions are not read here')))
 
   it('keeps both an update and an archive made at the same time', async () => {
     const store = goals()

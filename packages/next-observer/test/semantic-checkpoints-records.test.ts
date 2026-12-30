@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SemanticStore } from '../src/collector/semantic.js'
+import { goalSignals, PROMPT_SENT } from '../src/collector/semantic-goal-signals.js'
+import type { SemanticCheckpoint } from '../src/collector/semantic-types.js'
 
 let store: SemanticStore | undefined
 let dir: string | undefined
@@ -145,6 +147,71 @@ describe('checkpoints in their collection', () => {
     expect([sessions(traffic.series), traffic.sessions, traffic.browsers]).toEqual([[1, 2], 3, 3])
     expect([sessions(traffic.previousSeries), traffic.previous.sessions]).toEqual([[0, 1], 1])
     expect(sessions((await store.recordedTraffic(1000, 1100, 2, { endExclusive: true })).series)).toEqual([1, 1])
+  })
+
+  it('tells each checkpoint of the activity by its kind, with its summary cut and the feedback expected', async () => {
+    store = new SemanticStore(':memory:')
+    const turn = (extra: Record<string, unknown>) => ({ reason: 'action', interaction: { id: 'm1', status: 'completed', ...extra } })
+    const report = (extra: Record<string, unknown>) => ({ state: { route: '/', components: [{ id: 'r1', type: 'studio-report', ...extra }] } })
+    const points = [
+      {},
+      turn({ prompt: 'Hi' }),
+      turn({ prompt: 'Hi', response: 'ж'.repeat(300) }),
+      turn({ prompt: 'Broken', status: 'failed' }),
+      { reason: 'action', action: { type: 'add-to-cart', payload: { label: 42 } } },
+      { reason: 'action', action: { type: 'view-changed' }, ...report({ data: { building: true }, props: { title: 'Report' } }) },
+      { reason: 'manual', ...report({ data: { spec: { title: { a: 1 } } } }) },
+      { reason: 'feedback' },
+      { reason: 'generation' },
+    ]
+    for (const [i, extra] of points.entries()) await store.append(point(i + 1, extra))
+    await store.product.create({ app: 'shop', sessionId: 's1', checkpointId: 'c8', author: 'Ann', problem: 'No chart', desired: 'A chart', clarify: false })
+    const activity = await store.activity('shop', 's1', 0)
+    expect(activity.map(({ kind, summary, expected }) => [kind, summary, expected])).toEqual([
+      ['page', undefined, undefined],
+      ['prompt', 'Hi', undefined],
+      ['reply', 'ж'.repeat(280), undefined],
+      ['failure', 'Broken', undefined],
+      ['action', '42', undefined],
+      ['building', 'Report', undefined],
+      ['render', '{"a":1}', undefined],
+      ['feedback', 'No chart', 'A chart'],
+      ['state', undefined, undefined],
+    ])
+    expect(activity[0]).toEqual({ id: 'c1', sequence: 1, timestamp: 1001, reason: 'initial', route: '/', kind: 'page' })
+    expect((await store.activity('shop', 's1', 8)).map((item) => item.id)).toEqual(['c9'])
+  })
+
+  it('counts a sent prompt and a rendered report as the goal signals say', () => {
+    const at = (extra: Record<string, unknown>) => ({ state: { route: '/', components: [] }, ...extra }) as unknown as SemanticCheckpoint
+    const sent = (interaction: Record<string, unknown>) => goalSignals(at({ interaction: { id: 'm1', status: 'completed', ...interaction } })).promptSent
+    expect([sent({ prompt: 'Hi' }), sent({ prompt: '   ' }), sent({ prompt: ' \t' }), sent({})]).toEqual([true, false, true, false])
+    expect([sent({ prompt: 'Hi', output: { part: 1 } }), sent({ prompt: 'Hi', output: { part: 0 } }), sent({ prompt: 'Hi', output: 'x' })]).toEqual([false, true, true])
+    const rendered = (state: Record<string, unknown>, interaction?: Record<string, unknown>) => goalSignals(at({
+      state: { route: '/', components: [], ...state }, ...(interaction ? { interaction: { id: 'm1', status: 'completed', ...interaction } } : {}),
+    })).renderedReport
+    const ui = (status: string) => ({ generatedUi: { schema: 's', payload: {}, interactionId: 'g1', status } })
+    expect([rendered(ui('committed')), rendered(ui('generated')), rendered(ui('committed'), { status: 'failed' })]).toEqual(['g1', null, null])
+    const reports = [
+      { id: 'building', type: 'studio-report', data: { building: true, spec: {} } },
+      { id: 'hidden', type: 'studio-report', visible: false, data: { spec: {} } },
+      { id: 'list', type: 'studio-report', data: { spec: [] } },
+      { id: 'shown', type: 'studio-report', data: { spec: {} } },
+    ]
+    expect([rendered({ components: reports }), rendered({ components: reports.slice(0, 3) })]).toEqual(['shown', null])
+  })
+
+  it('gives goals the sessions of people that started in the window, with their events', async () => {
+    store = new SemanticStore(':memory:')
+    await store.append(point(1))
+    await store.append(point(2, { reason: 'action', interaction: { id: 'm1', prompt: 'Hi', status: 'completed' } }))
+    await store.append(point(1, { sessionId: 'bot' }), browser(1), true)
+    await store.append(point(1, { sessionId: 'early', timestamp: 900 }))
+    await store.append(point(2, { sessionId: 'early', timestamp: 1500, previousId: 'c1' }))
+    const sessions = await store.goals.sessions('shop', 1000, 2000)
+    expect(sessions.map(({ session, startMs, events }) => [session, startMs, events.map((event) => event.action ?? (event.pageView ? 'page' : '-'))])).toEqual([
+      ['s1', 1001, ['page', '-', PROMPT_SENT]],
+    ])
   })
 
   it('shows the last state with components on the same route for a turn without its own', async () => {

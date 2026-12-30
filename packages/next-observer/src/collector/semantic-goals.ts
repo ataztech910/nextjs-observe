@@ -4,11 +4,11 @@
 // All counting is code over the stored checkpoints; nothing here asks a model.
 import { randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import type { Collection, CollectionSchema, RecordStore } from '../storage/record-store.js'
 import { CaptureError } from './run-manifest.js'
-import { goalSignalColumns, PROMPT_SENT, REPORT_RENDERED } from './semantic-goal-signals.js'
+import { extracted, goalSignals, PROMPT_SENT, REPORT_RENDERED } from './semantic-goal-signals.js'
+import type { SemanticCheckpoint } from './semantic-types.js'
 
 export const MAX_GOALS = 200
 export const MAX_CONDITIONS = 10
@@ -227,19 +227,31 @@ const sameDefinition = (goal: Goal, definition: Omit<GoalInput, 'name'>) => {
 }
 const older = (a: Goal, b: Goal) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1)
 
+/** The fields of a recorded checkpoint the goal sessions read: a record of `SemanticStore`'s checkpoints collection. */
+interface CheckpointRow {
+  session: string
+  seq: number
+  timestamp: number
+  sessionStart: number
+  browser: string | null
+  automated: boolean
+  route: string
+  body: string
+}
+
 /**
  * Goals over the recorded sessions. The definitions are a Context of the `RecordStore` Strategy: every change is one
- * conditional write, never a transaction. The sessions are still read with SQL on the semantic file.
+ * conditional write, never a transaction. The sessions are read from the checkpoints collection `checkpoints` gives.
  */
 export class SemanticGoals {
   private opened?: Promise<Collection<GoalRecord>>
   private store: RecordStore
-  private readonly db: DatabaseSync
+  private readonly checkpoints: () => Promise<Collection<CheckpointRow>>
   private readonly now: () => number
 
-  constructor(store: RecordStore, sessions: DatabaseSync, now: () => number = Date.now) {
+  constructor(store: RecordStore, checkpoints: () => Promise<Collection<CheckpointRow>>, now: () => number = Date.now) {
     this.store = store
-    this.db = sessions
+    this.checkpoints = checkpoints
     this.now = now
   }
 
@@ -344,34 +356,30 @@ export class SemanticGoals {
    * visits. Each with its page views and actions in order.
    */
   async sessions(app: string, fromMs: number, toMs: number): Promise<SessionEvents[]> {
-    const rows = this.db.prepare(`
-      WITH started AS (
-        SELECT session, min(timestamp) AS start FROM session_checkpoints WHERE app = ? GROUP BY session HAVING start >= ? AND start < ?
-      )
-      SELECT c.session, started.start, c.timestamp, c.browser, json_extract(c.body, '$.appVersion') AS version,
-        json_extract(c.body, '$.reason') AS reason, json_extract(c.body, '$.state.route') AS route,
-        json_extract(c.body, '$.action.type') AS action, json_extract(c.body, '$.action.payload') AS payload,
-        json_extract(c.body, '$.traceId') AS traceId, ${goalSignalColumns}
-      FROM session_checkpoints c JOIN started USING (session)
-      WHERE c.app = ? AND c.automated = 0
-      ORDER BY c.session, c.seq`).all(app, fromMs, toMs, app)
+    const rows = await (await this.checkpoints()).find({
+      where: { app, automated: false, sessionStart: { gte: fromMs, lt: toMs } }, orderBy: [['session', 'asc'], ['seq', 'asc']],
+    })
     const sessions: SessionEvents[] = []
     const renderedReports = new Set<string>()
     for (const row of rows) {
+      const body = JSON.parse(row.body) as SemanticCheckpoint
+      const { promptSent, renderedReport } = goalSignals(body)
       let current = sessions.at(-1)
       if (current?.session !== row.session) {
-        current = { session: row.session as string, startMs: row.start as number, browser: (row.browser as string | null) ?? null, version: (row.version as string | null) ?? null, events: [] }
+        current = { session: row.session, startMs: row.sessionStart, browser: row.browser, version: body.appVersion ?? null, events: [] }
         sessions.push(current)
         renderedReports.clear()
       }
-      const payload = typeof row.payload === 'string' ? safeJson(row.payload) : row.payload
-      const event = { timestamp: row.timestamp as number, pageView: row.reason === 'initial' || row.reason === 'navigation', route: row.route as string, action: (row.action as string | null) ?? null, payload, traceId: typeof row.traceId === 'string' ? row.traceId : null }
+      // The payload as the SQL these were first read with gave it: a JSON text payload is parsed too.
+      const raw = extracted(body.action?.payload)
+      const payload = typeof raw === 'string' ? safeJson(raw) : raw
+      const event = { timestamp: row.timestamp, pageView: body.reason === 'initial' || body.reason === 'navigation', route: row.route, action: body.action?.type ?? null, payload, traceId: body.traceId ?? null }
       current.events.push(event)
-      if (row.promptSent && event.action !== PROMPT_SENT) {
+      if (promptSent && event.action !== PROMPT_SENT) {
         current.events.push({ ...event, pageView: false, action: PROMPT_SENT, payload: null })
       }
-      if (typeof row.renderedReport === 'string' && !renderedReports.has(row.renderedReport)) {
-        renderedReports.add(row.renderedReport)
+      if (renderedReport !== null && !renderedReports.has(renderedReport)) {
+        renderedReports.add(renderedReport)
         if (event.action !== REPORT_RENDERED) {
           current.events.push({ ...event, pageView: false, action: REPORT_RENDERED, payload: null })
         }

@@ -99,9 +99,6 @@ export class SemanticFeedbackStore {
     return this.opened
   }
 
-  /** Creates the collections: the semantic SQL that has not moved yet reads them directly. */
-  async ready(): Promise<void> { await this.open() }
-
   async feedback(offset: number) { return (await (await this.open()).feedback.find(newestFirst(offset))).map((record) => record.feedback) }
   async feedbackItem(id: string) { return (await stored((await this.open()).feedback, id)).feedback }
   async task(id: string) { return (await stored((await this.open()).tasks, id)).task }
@@ -114,6 +111,13 @@ export class SemanticFeedbackStore {
       or: sessions.map(({ app, session }) => ({ app, session })), groupBy: ['app', 'session'], aggregate: { count: { count: true } },
     })
     return rows.map((row) => ({ app: row.app as string, session: row.session as string, count: Number(row.count) }))
+  }
+
+  /** The feedback on each of these checkpoints of a session, by checkpoint id. */
+  async onCheckpoints(app: string, session: string, checkpoints: string[]): Promise<Map<string, Feedback>> {
+    if (!checkpoints.length) return new Map()
+    const records = await (await this.open()).feedback.find({ where: { app, session, checkpoint: { in: checkpoints } } })
+    return new Map(records.map((record) => [record.checkpoint, record.feedback]))
   }
 
   async create(input: unknown): Promise<Feedback> {

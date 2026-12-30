@@ -3,13 +3,18 @@ import { checkpoint, type SemanticCheckpoint, type SemanticSession, type Semanti
 import { SemanticTaskJobs } from './semantic-task-jobs.js'
 import { SemanticFeedbackStore } from './semantic-feedback.js'
 import { SemanticGoals } from './semantic-goals.js'
-import { goalSignalColumns, PROMPT_SENT, REPORT_RENDERED } from './semantic-goal-signals.js'
+import { extracted, goalSignals, isObject, member, PROMPT_SENT, REPORT_RENDERED } from './semantic-goal-signals.js'
 import type { SessionGoalSource } from '../boards/session-goal.js'
 import type { RecordedTraffic, RecordedVisits, RecordedVisitsBucket } from './overview.js'
 import { CaptureError } from './run-manifest.js'
 import type { Collection, CollectionSchema, RecordStore, Value, Where } from '../storage/record-store.js'
 import { SqliteRecordStore } from '../storage/sqlite-record-store.js'
-import { tableSql } from '../storage/sqlite-sql.js'
+
+/** At most `length` characters of a value, as SQLite's `substr(json_extract(…))` gave them: by code points, a non-text value as its text. */
+function cut(value: unknown, length: number): string | null {
+  const text = extracted(value)
+  return text === null ? null : Array.from(String(text)).slice(0, length).join('')
+}
 
 export const MAX_CHECKPOINT_BYTES = 64 * 1024
 function validateStructure(payload: unknown) {
@@ -70,14 +75,10 @@ export class SemanticStore {
   constructor(path: string) {
     this.db = new DatabaseSync(path)
     this.db.exec('PRAGMA busy_timeout = 2000')
-    // Moved collections share this connection, so the SQL below that is not moved yet sees them. While both are here,
-    // the semantic code opens no RecordStore transaction: SQL run on `db` meanwhile would run inside it.
     const records = SqliteRecordStore.over(this.db)
-    // Made now, as the store would make it: the SQL below reads it before any checkpoint is written.
-    for (const sql of tableSql('session_checkpoints', CHECKPOINTS)) this.db.exec(sql)
     this.records = records
     this.jobs = new SemanticTaskJobs(records)
-    this.goals = new SemanticGoals(records, this.db)
+    this.goals = new SemanticGoals(records, () => this.checkpoints())
     this.product = new SemanticFeedbackStore(records, (app, session, id) => this.read(app, session, id))
   }
 
@@ -274,70 +275,58 @@ export class SemanticStore {
   }
 
   async activity(app: string, session: string, offset: number): Promise<SemanticActivity[]> {
-    await this.product.ready()
-    const rows = this.db.prepare(`
-      WITH page AS (
-        SELECT * FROM session_checkpoints WHERE app = ? AND session = ? ORDER BY seq LIMIT 50 OFFSET ?
-      ), projected AS (
-        SELECT id, seq AS sequence, timestamp,
-          json_extract(body, '$.reason') AS reason, json_extract(body, '$.state.route') AS route,
-          json_extract(body, '$.traceId') AS traceId, json_extract(body, '$.incomplete') AS incomplete,
-          substr(json_extract(body, '$.interaction.prompt'), 1, 280) AS prompt,
-          substr(json_extract(body, '$.interaction.response'), 1, 280) AS response,
-          json_extract(body, '$.interaction.status') AS status,
-          json_extract(body, '$.state.generatedUi.status') AS generatedStatus,
-          json_extract(body, '$.action.type') AS actionType,
-          substr(json_extract(body, '$.action.payload.label'), 1, 200) AS actionLabel,
-          CASE WHEN json_extract(body, '$.reason') = 'feedback' THEN (
-            SELECT json_object('problem', substr(json_extract(item.feedback, '$.problem'), 1, 200),
-              'desired', substr(json_extract(item.feedback, '$.desired'), 1, 200)) FROM product_feedback item
-            WHERE item.app = page.app AND item.session = page.session AND item.checkpoint = page.id LIMIT 1
-          ) END AS feedback,
-          (SELECT item.value FROM json_each(body, '$.state.components') item
-            WHERE json_extract(item.value, '$.type') = 'studio-report' LIMIT 1) AS report
-        FROM page
-      )
-      SELECT id, sequence, timestamp, reason, route, traceId, incomplete,
-        CASE WHEN reason = 'feedback' THEN 'feedback'
-          WHEN status = 'failed' OR generatedStatus = 'failed' THEN 'failure'
-          WHEN response IS NOT NULL THEN 'reply'
-          WHEN prompt IS NOT NULL THEN 'prompt'
-          WHEN reason = 'action' AND actionType IS NOT NULL AND actionType <> 'view-changed' THEN 'action'
-          WHEN json_extract(report, '$.data.building') = 1 OR generatedStatus IN ('generated', 'attempted') THEN 'building'
-          WHEN json_type(report, '$.data.spec') = 'object' OR generatedStatus = 'committed' THEN 'render'
-          WHEN reason IN ('initial', 'navigation') THEN 'page'
-          ELSE 'state'
-        END AS kind,
-        json_extract(feedback, '$.desired') AS expected,
-        coalesce(json_extract(feedback, '$.problem'), response, prompt, actionLabel, substr(json_extract(report, '$.data.spec.title'), 1, 200),
-          substr(json_extract(report, '$.props.title'), 1, 200)) AS summary
-      FROM projected ORDER BY sequence
-    `).all(app, session, offset)
-    return rows.map(({ traceId, incomplete, summary, expected, ...row }) => ({
-      ...row, ...(traceId ? { traceId } : {}), ...(incomplete ? { incomplete: true } : {}),
-      ...(summary === null ? {} : { summary }), ...(expected ? { expected } : {}),
-    })) as SemanticActivity[]
+    const rows = await (await this.checkpoints()).find({ where: { app, session }, orderBy: [['seq', 'asc']], limit: 50, offset })
+    const points = rows.map((row) => ({ row, body: JSON.parse(row.body) as SemanticCheckpoint }))
+    const feedback = await this.product.onCheckpoints(app, session, points.filter(({ body }) => body.reason === 'feedback').map(({ row }) => row.id))
+    return points.map(({ row, body }): SemanticActivity => {
+      const { reason, interaction, action, state, traceId, incomplete } = body
+      const report = state.components.find((component) => component.type === 'studio-report')
+      const generated = state.generatedUi?.status
+      const prompt = cut(interaction?.prompt, 280)
+      const response = cut(interaction?.response, 280)
+      const item = reason === 'feedback' ? feedback.get(row.id) : undefined
+      const building = extracted(member(report?.data, 'building'))
+      const kind = reason === 'feedback' ? 'feedback'
+        : interaction?.status === 'failed' || generated === 'failed' ? 'failure'
+          : response !== null ? 'reply'
+            : prompt !== null ? 'prompt'
+              : reason === 'action' && action && action.type !== 'view-changed' ? 'action'
+                : building === 1 || generated === 'generated' || generated === 'attempted' ? 'building'
+                  : isObject(member(report?.data, 'spec')) || generated === 'committed' ? 'render'
+                    : reason === 'initial' || reason === 'navigation' ? 'page' : 'state'
+      const expected = item ? cut(item.desired, 200) : null
+      const summary = (item ? cut(item.problem, 200) : null) ?? response ?? prompt ?? cut(member(action?.payload, 'label'), 200)
+        ?? cut(member(member(report?.data, 'spec'), 'title'), 200) ?? cut(member(report?.props, 'title'), 200)
+      return {
+        id: row.id, sequence: row.seq, timestamp: row.timestamp, reason, route: state.route, kind,
+        ...(traceId ? { traceId } : {}), ...(incomplete ? { incomplete: true } : {}),
+        ...(summary === null ? {} : { summary }), ...(expected ? { expected } : {}),
+      }
+    })
   }
 
   /** Only countable routes and event identifiers are sent to the board model. */
   async goalEvidence({ app, session, checkpoint }: SessionGoalSource) {
-    const select = `SELECT c.id, c.seq, json_extract(c.body, '$.reason') AS reason,
-      json_extract(c.body, '$.state.route') AS route, json_extract(c.body, '$.action.type') AS action,
-      ${goalSignalColumns} FROM session_checkpoints c WHERE c.app = ? AND c.session = ?`
-    const recent = this.db.prepare(`${select} ORDER BY c.seq DESC LIMIT 100`).all(app, session)
+    const checkpoints = await this.checkpoints()
+    const where = { app, session }
+    const recent = await checkpoints.find({ where, orderBy: [['seq', 'desc']], limit: 100 })
     const earlier = recent.length === 100
-      ? this.db.prepare(`${select} ORDER BY c.seq LIMIT 40`).all(app, session).filter((row) => Number(row.seq) < Number(recent.at(-1)?.seq))
+      ? (await checkpoints.find({ where, orderBy: [['seq', 'asc']], limit: 40 })).filter((row) => row.seq < recent.at(-1)!.seq)
       : []
-    const focus = checkpoint ? this.db.prepare(`${select} AND c.id = ?`).get(app, session, checkpoint) : undefined
+    const [focus] = checkpoint ? await checkpoints.find({ where: { ...where, id: checkpoint }, limit: 1 }) : []
     if (recent.length === 0 || (checkpoint && !focus)) return undefined
-    const signal = (row: typeof recent[number]) => ({
-      checkpoint: String(row.id),
-      sequence: Number(row.seq),
-      route: String(row.route).split('?')[0],
-      pageView: row.reason === 'initial' || row.reason === 'navigation',
-      events: [...new Set([row.action, row.promptSent ? PROMPT_SENT : null, row.renderedReport ? REPORT_RENDERED : null]
-        .filter((name): name is string => typeof name === 'string'))],
-    })
+    const signal = (row: CheckpointRecord) => {
+      const body = JSON.parse(row.body) as SemanticCheckpoint
+      const { promptSent, renderedReport } = goalSignals(body)
+      return {
+        checkpoint: row.id,
+        sequence: row.seq,
+        route: row.route.split('?')[0],
+        pageView: body.reason === 'initial' || body.reason === 'navigation',
+        events: [...new Set([body.action?.type, promptSent ? PROMPT_SENT : null, renderedReport ? REPORT_RENDERED : null]
+          .filter((name): name is string => typeof name === 'string'))],
+      }
+    }
     const seen = new Set<string>()
     const candidates = [...earlier, ...recent.reverse()].map(signal).filter(({ pageView, route, events }) => {
       if (!pageView && !events.length) return false
