@@ -305,6 +305,12 @@ All data lives in `/data`. Without a persistent volume, set `OBSERVE_STORAGE=pos
 the owner, its sessions, traces and metrics then survive a restart. The rest (settings, boards, checks, Semantic
 sessions) is still kept only in `/data`.
 
+### On Vercel
+
+`next-observer/serverless` runs the observer as one Vercel function, with all data in PostgreSQL (Supabase works).
+The project to deploy, its variables and what does not run there (MQTT, scheduled checks) are in
+[`deploy/vercel`](https://github.com/ataztech910/nextjs-observe/tree/master/deploy/vercel).
+
 
 ## Set up the instance owner
 
