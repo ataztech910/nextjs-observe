@@ -25,16 +25,29 @@ export type Condition =
 /** Every field must match. Only plain fields can be queried: an unknown or `json` field is refused. */
 export type Where = Record<string, Condition>
 
-export interface Query {
+/** A record matches `where` and at least one of `or`; an empty `or` matches nothing. */
+export interface Filter {
   where?: Where
+  or?: Where[]
+}
+
+export interface Query extends Filter {
   /** Nulls come first ascending and last descending. */
   orderBy?: [field: string, direction: 'asc' | 'desc'][]
   limit?: number
   offset?: number
 }
 
-/** Over no rows `count` and `countDistinct` are 0, the others null. Nulls are ignored. */
-export type AggregateOp = { count: true } | { sum: string } | { min: string } | { max: string } | { countDistinct: string }
+/**
+ * Over no rows `count` and `countDistinct` are 0, the others null. Nulls are ignored. `count` with `where` or `or`
+ * counts only the records of the group that match them.
+ */
+export type AggregateOp =
+  | ({ count: true } & Filter)
+  | { sum: string }
+  | { min: string }
+  | { max: string }
+  | { countDistinct: string }
 
 /**
  * Time buckets of a number field: only records with `fromMs <= field <= fromMs + count * sizeMs` count, and each one in
@@ -50,11 +63,30 @@ export interface Bucket {
 /**
  * Without `groupBy` or `bucket` the result is one row; `orderBy` may name a group field, `bucket` or an aggregate.
  * With `bucket` each row also carries `bucket`, the bucket's number; buckets without records are left out.
+ * `having` keeps the rows whose aggregates, named by its keys, match; it applies before `orderBy` and the page.
  */
 export interface Aggregation extends Query {
   groupBy?: string[]
   bucket?: Bucket
   aggregate: Record<string, AggregateOp>
+  having?: Record<string, HavingCondition>
+}
+
+/** The `Condition` operators that compare an aggregate. */
+export type HavingCondition = Value | Pick<Exclude<Condition, Value>, 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'isNull'>
+
+const HAVING_OPERATORS = new Set(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'isNull'])
+
+/** Refuses a `having` every Concrete Strategy would refuse; returns its conditions in the object form. */
+export function havingConditions(query: Aggregation): [name: string, condition: Exclude<HavingCondition, Value>][] {
+  return Object.entries(query.having ?? {}).map(([name, condition]) => {
+    if (!Object.hasOwn(query.aggregate, name)) throw new Error(`having names no aggregate ${name}`)
+    if (condition === null || typeof condition !== 'object') return [name, { eq: condition }]
+    for (const operator of Object.keys(condition)) {
+      if (!HAVING_OPERATORS.has(operator)) throw new Error(`having cannot use ${operator}`)
+    }
+    return [name, condition]
+  })
 }
 
 /** Refuses a bucket every Concrete Strategy would refuse. */

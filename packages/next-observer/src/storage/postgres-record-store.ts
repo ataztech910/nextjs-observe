@@ -6,6 +6,7 @@ import {
   decodeRow,
   decodeValue,
   encode,
+  filterSql,
   knownField,
   orderSql,
   pageSql,
@@ -15,7 +16,7 @@ import {
   tableSql,
   whereSql,
 } from './postgres-sql.js'
-import { checkBucket, type AggregateOp, type Aggregation, type Collection, type CollectionSchema, type Query, type RecordStore, type Value, type Where } from './record-store.js'
+import { checkBucket, havingConditions, type AggregateOp, type Aggregation, type Collection, type CollectionSchema, type Query, type RecordStore, type Value, type Where } from './record-store.js'
 
 // The PostgreSQL Concrete Strategy of `RecordStore` (docs/STORAGE_ARCHITECTURE.md); its SQL comes from
 // `postgres-sql.ts`. Advisory lock keys: (1280195315, 4) creating collections, (1280195315, 5) every transaction.
@@ -98,7 +99,7 @@ class PostgresCollection<T extends object> implements Collection<T> {
 
   async find(query: Query = {}): Promise<T[]> {
     const params: unknown[] = []
-    const where = whereSql(this.schema, query.where, params)
+    const where = whereSql(this.schema, query.where, params, query.or)
     const order = orderSql(query, (field) => queriedColumn(this.schema, field))
     const { rows } = await this.run(`SELECT ${this.columns} FROM ${this.table}${where}${order}${pageSql(query, params)}`, params)
     return rows.map((row) => decodeRow(this.schema, row) as T)
@@ -121,17 +122,18 @@ class PostgresCollection<T extends object> implements Collection<T> {
     const selects = [
       ...groupBy.map((field) => queriedColumn(this.schema, field)),
       ...(window ? [`LEAST(${window.last}, FLOOR((${column} - ${window.from}) / ${window.size})::integer) AS ${quoted('bucket')}`] : []),
-      ...operations.map(([name, op]) => `${this.operation(op)} AS ${quoted(name)}`),
+      ...operations.map(([name, op]) => `${this.operation(op, params)} AS ${quoted(name)}`),
     ]
     const names = new Set([...groupBy, ...(bucket ? ['bucket'] : []), ...operations.map(([name]) => name)])
-    let where = whereSql(this.schema, query.where, params)
+    let where = whereSql(this.schema, query.where, params, query.or)
     if (window) where += `${where ? ' AND' : ' WHERE'} ${column} >= ${window.from} AND ${column} <= ${window.end}`
     const group = groups.length ? ` GROUP BY ${groups.join(', ')}` : ''
+    const having = this.havingSql(query, params)
     const order = orderSql(query, (name) => {
       if (!names.has(name)) throw new Error(`cannot order by ${name}`)
       return quoted(name)
     })
-    const sql = `SELECT ${selects.join(', ')} FROM ${this.table}${where}${group}${order}${pageSql(query, params)}`
+    const sql = `SELECT ${selects.join(', ')} FROM ${this.table}${where}${group}${having}${order}${pageSql(query, params)}`
     const { rows } = await this.run(sql, params)
     return rows.map((row) => {
       const out: Record<string, Value> = {}
@@ -189,11 +191,30 @@ class PostgresCollection<T extends object> implements Collection<T> {
     return this.changed(`DELETE FROM ${this.table}${whereSql(this.schema, where, params)}`, params)
   }
 
-  private operation(op: AggregateOp): string {
-    if ('count' in op) return 'COUNT(*)'
+  private operation(op: AggregateOp, params: unknown[]): string {
+    if ('count' in op) {
+      const filter = filterSql(this.schema, op, params)
+      return filter ? `COUNT(*) FILTER (WHERE ${filter})` : 'COUNT(*)'
+    }
     if ('countDistinct' in op) return `COUNT(DISTINCT ${queriedColumn(this.schema, op.countDistinct)})`
     const [fn, field] = 'sum' in op ? ['SUM', op.sum] : 'min' in op ? ['MIN', op.min] : ['MAX', op.max]
     return `${fn}(${queriedColumn(this.schema, field)})`
+  }
+
+  /** Each comparison repeats its aggregate's expression; a value is cast to its own type, as the aggregate's may differ. */
+  private havingSql(query: Aggregation, params: unknown[]): string {
+    const parts: string[] = []
+    for (const [name, c] of havingConditions(query)) {
+      const expression = () => this.operation(query.aggregate[name], params)
+      const value = (v: Value) => `${bound(params, v)}::${typeof v === 'number' ? 'double precision' : typeof v === 'boolean' ? 'boolean' : 'text'}`
+      if (c.eq !== undefined) parts.push(c.eq === null ? `${expression()} IS NULL` : `${expression()} = ${value(c.eq)}`)
+      if (c.ne !== undefined) parts.push(c.ne === null ? `${expression()} IS NOT NULL` : `${expression()} IS DISTINCT FROM ${value(c.ne)}`)
+      for (const [operator, v] of [['>', c.gt], ['>=', c.gte], ['<', c.lt], ['<=', c.lte]] as const) {
+        if (v !== undefined) parts.push(`${expression()} ${operator} ${value(v)}`)
+      }
+      if (c.isNull !== undefined) parts.push(`${expression()} IS ${c.isNull ? '' : 'NOT '}NULL`)
+    }
+    return parts.length ? ` HAVING ${parts.join(' AND ')}` : ''
   }
 
   private insertSql(): string {
