@@ -107,6 +107,15 @@ export class SemanticFeedbackStore {
   async task(id: string) { return (await stored((await this.open()).tasks, id)).task }
   async tasks(offset: number) { return (await (await this.open()).tasks.find(newestFirst(offset))).map((record) => record.task) }
 
+  /** How many feedback items each of the sessions has; a session without any is left out. */
+  async counts(sessions: { app: string; session: string }[]): Promise<{ app: string; session: string; count: number }[]> {
+    if (!sessions.length) return []
+    const rows = await (await this.open()).feedback.aggregate({
+      or: sessions.map(({ app, session }) => ({ app, session })), groupBy: ['app', 'session'], aggregate: { count: { count: true } },
+    })
+    return rows.map((row) => ({ app: row.app as string, session: row.session as string, count: Number(row.count) }))
+  }
+
   async create(input: unknown): Promise<Feedback> {
     const { clarify, ...fields } = validate(creation, input)
     const capture = await this.readCheckpoint(fields.app, fields.sessionId, fields.checkpointId)
