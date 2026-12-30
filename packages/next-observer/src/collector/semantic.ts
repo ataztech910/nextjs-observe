@@ -1,4 +1,3 @@
-import { DatabaseSync } from 'node:sqlite'
 import { checkpoint, type SemanticCheckpoint, type SemanticSession, type SemanticSummary, type SemanticSessionSummary, type SemanticActivity, type SemanticTurn } from './semantic-types.js'
 import { SemanticTaskJobs } from './semantic-task-jobs.js'
 import { SemanticFeedbackStore } from './semantic-feedback.js'
@@ -63,26 +62,29 @@ const CHECKPOINTS: CollectionSchema = {
   indexes: [['timestamp'], ['app', 'sessionStart']],
 }
 
+/**
+ * Semantic sessions and what is made of them, all on one `RecordStore`: the one the Client chose, or, given a path, an
+ * SQLite file of their own (`--semantic-db`).
+ */
 export class SemanticStore {
-  private readonly db: DatabaseSync
   private readonly records: RecordStore
+  /** The store opened for a path: this one closes it. A store the Client gave stays with the Client. */
+  private readonly own?: RecordStore
   private opened?: Promise<Collection<CheckpointRecord>>
   readonly product: SemanticFeedbackStore
   readonly jobs: SemanticTaskJobs
   /** Goals over the recorded sessions (product analytics). */
   readonly goals: SemanticGoals
 
-  constructor(path: string) {
-    this.db = new DatabaseSync(path)
-    this.db.exec('PRAGMA busy_timeout = 2000')
-    const records = SqliteRecordStore.over(this.db)
+  constructor(store: string | RecordStore) {
+    const records = typeof store === 'string' ? (this.own = SqliteRecordStore.open(store)) : store
     this.records = records
     this.jobs = new SemanticTaskJobs(records)
     this.goals = new SemanticGoals(records, () => this.checkpoints())
     this.product = new SemanticFeedbackStore(records, (app, session, id) => this.read(app, session, id))
   }
 
-  close() { this.db.close() }
+  async close(): Promise<void> { await this.own?.close() }
 
   /** A checkpoint validated as `append` would, without storing it. */
   parse(raw: string): SemanticCheckpoint {

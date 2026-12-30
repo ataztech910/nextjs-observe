@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
@@ -205,6 +205,18 @@ describe('standalone owner setup', () => {
       expect(await run(['owner', 'reset-password'], reset.deps)).toBe(1)
       expect(reset.logs.join('')).toContain(message)
     }
+  })
+
+  it('keeps semantic data in the records database on PostgreSQL: a semantic file or no records database stops the start', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'nxo-semantic-records-'))
+    const env = { OBSERVE_STORAGE: 'postgres', OBSERVE_DATABASE_URL: 'postgres://db.example.test/observer' }
+    const given = harness(env)
+    expect(await run(['collector', '--port', '0', '--auth-db', join(home, 'owner.sqlite'), '--semantic-db', join(home, 'semantic.sqlite')], given.deps)).toBe(1)
+    expect(given.logs.join('')).toContain('--semantic-db names an SQLite file, but the records database is PostgreSQL')
+    const unsigned = harness({ ...env, OBSERVE_DATA_DIR: home })
+    expect(await run(['start', '--port', '0', '--demo'], unsigned.deps)).toBe(1)
+    expect(unsigned.logs.join('')).toContain('Semantic data on PostgreSQL needs owner authentication')
+    expect(existsSync(join(home, 'semantic.sqlite'))).toBe(false)
   })
 
   it('migrates traces only to an external telemetry database chosen by the Client', async () => {
