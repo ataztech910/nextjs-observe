@@ -209,7 +209,8 @@ function validNewPassword(value: unknown): string {
 }
 
 export class OwnerAuthStore {
-  private readonly db: DatabaseSync
+  /** The SQLite file, when the owner's data is kept there. */
+  private readonly db?: DatabaseSync
   private readonly data: AuthStore
   private bootstrap?: string
   private working = false
@@ -240,6 +241,11 @@ export class OwnerAuthStore {
   }
 
   constructor(path: string, private readonly now: () => number = Date.now, data?: AuthStore) {
+    // The owner's data lives in PostgreSQL: no SQLite file at `path`.
+    if (data) {
+      this.data = data
+      return
+    }
     if (path !== ':memory:') {
       try { closeSync(openSync(path, 'wx', 0o600)) } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
@@ -252,11 +258,8 @@ export class OwnerAuthStore {
         PRAGMA busy_timeout = 2000;
       `)
       const sqlite = SqliteOwnerData.prepare(this.db)
-      if (data) this.data = data
-      else {
-        this.data = sqlite
-        if (!sqlite.ownerRow()) this.bootstrap = randomBytes(32).toString('base64url')
-      }
+      this.data = sqlite
+      if (!sqlite.ownerRow()) this.bootstrap = randomBytes(32).toString('base64url')
     } catch (error) {
       this.db.close()
       throw error
@@ -272,7 +275,7 @@ export class OwnerAuthStore {
   get setupCode(): string | undefined { return this.bootstrap }
 
   close(): Promise<void> {
-    this.db.close()
+    this.db?.close()
     return this.data.close()
   }
 

@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Pool } from 'pg'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 
@@ -100,5 +103,18 @@ describe.skipIf(!url)('owner store in PostgreSQL', () => {
     }
     now += 60_000
     expect((await b.status(await a.signIn(credentials.email, credentials.password))).email).toBe(credentials.email)
+  })
+
+  it('creates no SQLite file at the auth path', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'observe-owner-pg-'))
+    try {
+      const path = join(directory, 'traces.sqlite.auth.sqlite')
+      const store = await OwnerAuthStore.open(path, { postgresUrl: await freshDatabase(), now: () => now })
+      await store.setup(store.setupCode, credentials.email, credentials.password)
+      await store.close()
+      expect(readdirSync(directory)).toEqual([])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 })
