@@ -84,6 +84,11 @@ const OVERVIEW_DEFAULT_WINDOW_MS = 15 * 60_000
 const OVERVIEW_BUCKETS = 30
 
 export interface CollectorOptions {
+  /**
+   * Default true. False (serverless): no server, no port, no timers, no n8n sync and no MQTT; requests come through
+   * `Collector.handle`.
+   */
+  listen?: boolean
   /** Default 4318 (standard OTLP/HTTP port). 0 = random free port. */
   port?: number
   host?: string
@@ -149,10 +154,13 @@ const MAX_QUESTION = 2000
 const DEFAULT_UI_DIR = fileURLToPath(new URL('../ui/', import.meta.url))
 
 export interface Collector {
+  /** `''` and `0` with `listen: false`. */
   url: string
   port: number
   storage: StorageAdapter
   metricStorage?: MetricStorageAdapter
+  /** Answers one request: the routing and the error answers of the server. */
+  handle(req: IncomingMessage, res: ServerResponse): void
   close(): Promise<void>
 }
 
@@ -1185,7 +1193,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     throw new HttpError(404, 'not found')
   }
 
-  const server: Server = createServer((req, res) => {
+  const handle = (req: IncomingMessage, res: ServerResponse) => {
     route(req, res).catch((error: unknown) => {
       if (res.headersSent) return
       const known = error instanceof HttpError || error instanceof CaptureError || error instanceof BoardError || error instanceof SettingsError || error instanceof AlertError
@@ -1203,13 +1211,25 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
       const sendError = (req.url ?? '').startsWith('/api/semantic/') ? sendSemantic : send
       sendError(res, status, { error: message })
     })
-  })
+  }
+  let port = 0
+  if (options.listen === false) {
+    return {
+      url: '', port, storage, metricStorage, handle,
+      close: async () => {
+        for (const res of subscribers) res.end()
+        subscribers.clear()
+        await alerts?.close()
+      },
+    }
+  }
+  const server: Server = createServer(handle)
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
     server.listen(options.port ?? 4318, options.host ?? '127.0.0.1', resolve)
   })
-  const { port } = server.address() as AddressInfo
+  port = (server.address() as AddressInfo).port
   const stopN8n = n8n?.startSync(alerts ? failure => alerts.flowFailure(failure, alertOrigin()) : undefined)
   const stopMqtt = mqtt?.startSync()
   const heartbeatTimer = alerts && mqtt ? setInterval(() => {
@@ -1255,6 +1275,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     port,
     storage,
     metricStorage,
+    handle,
     close: () =>
       new Promise<void>((resolve, reject) => {
         clearInterval(detectorTimer)
