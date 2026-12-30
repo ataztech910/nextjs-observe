@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 
-import { checkBucket, type AggregateOp, type Aggregation, type Collection, type CollectionSchema, type Query, type RecordStore, type Value, type Where } from './record-store.js'
-import { decodeRow, decodeValue, encode, knownField, orderSql, pageSql, queriedColumn, quoted, tableSql, whereSql } from './sqlite-sql.js'
+import { checkBucket, havingConditions, type AggregateOp, type Aggregation, type Collection, type CollectionSchema, type Query, type RecordStore, type Value, type Where } from './record-store.js'
+import { decodeRow, decodeValue, encode, filterSql, knownField, orderSql, pageSql, queriedColumn, quoted, tableSql, whereSql } from './sqlite-sql.js'
 
 // The SQLite Concrete Strategy of `RecordStore` (docs/STORAGE_ARCHITECTURE.md); its SQL comes from `sqlite-sql.ts`.
 
@@ -111,7 +111,7 @@ class SqliteCollection<T extends object> implements Collection<T> {
   find(query: Query = {}): Promise<T[]> {
     return this.run(() => {
       const params: SQLInputValue[] = []
-      const where = whereSql(this.schema, query.where, params)
+      const where = whereSql(this.schema, query.where, params, query.or)
       const order = orderSql(query, (field) => queriedColumn(this.schema, field))
       return this.db
         .prepare(`SELECT ${this.columns} FROM ${this.table}${where}${order}${pageSql(query, params)}`)
@@ -129,24 +129,26 @@ class SqliteCollection<T extends object> implements Collection<T> {
       const operations = Object.entries(query.aggregate)
       const params: SQLInputValue[] = []
       const column = bucket && quoted(bucket.field)
+      // Parameters go in the order of the SQL text: the bucket's before the aggregates'.
+      if (bucket) params.push(bucket.count - 1, bucket.fromMs, bucket.sizeMs)
       const selects = [
         ...groupBy.map((field) => queriedColumn(this.schema, field)),
         ...(bucket ? [`min(?, CAST((${column} - ?) / ? AS INTEGER)) AS ${quoted('bucket')}`] : []),
-        ...operations.map(([name, op]) => `${this.operation(op)} AS ${quoted(name)}`),
+        ...operations.map(([name, op]) => `${this.operation(op, params)} AS ${quoted(name)}`),
       ]
-      if (bucket) params.push(bucket.count - 1, bucket.fromMs, bucket.sizeMs)
       const names = new Set([...groupBy, ...(bucket ? ['bucket'] : []), ...operations.map(([name]) => name)])
-      let where = whereSql(this.schema, query.where, params)
+      let where = whereSql(this.schema, query.where, params, query.or)
       if (bucket) {
         where += `${where ? ' AND' : ' WHERE'} ${column} >= ? AND ${column} <= ?`
         params.push(bucket.fromMs, bucket.fromMs + bucket.count * bucket.sizeMs)
       }
       const group = groups.length ? ` GROUP BY ${groups.join(', ')}` : ''
+      const having = this.havingSql(query, params)
       const order = orderSql(query, (name) => {
         if (!names.has(name)) throw new Error(`cannot order by ${name}`)
         return quoted(name)
       })
-      const sql = `SELECT ${selects.join(', ')} FROM ${this.table}${where}${group}${order}${pageSql(query, params)}`
+      const sql = `SELECT ${selects.join(', ')} FROM ${this.table}${where}${group}${having}${order}${pageSql(query, params)}`
       return this.db.prepare(sql).all(...params).map((row) => {
         const out: Record<string, Value> = {}
         for (const field of groupBy) out[field] = decodeValue(this.schema, field, row[field]) as Value
@@ -215,11 +217,36 @@ class SqliteCollection<T extends object> implements Collection<T> {
     })
   }
 
-  private operation(op: AggregateOp): string {
-    if ('count' in op) return 'COUNT(*)'
+  private operation(op: AggregateOp, params: SQLInputValue[]): string {
+    if ('count' in op) {
+      const filter = filterSql(this.schema, op, params)
+      return filter ? `COUNT(*) FILTER (WHERE ${filter})` : 'COUNT(*)'
+    }
     if ('countDistinct' in op) return `COUNT(DISTINCT ${queriedColumn(this.schema, op.countDistinct)})`
     const [fn, field] = 'sum' in op ? ['SUM', op.sum] : 'min' in op ? ['MIN', op.min] : ['MAX', op.max]
     return `${fn}(${queriedColumn(this.schema, field)})`
+  }
+
+  /** Each comparison repeats its aggregate's expression, with its parameters. */
+  private havingSql(query: Aggregation, params: SQLInputValue[]): string {
+    const parts: string[] = []
+    for (const [name, c] of havingConditions(query)) {
+      const expression = () => this.operation(query.aggregate[name], params)
+      const compare = (operator: string, value: Value | undefined) => {
+        if (value === undefined) return
+        const sql = expression()
+        params.push(typeof value === 'boolean' ? Number(value) : value)
+        parts.push(`${sql} ${operator} ?`)
+      }
+      compare('IS', c.eq)
+      compare('IS NOT', c.ne)
+      compare('>', c.gt)
+      compare('>=', c.gte)
+      compare('<', c.lt)
+      compare('<=', c.lte)
+      if (c.isNull !== undefined) parts.push(`${expression()} IS ${c.isNull ? '' : 'NOT '}NULL`)
+    }
+    return parts.length ? ` HAVING ${parts.join(' AND ')}` : ''
   }
 
   private insertSql(): string {

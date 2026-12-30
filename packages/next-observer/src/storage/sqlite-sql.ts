@@ -1,6 +1,6 @@
 import type { SQLInputValue } from 'node:sqlite'
 
-import type { CollectionSchema, Condition, FieldType, Query, Where } from './record-store.js'
+import type { CollectionSchema, Condition, FieldType, Filter, Query, Where } from './record-store.js'
 
 // The SQL of the SQLite Concrete Strategy of `RecordStore` (docs/STORAGE_ARCHITECTURE.md), as pure functions. Names
 // are checked and quoted; values are always bound parameters, pushed to `params` in the order of the SQL text.
@@ -44,9 +44,19 @@ export function queriedColumn(schema: CollectionSchema, field: string): string {
   return quoted(field)
 }
 
-export function whereSql(schema: CollectionSchema, where: Where = {}, params: SQLInputValue[]): string {
+export function whereSql(schema: CollectionSchema, where: Where = {}, params: SQLInputValue[], or?: Where[]): string {
+  const condition = filterSql(schema, { where, or }, params)
+  return condition ? ` WHERE ${condition}` : ''
+}
+
+/** The condition of a `Filter`; '' when it has none. */
+export function filterSql(schema: CollectionSchema, { where = {}, or }: Filter, params: SQLInputValue[]): string {
   const parts = Object.entries(where).map(([field, condition]) => conditionSql(schema, field, condition, params))
-  return parts.length ? ` WHERE ${parts.join(' AND ')}` : ''
+  if (or) {
+    const any = or.map((item) => `(${filterSql(schema, { where: item }, params) || '1'})`)
+    parts.push(any.length ? `(${any.join(' OR ')})` : '0')
+  }
+  return parts.join(' AND ')
 }
 
 function conditionSql(schema: CollectionSchema, field: string, condition: Condition, params: SQLInputValue[]): string {

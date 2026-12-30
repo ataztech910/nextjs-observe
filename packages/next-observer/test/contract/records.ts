@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import type { Collection, CollectionSchema, RecordStore, Where } from '../../src/storage/record-store.js'
+import type { Aggregation, Collection, CollectionSchema, RecordStore, Where } from '../../src/storage/record-store.js'
 
 // The contract every `RecordStore` Concrete Strategy must pass. `open` returns a store over an empty database.
 
@@ -152,6 +152,74 @@ export function recordStoreContract(name: string, open: () => Promise<RecordStor
       await bad({ ...window, field: 'n', count: 1.5 })
       const own = await store.collection<{ id: string; bucket: number | null }>('bucketed', { key: ['id'], fields: { id: 'text', bucket: 'integer' } })
       await expect(own.aggregate({ bucket: { ...window, field: 'bucket' }, aggregate: { rows: { count: true } } })).rejects.toThrow('field named bucket')
+    })
+
+    it('finds and aggregates records that match where and one of or; an empty or matches nothing', async () => {
+      await seed()
+      const found = async (query: { where?: Where; or: Where[] }) => (await c.find({ ...query, orderBy: [['id', 'asc']] })).map((row) => row.id)
+      expect(await found({ or: [{ name: { contains: 'beta' } }, { n: 3 }] })).toEqual(['b', 'c'])
+      expect(await found({ where: { active: true }, or: [{ name: { contains: 'alpha' } }, { n: 3 }] })).toEqual(['a', 'c'])
+      expect(await found({ or: [{ n: { gte: 2 }, active: true }, { id: 'a' }] })).toEqual(['a', 'c'])
+      expect(await found({ or: [{}] })).toEqual(['a', 'b', 'c', 'd'])
+      expect(await found({ or: [] })).toEqual([])
+      expect(await c.aggregate({ or: [{ active: false }, { active: null }], aggregate: { rows: { count: true } } })).toEqual([{ rows: 2 }])
+    })
+
+    it('counts only the records of a group that match the count filter', async () => {
+      await seed()
+      expect(
+        await c.aggregate({
+          groupBy: ['active'],
+          aggregate: { rows: { count: true }, alpha: { count: true, where: { name: { contains: 'alpha' } } }, either: { count: true, or: [{ n: 1 }, { n: 3 }] } },
+          orderBy: [['active', 'asc']],
+        }),
+      ).toEqual([
+        { active: null, rows: 1, alpha: 1, either: 0 },
+        { active: false, rows: 1, alpha: 0, either: 0 },
+        { active: true, rows: 2, alpha: 1, either: 2 },
+      ])
+      expect(await c.aggregate({ where: { id: 'none' }, aggregate: { matched: { count: true, where: { n: 1 } } } })).toEqual([{ matched: 0 }])
+      expect(await c.aggregate({ aggregate: { matched: { count: true, or: [] } } })).toEqual([{ matched: 0 }])
+    })
+
+    it('keeps the result rows whose aggregates match having, before the order and the page', async () => {
+      await seed()
+      const byActive: Aggregation = { groupBy: ['active'], aggregate: { rows: { count: true }, high: { max: 'n' } } }
+      expect(await c.aggregate({ ...byActive, having: { rows: { gte: 1 }, high: { gt: 1 } }, orderBy: [['high', 'desc']] })).toEqual([
+        { active: true, rows: 2, high: 3 },
+        { active: false, rows: 1, high: 2 },
+      ])
+      expect(await c.aggregate({ ...byActive, having: { rows: 2 } })).toEqual([{ active: true, rows: 2, high: 3 }])
+      expect(await c.aggregate({ ...byActive, having: { high: { isNull: true } } })).toEqual([{ active: null, rows: 1, high: null }])
+      expect(await c.aggregate({ ...byActive, having: { high: { ne: 3 } }, orderBy: [['active', 'asc']] })).toEqual([
+        { active: null, rows: 1, high: null },
+        { active: false, rows: 1, high: 2 },
+      ])
+      expect(await c.aggregate({ ...byActive, having: { high: { lte: 3 } }, orderBy: [['high', 'desc']], limit: 1, offset: 1 })).toEqual([
+        { active: false, rows: 1, high: 2 },
+      ])
+      const alpha = { alpha: { count: true, where: { name: { contains: 'alpha' } } } } as const
+      expect(await c.aggregate({ groupBy: ['active'], aggregate: alpha, having: { alpha: { gt: 0 } }, orderBy: [['active', 'asc']] })).toEqual([
+        { active: null, alpha: 1 },
+        { active: true, alpha: 1 },
+      ])
+      expect(await c.aggregate({ aggregate: { rows: { count: true } }, having: { rows: { gt: 10 } } })).toEqual([])
+      // With a bucket and a filtered count, so the parameters of all three are in the right order.
+      expect(
+        await c.aggregate({
+          bucket: { field: 'n', fromMs: 1, sizeMs: 1, count: 2 },
+          aggregate: { rows: { count: true }, on: { count: true, where: { active: true } } },
+          having: { on: { gte: 1 }, rows: { gt: 1 } },
+        }),
+      ).toEqual([{ bucket: 1, rows: 2, on: 1 }])
+    })
+
+    it('refuses a having on an unknown name or with another operator, and json fields in or and count filters', async () => {
+      const rowsOf = { rows: { count: true } } as const
+      await expect(c.aggregate({ aggregate: rowsOf, having: { nope: 1 } })).rejects.toThrow()
+      await expect(c.aggregate({ aggregate: rowsOf, having: { rows: { in: [1] } } as never })).rejects.toThrow()
+      await expect(c.find({ or: [{ data: null }] })).rejects.toThrow()
+      await expect(c.aggregate({ aggregate: { rows: { count: true, where: { data: null } } } })).rejects.toThrow()
     })
 
     it('puts by key and inserts only without a key or unique conflict', async () => {

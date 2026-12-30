@@ -1,10 +1,12 @@
 import {
   checkBucket,
+  havingConditions,
   type AggregateOp,
   type Aggregation,
   type Collection,
   type CollectionSchema,
   type Condition,
+  type Filter,
   type Query,
   type RecordStore,
   type Value,
@@ -96,7 +98,7 @@ class MemoryCollection<T extends object> implements Collection<T> {
   find(query: Query = {}): Promise<T[]> {
     return this.run(() => {
       query.orderBy?.forEach(([field]) => this.queried(field))
-      return page(this.select(query.where), query).map((row) => structuredClone(row) as T)
+      return page(this.select(query.where, query.or), query).map((row) => structuredClone(row) as T)
     })
   }
 
@@ -106,10 +108,11 @@ class MemoryCollection<T extends object> implements Collection<T> {
       if (bucket) checkBucket(this.schema, bucket)
       const groupBy = query.groupBy ?? []
       groupBy.forEach((field) => this.queried(field))
+      const having = havingConditions(query)
       const end = bucket && bucket.fromMs + bucket.count * bucket.sizeMs
       const bucketOf = (row: Row) => bucket && Math.min(bucket.count - 1, Math.floor(((row[bucket.field] as number) - bucket.fromMs) / bucket.sizeMs))
       const groups = new Map<string, Row[]>()
-      for (const row of this.select(query.where)) {
+      for (const row of this.select(query.where, query.or)) {
         if (bucket) {
           const value = row[bucket.field] as number | null
           if (value === null || value < bucket.fromMs || value > end!) continue
@@ -125,7 +128,8 @@ class MemoryCollection<T extends object> implements Collection<T> {
         for (const [name, op] of Object.entries(query.aggregate)) out[name] = this.compute(op, group)
         return out
       })
-      return page(result, query) as Record<string, Value>[]
+      const kept = result.filter((row) => having.every(([name, condition]) => matches(row[name] as Value, condition)))
+      return page(kept, query) as Record<string, Value>[]
     })
   }
 
@@ -197,12 +201,18 @@ class MemoryCollection<T extends object> implements Collection<T> {
     return type
   }
 
-  private select(where: Where = {}): Row[] {
+  private select(where: Where = {}, or?: Where[]): Row[] {
+    return [...this.table().values()].filter(this.test({ where, or }))
+  }
+
+  /** Whether a row matches a `Filter`; checks its fields first. */
+  private test({ where = {}, or }: Filter): (row: Row) => boolean {
     const conditions = Object.entries(where)
     conditions.forEach(([field]) => this.queried(field))
-    return [...this.table().values()].filter((row) =>
-      conditions.every(([field, condition]) => matches(row[field] as Value, condition)),
-    )
+    const any = or?.map((item) => this.test({ where: item }))
+    return (row) =>
+      conditions.every(([field, condition]) => matches(row[field] as Value, condition)) &&
+      (any === undefined || any.some((test) => test(row)))
   }
 
   private normalize(record: Row): Row {
@@ -228,7 +238,7 @@ class MemoryCollection<T extends object> implements Collection<T> {
   }
 
   private compute(op: AggregateOp, group: Row[]): Value {
-    if ('count' in op) return group.length
+    if ('count' in op) return group.filter(this.test(op)).length
     const field = 'sum' in op ? op.sum : 'min' in op ? op.min : 'max' in op ? op.max : op.countDistinct
     this.queried(field)
     const values = group.map((row) => row[field] as Value).filter((value) => value !== null)

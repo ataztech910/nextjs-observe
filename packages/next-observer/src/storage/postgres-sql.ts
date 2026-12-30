@@ -1,4 +1,4 @@
-import type { CollectionSchema, Condition, FieldType, Query, Value, Where } from './record-store.js'
+import type { CollectionSchema, Condition, FieldType, Filter, Query, Value, Where } from './record-store.js'
 
 // The SQL of the PostgreSQL Concrete Strategy of `RecordStore` (docs/STORAGE_ARCHITECTURE.md), as pure functions.
 // Tables live in the schema `observer_records`. Names are checked and quoted; values are always bound parameters,
@@ -58,9 +58,19 @@ export function bound(params: unknown[], value: unknown): string {
   return `$${params.length}`
 }
 
-export function whereSql(schema: CollectionSchema, where: Where = {}, params: unknown[]): string {
+export function whereSql(schema: CollectionSchema, where: Where = {}, params: unknown[], or?: Where[]): string {
+  const condition = filterSql(schema, { where, or }, params)
+  return condition ? ` WHERE ${condition}` : ''
+}
+
+/** The condition of a `Filter`; '' when it has none. */
+export function filterSql(schema: CollectionSchema, { where = {}, or }: Filter, params: unknown[]): string {
   const parts = Object.entries(where).map(([field, condition]) => conditionSql(schema, field, condition, params))
-  return parts.length ? ` WHERE ${parts.join(' AND ')}` : ''
+  if (or) {
+    const any = or.map((item) => `(${filterSql(schema, { where: item }, params) || 'true'})`)
+    parts.push(any.length ? `(${any.join(' OR ')})` : 'false')
+  }
+  return parts.join(' AND ')
 }
 
 function conditionSql(schema: CollectionSchema, field: string, condition: Condition, params: unknown[]): string {
