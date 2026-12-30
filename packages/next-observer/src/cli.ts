@@ -271,6 +271,7 @@ async function loadChecks(root: string, env: Env, nextArgs: string[], watch: Che
   } catch (error) {
     throw new CliError(`${file}: ${(error as Error).message}`)
   }
+  await management.load()
   const checks = management.checks(project)
   // Playwright checks test the app too: they get its address as PLAYWRIGHT_BASE_URL.
   const own = checks.some((c) => c.url.startsWith('/') || c.playwright)
@@ -516,7 +517,8 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
   // The detector switched off means "no investigations on their own" — for failing checks too. One watch for the whole
   // run: a reload of observe.checks.* keeps its cooldowns.
   const watch = detector ? new CheckWatch() : undefined
-  const management = new CheckManagement(args.traceDb ? `${args.traceDb}.checks.json` : join(args.root, '.next-observer-checks.json'), args.root,
+  // The tests' settings go where the boards go: the chosen database, else the trace file, else memory.
+  const management = await CheckManagement.open(boardStore, args.root,
     Boolean((args.uiPassword || ownerAuth) && (deps.env.OBSERVE_PLAYWRIGHT_UPLOADS === 'on' || deps.env.OBSERVE_PLAYWRIGHT_RUNNER_SOCKET?.trim())))
   let current = await loadChecks(args.root, deps.env, args.nextArgs, watch, management)
   let previous: CheckRunner | undefined
@@ -557,8 +559,8 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
       ...((ownerAuth || args.uiPassword || ['127.0.0.1', '::1', 'localhost'].includes(args.host)) ? {
         playwrightSpecs: () => management.playwrightSpecs(),
         playwrightUploads: management.uploadsEnabled,
-        manage: (action: unknown) => {
-          management.change(action, current.project, current.runner)
+        manage: async (action: unknown) => {
+          await management.change(action, current.project, current.runner)
           watch?.discardInactive((name) => current.runner.isActive(name))
         },
       } : {}),
