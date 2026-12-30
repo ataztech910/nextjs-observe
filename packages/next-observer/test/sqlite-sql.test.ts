@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { CollectionSchema } from '../src/storage/record-store.js'
 import {
+  contains,
   decodeRow,
   encode,
   orderSql,
@@ -57,8 +58,9 @@ describe('the SQL of the SQLite RecordStore', () => {
 
   it('finds text literally and case-insensitively, and refuses unknown or json fields', () => {
     const params: SQLInputValue[] = []
-    expect(whereSql(schema, { id: { contains: '5_%' } }, params)).toBe(' WHERE (instr(lower("id"), lower(?)) > 0)')
+    expect(whereSql(schema, { id: { contains: '5_%' } }, params)).toBe(' WHERE (record_contains("id", ?))')
     expect(params).toEqual(['5_%'])
+    expect([contains('Покажи БИТКОИН', 'биткоин'), contains('a5_%b', '5_%'), contains('a5xxb', '5_%'), contains(null, 'a'), contains(1, '1')]).toEqual([1, 1, 0, 0, 0])
     expect(whereSql(schema, { id: { in: [] } }, [])).toBe(' WHERE (0)')
     expect(whereSql(schema, {}, [])).toBe('')
     expect(() => whereSql(schema, { nope: 1 }, [])).toThrow()

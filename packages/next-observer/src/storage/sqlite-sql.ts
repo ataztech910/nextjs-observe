@@ -8,6 +8,15 @@ import type { CollectionSchema, Condition, FieldType, Filter, Query, Where } fro
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 const COLUMN: Record<FieldType, string> = { text: 'TEXT', integer: 'INTEGER', real: 'REAL', boolean: 'INTEGER', json: 'TEXT' }
 
+/**
+ * The SQL function of `contains`, on every connection of the store: SQLite's own `lower()` changes ASCII letters only.
+ * 1 when both are text and `value` includes `part`, ignoring case in every alphabet; a literal substring.
+ */
+export const CONTAINS = 'record_contains'
+export function contains(value: unknown, part: unknown): number {
+  return typeof value === 'string' && typeof part === 'string' && value.toLowerCase().includes(part.toLowerCase()) ? 1 : 0
+}
+
 export function quoted(name: string): string {
   if (!NAME.test(name)) throw new Error(`invalid name ${JSON.stringify(name)}`)
   return `"${name}"`
@@ -84,7 +93,7 @@ function conditionSql(schema: CollectionSchema, field: string, condition: Condit
     if (c.isNull !== undefined) parts.push(`${column} IS ${c.isNull ? '' : 'NOT '}NULL`)
     if (c.contains !== undefined) {
       params.push(c.contains)
-      parts.push(`instr(lower(${column}), lower(?)) > 0`)
+      parts.push(`${CONTAINS}(${column}, ?)`)
     }
   }
   return parts.length ? `(${parts.join(' AND ')})` : '1'

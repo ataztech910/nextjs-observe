@@ -74,6 +74,15 @@ export function recordStoreContract(name: string, open: () => Promise<RecordStor
       expect(await ids({ name: { contains: '_' } })).toEqual([])
     })
 
+    it('finds text of any alphabet in any case', async () => {
+      await c.put({ id: 'r', name: 'Покажи БИТКОИН', n: null, price: null, active: null, data: null, tag: null })
+      await c.put({ id: 's', name: 'ÉCOLE Ñandú', n: null, price: null, active: null, data: null, tag: null })
+      expect(await ids({ name: { contains: 'биткоин' } })).toEqual(['r'])
+      expect(await ids({ name: { contains: 'ПОКАЖИ' } })).toEqual(['r'])
+      expect(await ids({ name: { contains: 'école ñ' } })).toEqual(['s'])
+      expect(await ids({ name: { contains: 'ecole' } })).toEqual([])
+    })
+
     it('orders by several fields, nulls first ascending and last descending, then pages', async () => {
       await seed()
       const order = async (orderBy: [string, 'asc' | 'desc'][], limit?: number, offset?: number) =>
