@@ -138,7 +138,7 @@ export interface CollectorOptions {
   telemetry?: TelemetrySettings
   activateAi?: (env: Env) => Promise<() => void>
   /** Scheduled checks (observe.checks.ts) whose results /api/checks reports; absent → none configured. */
-  checks?: Pick<CheckRunner, 'list'> & Partial<Pick<CheckRunner, 'isCheckTrace' | 'checkOf' | 'runNow'>> & { /** Checks that keep failing, as anomalies; taken on the detector's timer. */ anomalies?: () => Anomaly[]; /** The thresholds behind `anomalies`, for the Checks page. */ rule?: CheckRule; manage?: (action: unknown) => void; playwrightSpecs?: () => string[]; playwrightUploads?: boolean }
+  checks?: Pick<CheckRunner, 'list'> & Partial<Pick<CheckRunner, 'isCheckTrace' | 'checkOf' | 'runNow'>> & { /** Checks that keep failing, as anomalies; taken on the detector's timer. */ anomalies?: () => Anomaly[]; /** The thresholds behind `anomalies`, for the Checks page. */ rule?: CheckRule; manage?: (action: unknown) => Promise<void>; playwrightSpecs?: () => string[]; playwrightUploads?: boolean }
 }
 
 const REPLAY_EVENTS = 200
@@ -501,7 +501,7 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     const maxBytes = options.checks.playwrightUploads ? 6 * 1024 * 1024 + 4096 : 64 * 1024
     const body = parseSemanticJson((await readBody(req, maxBytes)).toString('utf8'))
     try {
-      options.checks.manage(body)
+      await options.checks.manage(body)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code) throw new HttpError(500, 'could not save the test configuration')
       throw new HttpError(400, (error as Error).message)

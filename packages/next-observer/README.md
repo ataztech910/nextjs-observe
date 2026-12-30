@@ -113,7 +113,7 @@ On a later turn, ask to move blocks or close a gap to apply the layout change di
 
 **Synthetic tests** shows HTTP and Playwright runs. Pause or resume a test, remove it from the schedule, or edit its
 five-field cron expression in UTC. Leave cron empty to return to the test's interval. The CLI keeps these settings
-beside the trace database, or in `.next-observer-checks.json` in the application root without a trace database.
+where the boards are: in the chosen database, in the trace database, or in memory without one.
 Import a JSON test definition or an array of definitions. A new HTTP test uses GET or HEAD and a path on the
 monitored application. Select one or more local `.spec.ts` or `.test.ts` files to match them to deployed Playwright tests,
 or choose a deployed test from the list. JSON can also reference a spec already declared in `observe.checks`.

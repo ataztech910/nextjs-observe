@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto'
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { isDeepStrictEqual } from 'node:util'
 import { basename } from 'node:path'
 import { z } from 'zod'
+import type { CollectionSchema, RecordStore } from '../storage/record-store.js'
 import { deployedSpecs, matchDeployedSpec, MAX_SPEC_BYTES, PLAYWRIGHT_FILE } from './deployed-specs.js'
 import { parseCheckCron } from './schedule.js'
 import { validateCheck, type Check } from './spec.js'
@@ -14,6 +14,23 @@ const config = z.strictObject({
   name, spec: checkSpec.optional(), uploadedSource: uploadSource.optional(), paused: z.boolean().optional(), removed: z.boolean().optional(), cron: z.string().optional(),
 })
 type CheckConfig = z.infer<typeof config>
+/** One test's settings; `position` keeps the order the tests were added in. */
+type SettingRow = { [K in keyof CheckConfig]-?: CheckConfig[K] | null } & { position: number }
+const SETTINGS: CollectionSchema = {
+  key: ['name'],
+  fields: { name: 'text', spec: 'json', uploadedSource: 'text', paused: 'boolean', removed: 'boolean', cron: 'text', position: 'integer' },
+}
+
+async function readSettings(store: RecordStore) {
+  const settings = await store.collection<SettingRow>('check_settings', SETTINGS)
+  const rows = await settings.find({ orderBy: [['position', 'asc']] })
+  const entries = rows.map(({ position: _, ...row }) => {
+    const entry = config.parse(Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null)))
+    if (entry.cron) parseCheckCron(entry.cron)
+    return entry
+  })
+  return { settings, rows, entries }
+}
 
 const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('import'), checks: z.union([checkSpec, z.array(checkSpec).min(1).max(25)]) }),
@@ -41,18 +58,24 @@ function importedCheck(spec: Record<string, unknown>, projectChecks: Check[], de
 
 export class CheckManagement {
   private entries: CheckConfig[] = []
-  private readonly file: string
+  private readonly store: RecordStore
   private readonly root: string | undefined
 
-  constructor(file: string, root?: string, readonly uploadsEnabled = false) {
-    this.file = file
+  private constructor(store: RecordStore, root: string | undefined, readonly uploadsEnabled: boolean) {
+    this.store = store
     this.root = root
-    try {
-      this.entries = z.array(config).parse(JSON.parse(readFileSync(file, 'utf8')))
-      for (const entry of this.entries) if (entry.cron) parseCheckCron(entry.cron)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    }
+  }
+
+  /** The tests' settings kept in `store`, the database the Client chose. */
+  static async open(store: RecordStore, root?: string, uploadsEnabled = false): Promise<CheckManagement> {
+    const management = new CheckManagement(store, root, uploadsEnabled)
+    await management.load()
+    return management
+  }
+
+  /** Reads the settings again: another observer on the same database may have changed them. */
+  async load(): Promise<void> {
+    this.entries = (await readSettings(this.store)).entries
   }
 
   playwrightSpecs(): string[] {
@@ -86,12 +109,32 @@ export class CheckManagement {
     })
   }
 
-  change(raw: unknown, projectChecks: Check[], runner: CheckRunner): void {
+  /** Reads, checks and writes in one transaction: two observers on one database keep each other's changes. */
+  async change(raw: unknown, projectChecks: Check[], runner: CheckRunner): Promise<void> {
     const parsed = command.safeParse(raw)
     if (!parsed.success) throw new Error('Invalid test management request.')
-    const change = parsed.data
-    const entries = new Map(this.entries.map((entry) => [entry.name, entry]))
-    const current = this.checks(projectChecks)
+    const { next, configured } = await this.store.transaction(async (store) => {
+      const { settings, rows, entries } = await readSettings(store)
+      const result = this.next(parsed.data, entries, projectChecks, runner)
+      const kept = new Map(rows.map((row) => [row.name, row]))
+      let position = rows.reduce((last, row) => Math.max(last, row.position), 0)
+      for (const entry of result.next) {
+        const row = kept.get(entry.name)
+        kept.delete(entry.name)
+        const { position: at, ...stored } = row ?? { position: ++position }
+        const record = { name: entry.name, spec: entry.spec ?? null, uploadedSource: entry.uploadedSource ?? null, paused: entry.paused ?? null, removed: entry.removed ?? null, cron: entry.cron ?? null }
+        if (!row || !isDeepStrictEqual(stored, record)) await settings.put({ ...record, position: at })
+      }
+      for (const name of kept.keys()) await settings.delete({ name })
+      return result
+    })
+    this.entries = next
+    runner.replaceChecks(configured)
+  }
+
+  private next(change: z.infer<typeof command>, stored: CheckConfig[], projectChecks: Check[], runner: CheckRunner) {
+    const entries = new Map(stored.map((entry) => [entry.name, entry]))
+    const current = this.checks(projectChecks, stored)
     const known = new Set(current.map((test) => test.name))
     const imports = change.action === 'upload_playwright' || change.action === 'import' || change.action === 'import_playwright' || change.action === 'add_playwright'
     const deployed = imports ? new Set(this.playwrightSpecs()) : undefined
@@ -150,14 +193,6 @@ export class CheckManagement {
       throw new Error('Uploaded Playwright files can use up to 8 MB total.')
     }
     if (configured.length > 100 && imports) throw new Error('An observer can import up to 100 scheduled tests.')
-    const temp = `${this.file}.${randomUUID()}.tmp`
-    try {
-      writeFileSync(temp, JSON.stringify(next, null, 2), { flag: 'wx', mode: 0o600 })
-      renameSync(temp, this.file)
-    } finally {
-      rmSync(temp, { force: true })
-    }
-    this.entries = next
-    runner.replaceChecks(configured)
+    return { next, configured }
   }
 }

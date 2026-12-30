@@ -248,8 +248,9 @@ snapshot). The PostgreSQL tables `observer_auth.owner`, `observer_auth.sessions`
 | `semantic_tasks` | `collector/semantic-feedback.ts` | `RecordStore` | `id` | insert, update, find | — |
 | `semantic_goals` | `collector/semantic-goals.ts` | `RecordStore` | `id` | put, find by app | — |
 | `semantic_task_jobs` | `collector/semantic-task-jobs.ts` | `RecordStore` | `id`, unique `(task, action, target)` | queue once, claim, finish by token (10), expire leases | — |
+| `check_settings` | `checks/management.ts` | `RecordStore` | `name` | find in `position` order; read, check and write in one transaction; put, delete | — |
 
-27 tables: 4 `AuthStore`, 23 `RecordStore`.
+28 tables: 4 `AuthStore`, 24 `RecordStore`.
 
 ## Order of work
 
@@ -265,7 +266,7 @@ Each step is one PR with its own spec, unit tests and a mutation check.
    `OBSERVE_POSTGRES_URL` go.
 4. **Modules become Contexts, one PR each** (field + constructor + `setStrategy`): assistant keys; AI settings and usage; telemetry settings; n8n; MQTT;
    Telegram and alert rules; boards; semantic (3a–3g: the collections one by one, then the Client gives semantic the
-   chosen `RecordStore`).
+   chosen `RecordStore`); the Checks page's test settings (`check_settings`, until then a JSON file beside the traces).
 5. **Serverless runtime** for Vercel (a request handler without `listen`, the static UI, background work on ingest and
    a cron endpoint).
 6. **Acceptance:** an e2e that saves every kind of data through the API on two instances sharing one database,
