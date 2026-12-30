@@ -84,6 +84,9 @@ OBSERVE_TELEMETRY_STORAGE, OBSERVE_TELEMETRY_DATABASE_URL      (telemetry also a
 
 - The common `OBSERVE_STORAGE` accepts `sqlite` and `postgres` only. ClickHouse can be chosen only with
   `OBSERVE_TELEMETRY_STORAGE`.
+- The per-strategy settings exist only because of ClickHouse, which keeps telemetry only: telemetry may go to ClickHouse
+  while everything else stays in the one database. No area has a setting of its own: semantic data, for one, is
+  records and goes where the records go.
 - The page says the client "should be aware of the differences between strategies in order to make the right
   choice". So the Client checks the choice at startup: a database that has no Concrete Strategy for a strategy
   (ClickHouse for `AuthStore` or `RecordStore`), an unknown value, or `postgres` without a URL stops the start with a
@@ -261,7 +264,8 @@ Each step is one PR with its own spec, unit tests and a mutation check.
 3. **Client and configuration** (the variables above, the startup checks). `OBSERVE_OWNER_STORE` and
    `OBSERVE_POSTGRES_URL` go.
 4. **Modules become Contexts, one PR each** (field + constructor + `setStrategy`): assistant keys; AI settings and usage; telemetry settings; n8n; MQTT;
-   Telegram and alert rules; boards; semantic (two PRs).
+   Telegram and alert rules; boards; semantic (3a–3g: the collections one by one, then the Client gives semantic the
+   chosen `RecordStore`).
 5. **Serverless runtime** for Vercel (a request handler without `listen`, the static UI, background work on ingest and
    a cron endpoint).
 6. **Acceptance:** an e2e that saves every kind of data through the API on two instances sharing one database,

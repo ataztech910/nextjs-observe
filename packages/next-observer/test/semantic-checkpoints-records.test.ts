@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { SemanticStore } from '../src/collector/semantic.js'
 import { goalSignals, PROMPT_SENT } from '../src/collector/semantic-goal-signals.js'
 import type { SemanticCheckpoint } from '../src/collector/semantic-types.js'
+import { MemoryRecordStore } from './contract/memory-record-store.js'
 
 let store: SemanticStore | undefined
 let dir: string | undefined
@@ -212,6 +213,24 @@ describe('checkpoints in their collection', () => {
     expect(sessions.map(({ session, startMs, events }) => [session, startMs, events.map((event) => event.action ?? (event.pageView ? 'page' : '-'))])).toEqual([
       ['s1', 1001, ['page', '-', PROMPT_SENT]],
     ])
+  })
+
+  it('keeps everything in the RecordStore it is given, and leaves closing it to the giver', async () => {
+    const records = MemoryRecordStore.open()
+    const given = new SemanticStore(records)
+    await given.append(point(1))
+    await given.append(point(2, { reason: 'feedback', interaction: { id: 'm1', prompt: 'Show BITCOIN', status: 'completed' } }), browser(7))
+    await given.product.create({ app: 'shop', sessionId: 's1', checkpointId: 'c2', author: 'Ann', problem: 'No chart', desired: 'A chart', clarify: false })
+    await given.goals.create({ app: 'shop', kind: 'depth', name: 'Two pages', depth: 2 })
+    expect((await given.sessionIndex({ offset: 0, query: 'bitcoin' })).sessions).toMatchObject([{ sessionId: 's1', count: 2, feedbackCount: 1, latestCheckpointId: 'c2' }])
+    expect((await given.activity('shop', 's1', 0)).map((item) => item.kind)).toEqual(['page', 'feedback'])
+    expect(await given.recordedVisits(0, 2000)).toEqual({ sessions: 1, browsers: 1, sessionsWithoutBrowser: 0 })
+    expect((await given.goals.sessions('shop', 0, 2000)).map((session) => session.session)).toEqual(['s1'])
+    await given.close()
+    const checkpoints = await records.collection<{ seq: number; browser: string | null }>('session_checkpoints', { key: ['app', 'session', 'seq'], fields: { app: 'text', session: 'text', seq: 'integer', browser: 'text' } })
+    expect((await checkpoints.find({ orderBy: [['seq', 'asc']] })).map(({ seq, browser }) => [seq, browser])).toEqual([[1, browser(7)], [2, browser(7)]])
+    expect(await (await records.collection('product_goals', { key: ['id'], fields: { id: 'text' } })).find()).toHaveLength(1)
+    await records.close()
   })
 
   it('shows the last state with components on the same route for a turn without its own', async () => {

@@ -92,6 +92,8 @@ export interface CliArgs {
   publicUrl?: string
   captureDir?: string
   semanticDb?: string
+  /** `--semantic-db` was given, not taken from the data directory. */
+  semanticDbGiven?: boolean
   traceDb?: string
   traceRetentionDays?: number
   performanceReportDir?: string
@@ -162,7 +164,7 @@ export function parseCliArgs(argv: string[], env: Env, cwd: string): CliArgs {
     ...(authDb ? { authDb: resolve(cwd, authDb), publicUrl: env.OBSERVE_PUBLIC_URL } : {}),
     ...((values['capture-dir'] ?? env.OBSERVE_CAPTURE_DIR) ? { captureDir: resolve(cwd, (values['capture-dir'] ?? env.OBSERVE_CAPTURE_DIR)!) } : {}),
     ...((values['performance-report-dir'] ?? env.OBSERVE_PERFORMANCE_REPORT_DIR) ? { performanceReportDir: resolve(cwd, (values['performance-report-dir'] ?? env.OBSERVE_PERFORMANCE_REPORT_DIR)!) } : {}),
-    ...(values['semantic-db'] ? { semanticDb: resolve(cwd, values['semantic-db']) }
+    ...(values['semantic-db'] ? { semanticDb: resolve(cwd, values['semantic-db']), semanticDbGiven: true }
       : dataDirectory ? { semanticDb: join(dataDirectory, 'semantic.sqlite') } : {}),
     ...(traceDb ? { traceDb } : {}),
     ...(traceRetentionDays !== undefined ? { traceRetentionDays } : {}),
@@ -379,6 +381,14 @@ function chooseStorage(env: Env): StorageChoice {
 async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collector; chatLine: string; setupUrl?: string; stop: () => Promise<void> }> {
   const chosen = chooseStorage(deps.env)
   const ownerPostgres = chosen.auth.storage === 'postgres' ? chosen.auth.url : undefined
+  // Semantic data is records: on PostgreSQL it goes to the records database, with SQLite to its own file.
+  const semanticInRecords = Boolean(args.semanticDb) && chosen.records.storage === 'postgres'
+  if (semanticInRecords && args.semanticDbGiven) {
+    throw new CliError('--semantic-db names an SQLite file, but the records database is PostgreSQL: semantic data goes there. Remove --semantic-db.')
+  }
+  if (semanticInRecords && !args.authDb) {
+    throw new CliError('Semantic data on PostgreSQL needs owner authentication (--auth-db or OBSERVE_DATA_DIR): the records database opens with it.')
+  }
   if (args.authDb) {
     try { ownerTransport(args.host, args.publicUrl, args.apiKey) }
     catch (error) { throw new CliError((error as Error).message) }
@@ -395,7 +405,7 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
   }
   if (args.dataDirectory) await mkdir(args.dataDirectory, { recursive: true, mode: 0o700 })
   // An app's `.observe/` is git-ignored, so a fresh clone has none: SQLite cannot open a file in a missing folder.
-  for (const file of [args.traceDb, args.semanticDb, args.authDb]) if (file) await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+  for (const file of [args.traceDb, semanticInRecords ? undefined : args.semanticDb, args.authDb]) if (file) await mkdir(dirname(file), { recursive: true, mode: 0o700 })
   /** Where boards go without a chosen RecordStore (no auth file): the trace file, as before, or memory. */
   let boardStore: RecordStore | undefined
   let traces: { close(): void | Promise<void> } | undefined
@@ -459,7 +469,8 @@ async function start(args: CliArgs, deps: CliDeps): Promise<{ collector: Collect
     const backend = telemetry?.view().active ?? telemetryDb.storage
     const label = backend === 'clickhouse' ? 'ClickHouse' : backend === 'postgres' ? 'PostgreSQL' : args.traceDb
     if (!records) boardStore = (await import('./storage/sqlite-record-store.js')).SqliteRecordStore.open(args.traceDb ?? ':memory:')
-    return await startWith(storage, args, deps, traces, records ?? boardStore!, label, metricStorage, ownerAuth, registration, telemetry, records)
+    return await startWith(storage, args, deps, traces, records ?? boardStore!, label, metricStorage, ownerAuth, registration, telemetry, records,
+      semanticInRecords ? records : undefined)
   } catch (error) {
     await records?.close()
     await ownerAuth?.close()
@@ -475,6 +486,8 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
   registration?: InstallationRegistration,
   telemetry?: TelemetrySettings,
   records?: RecordStore,
+  /** The records database semantic data goes to instead of its SQLite file. */
+  semanticRecords?: RecordStore,
 ): Promise<{ collector: Collector; chatLine: string; setupUrl?: string; stop: () => Promise<void> }> {
   if (args.demo) await seedDemo(storage)
   const aiSettings = records && new (await import('./settings/ai.js')).AiSettings(records, deps.env)
@@ -526,10 +539,10 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
     }
   }
   if (!boardModel) lines.push('             building boards by chat needs a model (OBSERVE_AI=real)')
-  if (args.semanticDb) lines.push('  semantic   enabled · /semantic')
+  if (args.semanticDb) lines.push(`  semantic   enabled · /semantic${semanticRecords ? ' · kept with the settings' : ''}`)
   const line = lines.join('\n')
   const taskWorkflow = args.semanticDb && deps.env.OBSERVE_TASK_WORKER_KEY ? (await import('./tasks/worker.js')).taskWorkflowConfig(deps.env) : undefined
-  const semantic = args.semanticDb ? new (await import('./collector/semantic.js')).SemanticStore(args.semanticDb) : undefined
+  const semantic = args.semanticDb ? new (await import('./collector/semantic.js')).SemanticStore(semanticRecords ?? args.semanticDb) : undefined
   // --demo with Semantic: a week of shop visits with their server traces, and goals, so Goals has something to count.
   if (args.demo && semantic) {
     const visitSpans: NormalizedSpan[] = []
@@ -611,11 +624,11 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
         stopWatching()
         stopDemo?.()
         current.runner?.stop()
-        try { await collector.close() } finally { await records?.close(); await ownerAuth?.close(); semantic?.close(); await traces?.close(); if (boardStore !== records) await boardStore.close() }
+        try { await collector.close() } finally { await records?.close(); await ownerAuth?.close(); await semantic?.close(); await traces?.close(); if (boardStore !== records) await boardStore.close() }
       },
     }
   } catch (error) {
-    semantic?.close()
+    await semantic?.close()
     if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') {
       throw new CliError(`port ${args.port} is already in use — is another next-observer running? Use --port <n>`)
     }
