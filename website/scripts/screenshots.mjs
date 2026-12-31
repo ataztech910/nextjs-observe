@@ -40,6 +40,12 @@ const shots = [
     await page.waitForTimeout(500) // Recorded traffic settles above the charts
     await page.getByText('Requests', { exact: true }).first().evaluate(title => window.scrollBy(0, title.getBoundingClientRect().top - 24))
   } },
+  // Recorded traffic on Overview, counting browsers: what the visitor IDs of the demo visits give.
+  { name: 'recorded-traffic', path: () => '/?window=7d', ready: 'role=region[name="Recorded traffic"]', act: async page => {
+    const traffic = page.getByRole('region', { name: 'Recorded traffic' })
+    await traffic.getByRole('group', { name: 'Traffic metric' }).getByRole('button', { name: 'Unique browsers' }).click()
+    await traffic.evaluate(section => window.scrollBy(0, section.getBoundingClientRect().top - 24))
+  } },
   { name: 'errors', path: () => '/errors', ready: 'text=occurrences' },
   { name: 'traces', path: () => '/traces', ready: 'role=columnheader[name="Trace"]' },
   { name: 'trace', path: ids => `/traces/${ids.trace}`, ready: 'text=Where the time went' },
