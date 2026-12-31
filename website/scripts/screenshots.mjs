@@ -87,6 +87,18 @@ const shots = [
       await mqtt.evaluate(section => section.scrollIntoView({ block: 'start' }))
     },
   },
+  {
+    // The key is this run's throwaway observer's, and the field masks it.
+    name: 'settings-mcp', flows: true, path: () => '/settings?section=integrations', ready: 'role=button[name="Connect an assistant"]',
+    act: async page => {
+      await page.getByRole('button', { name: 'Connect an assistant' }).click()
+      await page.getByPlaceholder('Laptop assistant').fill('Laptop assistant')
+      await page.getByRole('button', { name: 'Create read-only key' }).click()
+      await page.getByText('Copy it now.').waitFor()
+      await page.getByText('Codex setup').click()
+      await page.getByRole('heading', { name: 'Observer MCP' }).evaluate(title => title.scrollIntoView({ block: 'start' }))
+    },
+  },
 ]
 const mqttSection = page => page.locator('section').filter({ has: page.getByRole('heading', { name: 'MQTT', exact: true }) })
 const named = process.argv.slice(2)
