@@ -15,22 +15,16 @@ package README.
   and variables, the ingest key set, the last refused request (one span sent with a wrong key), and the services
   receiving. It reuses the throwaway ingest key of the alerts shots: shots that need it carry `ingest: true`
   (the alerts shots move from `alerts` to `ingest`). The shot needs no stand.
-- `website/docs/on-a-server.md` — new page:
-  - **Install and start:** `npm install next-observer`, then `npx next-observer start`.
-    - Defaults: loopback `127.0.0.1:4318`, and `~/.next-observer` (or `OBSERVE_DATA_DIR`) with `traces.sqlite`,
-      the auth file and `semantic.sqlite`.
-    - Variables: `OBSERVE_PUBLIC_URL`, `OBSERVE_API_KEY`, `OBSERVE_DATA_DIR`, `OBSERVE_HOST`, `OBSERVE_PORT`,
-      `OBSERVE_TRACE_RETENTION_DAYS`.
-    - A public HTTPS address requires an ingest key.
-  - **The first owner:** the setup form until an owner exists, or `OBSERVE_OWNER_EMAIL` +
-    `OBSERVE_OWNER_PASSWORD_FILE`.
-  - **A systemd unit** and an env file (mode 0600).
-  - **The reverse proxy:** Caddy and nginx examples that keep the public Host and set `X-Forwarded-Proto: https`.
-  - **Connect the app:** `OBSERVE_ENDPOINT` set at `next build` time (the browser proxy is a rewrite) and
-    `OBSERVE_API_KEY` on the app's server only.
-  - **Check it:** Connect your app (the screenshot), `/health`.
-  - **Data and backups:** the data folder, retention.
-  - **Other ways:** links to Docker and Vercel in `deploy/` on GitHub until the Deploy pages exist.
+- `website/docs/on-a-server.md` — new page. Install and start (`npm install next-observer`, `npx next-observer
+  start`; loopback 127.0.0.1:4318, the data directory with `traces.sqlite`, the auth file and `semantic.sqlite`; the
+  variables `OBSERVE_PUBLIC_URL`, `OBSERVE_API_KEY`, `OBSERVE_DATA_DIR`, `OBSERVE_HOST`, `OBSERVE_PORT`,
+  `OBSERVE_TRACE_RETENTION_DAYS`; a public HTTPS address requires an ingest key). The first owner (the setup form
+  until an owner exists, or `OBSERVE_OWNER_EMAIL` + `OBSERVE_OWNER_PASSWORD_FILE`). A systemd unit and an env file
+  (mode 0600). The reverse proxy: Caddy and nginx examples that keep the public Host and set `X-Forwarded-Proto:
+  https`. Connect the app: `OBSERVE_ENDPOINT` and `OBSERVE_API_KEY`; with an ingest key the browser's spans need the
+  proxy route (a plain rewrite can't add the key), without it the endpoint is fixed at `next build`. Check it:
+  Connect your app (the screenshot), `/health`. Data and backups: the data folder, retention. Other ways: links to
+  Docker and Vercel on GitHub until the Deploy pages exist.
 - `website/sidebars.ts` — `on-a-server` first in Production, before Run archives (the design's order).
 - `website/static/img/docs/settings-connect.png` — new
 
