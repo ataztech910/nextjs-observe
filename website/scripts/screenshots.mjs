@@ -6,6 +6,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -57,6 +58,34 @@ const shots = [
       await model.selectOption(await model.locator('option[value^="claude"]').first().getAttribute('value'))
     },
   },
+  // Checks against a small local shop app. They start with the first of these shots, after the investigations shots, so
+  // the failing one doesn't start an investigation of its own before those.
+  {
+    name: 'checks', checks: true, path: () => '/checks', ready: 'text=Synthetic tests',
+    act: async page => {
+      await startChecks()
+      await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=check-history]')]
+        .filter(bars => bars.children.length >= 8).length >= 5, null, { timeout: 120_000 })
+    },
+  },
+  {
+    name: 'check-import', checks: true, path: () => '/checks', ready: 'role=button[name="Import tests"]',
+    act: async page => {
+      await startChecks()
+      await page.getByTestId('check').first().waitFor()
+      await page.getByRole('button', { name: 'Import tests' }).click()
+      await page.getByLabel('Test definitions or Playwright files')
+        .setInputFiles({ name: 'catalog.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(importedCheck, null, 2)) })
+    },
+  },
+  {
+    name: 'check-trace', checks: true, path: () => '/checks', ready: 'text=Synthetic tests',
+    act: async page => {
+      await startChecks()
+      await page.locator('[data-testid=check]', { hasText: 'inventory is reachable' }).getByTestId('check-trace').click({ timeout: 60_000 })
+      await page.getByTestId('trace-check').waitFor()
+    },
+  },
   // These five need the local n8n and broker of `npm run flows-stand -- up`; without them they are skipped.
   {
     name: 'settings-n8n', flows: true, path: () => '/settings?section=integrations', ready: 'text=runs imported',
@@ -101,6 +130,15 @@ const shots = [
   },
 ]
 const mqttSection = page => page.locator('section').filter({ has: page.getByRole('heading', { name: 'MQTT', exact: true }) })
+// The app's observe.checks.mjs, every 5 s so that the bars fill within a minute, and a test imported in the UI.
+const fileChecks = [
+  { name: 'home page shows the shop', url: '/', everySeconds: 5, expect: { bodyIncludes: 'Porto Shop' } },
+  { name: 'catalog answers fast', url: '/api/products', everySeconds: 5, expect: { status: 200, maxMs: 300 } },
+  { name: 'guests cannot see orders', url: '/api/orders', everySeconds: 5, expect: { status: [401, 403] } },
+  { name: 'checkout refuses a bad quantity', url: '/api/checkout', method: 'POST', body: { quantity: 99 }, everySeconds: 5, expect: { status: 400 } },
+  { name: 'inventory is reachable', url: '/api/inventory', everySeconds: 5, expect: { status: 200 } },
+]
+const importedCheck = { name: 'Catalog is available', url: '/api/products', expect: { status: 200 }, cron: '*/15 * * * *' }
 const named = process.argv.slice(2)
 const unknown = named.filter(name => !shots.some(shot => shot.name === name))
 if (unknown.length) throw new Error(`no shot named ${unknown.join(', ')}; the shots are ${shots.map(shot => shot.name).join(', ')}`)
@@ -119,17 +157,20 @@ const port = await new Promise((resolve, reject) => {
   })
 })
 const base = `http://127.0.0.1:${port}`
+const shop = chosen.some(shot => shot.checks) ? await startShop() : undefined
 // The demo records sample visits (and goals over them) only with a semantic database; both files go with the run.
 const data = await mkdtemp(join(tmpdir(), 'observer-screenshots-'))
 // A real install always has an owner, and Settings needs one: created at startup, signed in below.
 const owner = { email: 'owner@example.com', password: `${randomBytes(18).toString('base64url')}Aa1` }
 await writeFile(join(data, 'owner-password'), owner.password, { mode: 0o600 })
 const observer = spawn(process.execPath, [bin, 'collector', '--demo', '--host', '127.0.0.1', '--port', String(port),
-  '--trace-db', join(data, 'traces.sqlite'), '--semantic-db', join(data, 'sessions.sqlite'), '--auth-db', join(data, 'auth.sqlite')], {
-  env: { ...process.env, OBSERVE_AI: 'mock', BROWSER: 'none', OBSERVE_OWNER_EMAIL: owner.email, OBSERVE_OWNER_PASSWORD_FILE: join(data, 'owner-password') },
+  '--trace-db', join(data, 'traces.sqlite'), '--semantic-db', join(data, 'sessions.sqlite'), '--auth-db', join(data, 'auth.sqlite'), '--root', data], {
+  env: { ...process.env, OBSERVE_AI: 'mock', BROWSER: 'none', OBSERVE_OWNER_EMAIL: owner.email, OBSERVE_OWNER_PASSWORD_FILE: join(data, 'owner-password'),
+    ...(shop ? { OBSERVE_APP_URL: shop.url } : {}) },
   stdio: ['ignore', 'ignore', 'inherit'],
 })
 let cookie
+let checksStarted
 const exited = new Promise(resolve => observer.once('exit', resolve))
 const stop = () => { if (observer.exitCode === null && observer.signalCode === null) observer.kill('SIGTERM') }
 process.once('SIGINT', () => { stop(); process.exit(130) })
@@ -180,7 +221,55 @@ try {
   await browser?.close()
   stop()
   await exited
+  shop?.server.close()
   await rm(data, { recursive: true, force: true })
+}
+
+/** Writes the app's checks file, which the observer loads as it appears, and imports one more test as the UI does. */
+function startChecks() {
+  checksStarted ??= (async () => {
+    await writeFile(join(data, 'observe.checks.mjs'), `export default ${JSON.stringify(fileChecks, null, 2)}\n`)
+    await api('/api/checks/manage', { action: 'import', checks: importedCheck })
+  })()
+  return checksStarted
+}
+
+/**
+ * A small shop for the checks: it answers as an app would and reports a server span per request, in the trace of the
+ * request's `traceparent`, as an app with next-observe does, so a check's trace link opens what the app did.
+ */
+async function startShop() {
+  const routes = {
+    'GET /': [200, '<h1>Porto Shop</h1>', 25], 'GET /api/products': [200, '[{"id":1,"name":"Azulejo tile"}]', 60],
+    'GET /api/orders': [401, '{"error":"sign in first"}', 5], 'POST /api/checkout': [400, '{"error":"quantity must be 1 to 10"}', 12],
+    'GET /api/inventory': [503, '{"error":"Inventory service timeout: upstream not responding"}', 18],
+  }
+  const attr = (key, value) => ({ key, value: typeof value === 'number' ? { intValue: value } : { stringValue: value } })
+  const server = createHttpServer((req, res) => {
+    const route = `${req.method} ${req.url}`
+    const [status, body, ms] = routes[route] ?? [404, 'not found', 2]
+    const start = Date.now()
+    req.resume()
+    setTimeout(() => {
+      res.writeHead(status, { 'content-type': body.startsWith('<') ? 'text/html' : 'application/json' }).end(body)
+      const [, traceId, parentSpanId] = /^00-([0-9a-f]{32})-([0-9a-f]{16})-/.exec(req.headers.traceparent ?? '') ?? []
+      if (!traceId) return
+      const failed = status >= 500
+      const message = failed ? JSON.parse(body).error : undefined
+      const span = {
+        traceId, spanId: randomBytes(8).toString('hex'), parentSpanId, name: route, kind: 2,
+        startTimeUnixNano: `${start}000000`, endTimeUnixNano: `${Date.now()}000000`,
+        attributes: [attr('http.route', req.url), attr('http.request.method', req.method), attr('http.response.status_code', status)],
+        status: failed ? { code: 2, message } : { code: 0 },
+        events: failed ? [{ name: 'exception', timeUnixNano: `${Date.now()}000000`, attributes: [attr('exception.message', message)] }] : [],
+      }
+      void fetch(`${base}/v1/traces`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+        resourceSpans: [{ resource: { attributes: [attr('service.name', 'shop'), attr('service.version', 'v2')] }, scopeSpans: [{ scope: { name: 'shop' }, spans: [span] }] }],
+      }) }).catch(() => { /* the observer is stopping */ })
+    }, ms)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  return { server, url: `http://127.0.0.1:${server.address().port}` }
 }
 
 /** GET, or POST a JSON body from the observer's own origin as its UI does. */
