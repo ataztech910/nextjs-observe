@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { McpSettingsPanel } from './mcp-settings'
 import { N8nSettingsPanel } from './n8n-settings'
 import { MqttSettingsPanel } from './mqtt-settings'
+import { ConnectSettingsPanel } from './connect-settings'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/page-header'
 import { api, type AiSettingsView, type CatalogProvider, type TelemetrySettingsView } from '@/api'
@@ -23,7 +24,7 @@ const databases = { sqlite: 'SQLite', postgres: 'PostgreSQL / Supabase', clickho
 const settingsRoute = getRouteApi('/settings')
 
 export function SettingsPage() {
-  const sections = { ai: 'AI models', database: 'Database', integrations: 'Integrations' }
+  const sections = { ai: 'AI models', database: 'Database', integrations: 'Integrations', connect: 'Connect your app' }
   const tab = settingsRoute.useSearch().section ?? 'ai'
   const navigate = useNavigate({ from: '/settings' })
   const ai = useQuery({ queryKey: ['ai-settings'], queryFn: api.aiSettings, enabled: tab === 'ai', retry: false })
@@ -37,6 +38,7 @@ export function SettingsPage() {
     </nav>
     {tab === 'ai' && (ai.data ? <AiForm initial={ai.data} /> : <p role="status">{ai.error ? 'AI settings require owner access.' : 'Loading AI settings…'}</p>)}
     {tab === 'integrations' && <><N8nSettingsPanel /><MqttSettingsPanel /><McpSettingsPanel /></>}
+    {tab === 'connect' && <ConnectSettingsPanel />}
     {tab === 'database' && (database.data ? <DatabaseForm initial={database.data} /> : <p role="status">{database.error ? 'Telemetry database settings are unavailable for this installation.' : 'Loading database settings…'}</p>)}
   </div>
 }

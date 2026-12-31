@@ -73,6 +73,7 @@ import { flowFilters } from '../settings/n8n-flow-report.js'
 import type { N8nSettings } from '../settings/n8n.js'
 import type { N8nFailure } from '../settings/n8n-flow-types.js'
 import type { MqttSettings } from '../settings/mqtt.js'
+import type { IngestRejections } from '../settings/ingest-status.js'
 import { SettingsError, type AiSettings } from '../settings/ai.js'
 import type { Env } from '../agents/model.js'
 import type { OwnerAuthStore } from '../auth/owner-store.js'
@@ -141,6 +142,8 @@ export interface CollectorOptions {
   /** MQTT broker connections and their heartbeats; used only with `ownerAuth`. */
   mqtt?: MqttSettings
   alerts?: TelegramAlerts
+  /** Telemetry refused for its ingest key, for Settings → Connect your app; used only with `ownerAuth`. */
+  ingestRejections?: IngestRejections
   telemetry?: TelemetrySettings
   activateAi?: (env: Env) => Promise<() => void>
   /** Scheduled checks (observe.checks.ts) whose results /api/checks reports; absent → none configured. */
@@ -312,7 +315,10 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     options.aiSettings ? options.aiSettings.run('investigations', id, question, run) : run()
 
   async function ingest(req: IncomingMessage, res: ServerResponse, signal: 'traces' | 'metrics') {
-    if (options.apiKey && req.headers['x-api-key'] !== options.apiKey) throw new HttpError(401, 'invalid x-api-key')
+    if (options.apiKey && req.headers['x-api-key'] !== options.apiKey) {
+      await options.ingestRejections?.record(req.headers['x-api-key'] === undefined ? 'missing' : 'wrong')
+      throw new HttpError(401, 'invalid x-api-key')
+    }
     if (signal === 'metrics' && !metricStorage) throw new HttpError(503, 'metric ingestion is disabled')
     const type = req.headers['content-type'] ?? ''
     const protobuf = /^application\/(x-)?protobuf(?:;|$)/i.test(type)
@@ -835,6 +841,12 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         const input = parseSemanticJson((await readBody(req, 4096)).toString('utf8'))
         const token = await mcpKeys.change(input, new Set((await n8n.flows.sources()).map(source => source.project)))
         return send(res, 200, { ...await view(), ...(token ? { token } : {}) })
+      }
+      if (url.pathname === '/api/settings/connect' && req.method === 'GET') {
+        res.setHeader('Cache-Control', 'no-store')
+        const services = (await storage.getServices()).map(({ name, lastSeenMs, spanCount }) => ({ name, lastSeenMs, spanCount }))
+        const rejected = await options.ingestRejections?.last() ?? null
+        return send(res, 200, { endpoint: ownerRequestOrigin(req), ingestKey: Boolean(options.apiKey), services, rejected })
       }
       if (n8n && (url.pathname === '/api/settings/n8n' || url.pathname === '/api/settings/n8n/test')) {
         res.setHeader('Cache-Control', 'no-store')

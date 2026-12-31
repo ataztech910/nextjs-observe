@@ -199,8 +199,8 @@ const flowRunRoute = createRoute({
 const SettingsPage = lazyRouteComponent(() => import('@/pages/settings-page'), 'SettingsPage')
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute, path: '/settings', component: SettingsPage,
-  validateSearch: (search: Record<string, unknown>): { section?: 'database' | 'integrations' } => ({
-    section: search.section === 'database' || search.section === 'integrations' ? search.section : undefined,
+  validateSearch: (search: Record<string, unknown>): { section?: 'database' | 'integrations' | 'connect' } => ({
+    section: search.section === 'database' || search.section === 'integrations' || search.section === 'connect' ? search.section : undefined,
   }),
 })
 
