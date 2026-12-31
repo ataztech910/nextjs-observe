@@ -4,7 +4,7 @@
 // named, as in `npm run screenshots -- goals board`.
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { randomBytes } from 'node:crypto'
+import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:net'
@@ -122,6 +122,17 @@ const shots = [
       await page.getByText('wrong key').waitFor()
     },
   },
+  // The sign-in pages. Setup and activation run on observers of their own: this one has its owner and no activation.
+  {
+    name: 'owner-setup', separate: 'setup', path: () => '/setup', ready: 'role=heading[name="Create the instance owner"]',
+    act: async page => {
+      await page.getByLabel('Email').fill('owner@example.com')
+      await page.locator('#owner-password').fill('Azulejo-tiles-2026')
+      await page.getByText('Strong', { exact: true }).waitFor()
+    },
+  },
+  { name: 'owner-login', signedOut: true, path: () => '/login', ready: 'role=heading[name="Sign in to Observer"]' },
+  { name: 'owner-activation', separate: 'activation', path: () => '/activation', ready: 'role=heading[name="Activate your free copy"]' },
   // These five need the local n8n and broker of `npm run flows-stand -- up`; without them they are skipped.
   {
     name: 'settings-n8n', flows: true, path: () => '/settings?section=integrations', ready: 'text=runs imported',
@@ -281,6 +292,7 @@ let cookie
 let checksStarted
 let playwrightStarted
 let alertsStarted
+const separates = []
 const exited = new Promise(resolve => observer.once('exit', resolve))
 const stop = () => { if (observer.exitCode === null && observer.signalCode === null) observer.kill('SIGTERM') }
 process.once('SIGINT', () => { stop(); process.exit(130) })
@@ -317,15 +329,19 @@ try {
   await context.addCookies([{ name, value, url: base }])
   const page = await context.newPage()
   for (const shot of chosen) {
-    await page.goto(base + shot.path(ids))
-    await page.locator(shot.ready).first().waitFor({ timeout: shot.timeout ?? 15_000 })
-    const banner = page.getByRole('heading', { name: /looks like a regression/ })
+    // A shot of the sign-in pages: the main observer without its cookie, or an observer of its own.
+    const own = shot.separate ? await separateObserver(shot.separate, browser) : undefined
+    const view = own?.page ?? (shot.signedOut ? await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark', locale: 'en-US' }) : page)
+    await view.goto((own?.base ?? base) + shot.path(ids))
+    await view.locator(shot.ready).first().waitFor({ timeout: shot.timeout ?? 15_000 })
+    const banner = view.getByRole('heading', { name: /looks like a regression/ })
     if (shot.banner) await banner.waitFor({ timeout: 15_000 })
-    else if (await banner.isVisible()) await page.getByRole('button', { name: 'Dismiss' }).last().click()
-    await shot.act?.(page, ids)
-    await page.waitForTimeout(800) // charts animate in
-    await page.screenshot({ path: `${out}${shot.name}.png` })
+    else if (await banner.isVisible()) await view.getByRole('button', { name: 'Dismiss' }).last().click()
+    await shot.act?.(view, ids)
+    await view.waitForTimeout(800) // charts animate in
+    await view.screenshot({ path: `${out}${shot.name}.png` })
     console.log(`static/img/docs/${shot.name}.png`)
+    if (view !== page) await view.close()
   }
 } finally {
   await browser?.close()
@@ -333,6 +349,60 @@ try {
   await exited
   shop?.server.close()
   await rm(data, { recursive: true, force: true })
+  for (const extra of separates) await extra.stop()
+}
+
+/**
+ * An observer of its own for one shot, in its own folder, without the demo: `setup` has no owner yet (as `start` on
+ * a direct local connection shows it); `activation` asks for a free key, from a registration service at a loopback
+ * address with a key made for this run. Nothing listens there, and nothing is requested from it.
+ */
+async function separateObserver(kind, browser) {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'observer-screenshots-')))
+  const port = await freePort()
+  const own = `http://127.0.0.1:${port}`
+  const env = { ...process.env, OBSERVE_AI: 'mock', BROWSER: 'none', OBSERVE_HOST: '127.0.0.1', OBSERVE_PORT: String(port) }
+  let args = ['start']
+  if (kind === 'setup') env.OBSERVE_DATA_DIR = dir
+  else {
+    await writeFile(join(dir, 'owner-password'), owner.password, { mode: 0o600 })
+    await writeFile(join(dir, 'registration.pem'), generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }))
+    args = ['collector', '--auth-db', join(dir, 'auth.sqlite'), '--trace-db', join(dir, 'traces.sqlite')]
+    Object.assign(env, { OBSERVE_OWNER_EMAIL: owner.email, OBSERVE_OWNER_PASSWORD_FILE: join(dir, 'owner-password'),
+      OBSERVE_REGISTRATION_URL: `http://127.0.0.1:${await freePort()}`, OBSERVE_REGISTRATION_PUBLIC_KEY_FILE: join(dir, 'registration.pem') })
+  }
+  const child = spawn(process.execPath, [bin, ...args], { cwd: dir, env, stdio: ['ignore', 'ignore', 'inherit'] })
+  const gone = new Promise(resolve => child.once('exit', resolve))
+  const extra = { stop: async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
+    await gone
+    await rm(dir, { recursive: true, force: true })
+  } }
+  separates.push(extra)
+  const until = Date.now() + 30_000
+  for (;;) {
+    if (child.exitCode !== null) throw new Error(`the ${kind} observer exited with code ${child.exitCode}`)
+    if (await fetch(`${own}/health`).then(res => res.ok, () => false)) break
+    if (Date.now() > until) throw new Error(`the ${kind} observer did not start within 30 s`)
+    await new Promise(resolve => setTimeout(resolve, 250))
+  }
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark', locale: 'en-US' })
+  if (kind === 'activation') {
+    const login = await fetch(`${own}/api/auth/login`, { method: 'POST', headers: { origin: own, 'content-type': 'application/json' }, body: JSON.stringify(owner) })
+    if (!login.ok) throw new Error(`sign-in to the activation observer failed: ${login.status}`)
+    const [name, value] = login.headers.get('set-cookie').split(';')[0].split(/=(.*)/)
+    await context.addCookies([{ name, value, url: own }])
+  }
+  return { base: own, page: await context.newPage() }
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = createServer().once('error', reject).listen(0, '127.0.0.1', () => {
+      const { port } = probe.address()
+      probe.close(() => resolve(port))
+    })
+  })
 }
 
 /** Writes the app's checks file, which the observer loads as it appears, and imports one more test as the UI does. */
