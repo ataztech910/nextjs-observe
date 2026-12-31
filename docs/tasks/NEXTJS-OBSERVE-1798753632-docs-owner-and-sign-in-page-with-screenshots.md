@@ -16,33 +16,23 @@ create the owner on a server (On a server), but not the rest:
 The facts are only in the package README and `docs/OBSERVER_WORKFLOWS.md`.
 
 ## Files
-- `website/scripts/screenshots.mjs` — three shots, no stand needed:
-  - `owner-setup`: a second observer of its own, with an empty auth file, run without the demo. It shows **Create the
-    instance owner** with an email and a password typed in (the rules met, the strength bar filled). Nothing is
-    submitted.
-  - `owner-login`: **Sign in to Observer** of the main observer, in a context with no cookie.
-  - `owner-activation`: a second observer with registration configured (a loopback `OBSERVE_REGISTRATION_URL` and an
-    Ed25519 public key made for the run, the owner provisioned). It shows **Activate your free copy** after sign-in.
-    No key is requested, so nothing is sent anywhere.
-
-  The second observer starts only for these shots and is stopped with the run. It uses its own temp folder, which is
-  removed afterwards.
-- `website/docs/owner-and-sign-in.md` — new page:
-  - **Create the owner:** the form on a direct local connection; the setup link or code printed at startup otherwise;
-    or provisioning with `OBSERVE_OWNER_EMAIL` + `OBSERVE_OWNER_PASSWORD_FILE`, which works only while there is no
-    owner.
-  - **The password rules:** 12+ characters, an uppercase letter, a number, at most 256 bytes. A strength estimate is
-    shown while typing.
-  - **Signing in:** sessions last 7 days and survive restarts. After 12 failed attempts in a minute, sign-in waits.
-    What needs the owner (the UI, its API, Settings, Alerts, Flows) and what doesn't (`/health`, ingest with its key).
-  - **Activation:** `start` asks for a free key emailed to the owner's address. It is checked locally afterwards and
-    kept in the auth file, so the observer works offline. `collector` asks only when `OBSERVE_REGISTRATION_URL` and
-    `OBSERVE_REGISTRATION_PUBLIC_KEY_FILE` are set. Running your own registration service is a link to the README.
-  - **Reset the password:** `owner reset-password` reads the new password from stdin and ends all sessions; also with
-    the owner in PostgreSQL.
-  - **Move from a shared password:** add an auth file and the public URL, keep the ingest key, restart, create the
-    owner.
-  - **Back up the auth file:** it holds the owner, the installation ID and the settings.
+- `website/scripts/screenshots.mjs` — three shots, no stand needed. `owner-setup`: an observer of its own with an
+  empty auth file and no demo, showing **Create the instance owner** with an email and a password typed in (the rules
+  met, the strength bar filled); nothing is submitted. `owner-login`: **Sign in to Observer** of the main observer, in
+  a context with no cookie. `owner-activation`: an observer of its own with registration configured (a loopback
+  `OBSERVE_REGISTRATION_URL` and an Ed25519 public key made for the run, the owner provisioned), showing **Activate
+  your free copy** after sign-in; no key is requested, so nothing is sent anywhere. These observers start only for
+  their shots, are stopped with the run, and their temp folders are removed.
+- `website/docs/owner-and-sign-in.md` — new page. Create the owner: the form on a direct local connection, the setup
+  link or code printed at startup otherwise, or provisioning with `OBSERVE_OWNER_EMAIL` +
+  `OBSERVE_OWNER_PASSWORD_FILE` (only while there is no owner). The password rules: 12+ characters, an uppercase
+  letter, a number, at most 256 bytes; a strength estimate while typing. Signing in: sessions last 7 days and survive
+  restarts; after 12 failed attempts in a minute sign-in waits; what needs the owner and what doesn't (`/health`, the
+  app's endpoints with the ingest key, MCP with its key). Activation: `start` asks for a free key emailed to the
+  owner, checked locally afterwards and kept in the auth file; `collector` asks only with `OBSERVE_REGISTRATION_URL`
+  and `OBSERVE_REGISTRATION_PUBLIC_KEY_FILE`; running a registration service is a link to the README. Reset the
+  password: `owner reset-password` from stdin, ending all sessions, also with the owner in PostgreSQL. Move from a
+  shared password. Back up the auth file.
 - `website/sidebars.ts` — `owner-and-sign-in` in Production, after On a server (the design's order).
 - `website/static/img/docs/owner-setup.png` — new
 - `website/static/img/docs/owner-login.png` — new
