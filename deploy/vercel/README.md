@@ -10,8 +10,13 @@ and metrics.
 
 ## Deploy
 
-1. Create a PostgreSQL database. On Supabase, copy the **session pooler** connection string:
-   Vercel functions have no IPv6, and Supabase's direct connection uses it.
+1. Create a PostgreSQL database. On Supabase, copy the **transaction pooler** connection string (port 6543):
+   Vercel functions have no IPv6, which Supabase's direct connection uses, and the session pooler allows only
+   `pool_size` clients (15 in our test project) for the whole database, while every function instance opens up to
+   16 connections. The observer needs no session features, so transaction mode is enough.
+   Supabase signs its certificate with its own root CA: download it (Database settings → SSL configuration), save it
+   in this folder as `supabase-ca.crt` (`vercel.json` ships it with the function) and add
+   `?sslmode=verify-full&sslrootcert=/var/task/supabase-ca.crt` to the connection string.
 2. Create a Vercel project from this folder (`vercel` in it, or import it from your repository with this folder as
    the root directory).
 3. Set the environment variables below for the project, then deploy (`vercel --prod`).
