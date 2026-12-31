@@ -49,6 +49,30 @@ describe('next-observer/serverless', () => {
       try { for (const name of databases) await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`) } finally { await admin.end() }
     })
 
+    it('chooses PostgreSQL from the database URL and its public URL from Vercel when they are not set', async () => {
+      const name = 'observer_serverless_test_' + randomUUID().replaceAll('-', '')
+      const admin = new Pool({ connectionString: url })
+      try { await admin.query(`CREATE DATABASE "${name}"`) } finally { await admin.end() }
+      databases.push(name)
+      const database = new URL(url!)
+      database.pathname = '/' + name
+      directory = mkdtempSync(join(tmpdir(), 'observe-serverless-'))
+      writeFileSync(join(directory, 'pw'), 'A serverless password 42\n')
+      writeFileSync(join(directory, 'issuer.pub'), generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }))
+      // No OBSERVE_STORAGE and no OBSERVE_PUBLIC_URL: what a deploy button leaves out.
+      const base = await platform(createHandler({
+        OBSERVE_AI: 'mock', OBSERVE_DATABASE_URL: database.toString(), VERCEL_PROJECT_PRODUCTION_URL: new URL(PUBLIC).host,
+        OBSERVE_API_KEY: KEY, OBSERVE_REGISTRATION_URL: ISSUER, OBSERVE_REGISTRATION_PUBLIC_KEY_FILE: join(directory, 'issuer.pub'),
+        OBSERVE_OWNER_EMAIL: 'owner@example.test', OBSERVE_OWNER_PASSWORD_FILE: join(directory, 'pw'),
+      }))
+      const ingest = await fetch(`${base}/v1/traces`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': KEY },
+        body: JSON.stringify({ resourceSpans: [] }) })
+      expect(ingest.status).toBe(200)
+      const login = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { origin: PUBLIC, 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'owner@example.test', password: 'A serverless password 42' }) })
+      expect(login.status).toBe(200)
+    })
+
     it('takes traces, keeps the owner for every instance, and starts no interval', async () => {
       const name = 'observer_serverless_test_' + randomUUID().replaceAll('-', '')
       const admin = new Pool({ connectionString: url })
