@@ -4,7 +4,7 @@ const sidebars: SidebarsConfig = {
   // The design's groups; a group appears once it has a page.
   docs: [
     { type: 'category', label: 'Introduction', collapsible: false, items: ['intro', 'getting-started'] },
-    { type: 'category', label: 'Observer (next-observer)', collapsible: false, items: ['the-ui', 'goals-and-funnels', 'boards'] },
+    { type: 'category', label: 'Observer (next-observer)', collapsible: false, items: ['the-ui', 'goals-and-funnels', 'boards', 'ai-agents', 'models', 'your-own-specialists'] },
     { type: 'category', label: 'Production', collapsible: false, items: ['runs'] },
   ],
 }
