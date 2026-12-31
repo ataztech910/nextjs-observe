@@ -32,6 +32,11 @@ const shots = [
   { name: 'errors', path: () => '/errors', ready: 'text=occurrences' },
   { name: 'traces', path: () => '/traces', ready: 'role=columnheader[name="Trace"]' },
   { name: 'trace', path: ids => `/traces/${ids.trace}`, ready: 'text=Where the time went' },
+  // A span of the app's own code, as 'use observe' records it: the details show its file and function.
+  { name: 'use-observe-span', path: ids => `/traces/${ids.trace}`, ready: 'text=Where the time went', act: async page => {
+    await page.locator('[data-span-name="chargePayment"]').first().click()
+    await page.getByTestId('span-details').getByText('lib/payment.ts').waitFor()
+  } },
   { name: 'operation', path: () => `/operation?name=${encodeURIComponent(checkout)}&service=shop`, ready: 'text=Latency distribution' },
   { name: 'goals', path: () => '/goals', ready: 'text=Purchase funnel' },
   {
