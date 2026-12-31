@@ -5,7 +5,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -57,11 +57,28 @@ const shots = [
       await model.selectOption(await model.locator('option[value^="claude"]').first().getAttribute('value'))
     },
   },
+  // These three need the local n8n of `npm run flows-stand -- up`; without it they are skipped.
+  {
+    name: 'settings-n8n', flows: true, path: () => '/settings?section=integrations', ready: 'text=runs imported',
+    act: async page => {
+      await page.getByRole('button', { name: 'Edit connection' }).click()
+      await page.getByRole('button', { name: 'Test connection' }).click()
+      await page.getByText('n8n reachable').waitFor()
+    },
+  },
+  { name: 'flows', flows: true, path: () => '/flows', ready: 'role=table[name="Monitored workflows"]' },
+  { name: 'flow-run', flows: true, path: ids => ids.run, ready: 'text=View trace' },
 ]
 const named = process.argv.slice(2)
 const unknown = named.filter(name => !shots.some(shot => shot.name === name))
 if (unknown.length) throw new Error(`no shot named ${unknown.join(', ')}; the shots are ${shots.map(shot => shot.name).join(', ')}`)
-const chosen = named.length ? shots.filter(shot => named.includes(shot.name)) : shots
+const standFile = join(tmpdir(), 'observer-flows-stand', 'stand.json')
+const stand = existsSync(standFile) ? JSON.parse(await readFile(standFile, 'utf8')) : undefined
+if (stand) stand.key = (await readFile(join(standFile, '..', 'api-key'), 'utf8')).trim()
+const chosen = (named.length ? shots.filter(shot => named.includes(shot.name)) : shots).filter(shot => {
+  if (shot.flows && !stand) console.log(`skipped ${shot.name}: no n8n stand, run npm run flows-stand -- up first`)
+  return !shot.flows || stand
+})
 
 const port = await new Promise((resolve, reject) => {
   const probe = createServer().once('error', reject).listen(0, '127.0.0.1', () => {
@@ -109,6 +126,7 @@ try {
       { title: 'Errors', source: { kind: 'errors', service: 'shop', window: '1h' } },
     ] })
   }
+  if (chosen.some(shot => shot.flows)) ids.run = await connectStand(slow)
 
   browser = await chromium.launch()
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark', locale: 'en-US' })
@@ -140,6 +158,35 @@ async function api(path, body) {
   })
   if (!res.ok) throw new Error(`${body === undefined ? 'GET' : 'POST'} ${path}: ${res.status} ${await res.text()}`)
   return res.json()
+}
+
+/**
+ * Sends the stand's workflow 12 orders (4 fail) once, each carrying a demo trace id, then connects the stand to the
+ * observer as its Settings form does and waits for the import. Returns the page of a failed run.
+ */
+async function connectStand(slow) {
+  const n8n = path => fetch(`${stand.url}/api/v1${path}`, { headers: { 'X-N8N-API-KEY': stand.key } }).then(res => res.json())
+  if (!(await n8n(`/executions?workflowId=${stand.workflowId}&limit=1`)).data.length) {
+    const traces = (await api('/api/traces?limit=40')).map(t => t.traceId)
+    const failing = slow.filter(t => t.errorCount > 0).map(t => t.traceId)
+    for (let i = 0; i < 12; i++) {
+      const fail = i % 3 === 2
+      await fetch(stand.webhook, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+        event_id: `order-${1001 + i}`, trace_id: fail ? failing[i % failing.length] ?? traces[i] : traces[i], fail, items: 1 + i % 3,
+      }) })
+    }
+    await new Promise(resolve => setTimeout(resolve, 2000)) // the runs finish in n8n
+  }
+  const target = { url: stand.url, key: stand.key }
+  const { workflows } = await api('/api/settings/n8n/test', target)
+  await api('/api/settings/n8n', { ...target, project: 'shop', historyDays: 7, workflowIds: workflows.map(w => w.id) })
+  const until = Date.now() + 90_000
+  while (Date.now() < until) {
+    const [run] = (await api('/api/flows/runs?status=failed')).runs
+    if (run && (await api('/api/flows/report')).total.runs >= 12) return `/flows/${run.sourceId}/runs/${run.id}`
+    await new Promise(resolve => setTimeout(resolve, 1000))
+  }
+  throw new Error('the observer did not import the stand\'s runs within 90 s')
 }
 
 async function waitForHealth() {
