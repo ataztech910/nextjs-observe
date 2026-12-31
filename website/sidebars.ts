@@ -5,7 +5,7 @@ const sidebars: SidebarsConfig = {
   docs: [
     { type: 'category', label: 'Introduction', collapsible: false, items: ['intro', 'getting-started'] },
     { type: 'category', label: 'Observer (next-observer)', collapsible: false, items: ['the-ui', 'goals-and-funnels', 'boards', 'ai-agents', 'models', 'your-own-specialists'] },
-    { type: 'category', label: 'Integrations', collapsible: false, items: ['n8n'] },
+    { type: 'category', label: 'Integrations', collapsible: false, items: ['n8n', 'mqtt'] },
     { type: 'category', label: 'Production', collapsible: false, items: ['runs'] },
   ],
 }

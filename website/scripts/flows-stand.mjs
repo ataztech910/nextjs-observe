@@ -1,18 +1,21 @@
-// A local n8n for the docs' Flows screenshots: `npm run flows-stand -- up` starts n8n in Docker on a free loopback
-// port, creates its owner, an API key and the workflow "Order intake"; `npm run screenshots` then sends orders to it and
-// connects it to the observer. `npm run flows-stand -- down` removes the container and the saved credentials.
+// A local n8n and MQTT broker for the docs' Flows and MQTT screenshots: `npm run flows-stand -- up` starts n8n in
+// Docker on a free loopback port, creates its owner, an API key and the workflow "Order intake", and starts mosquitto
+// with a user `devices`; `npm run screenshots` then sends orders and device messages and connects both to the observer.
+// `npm run flows-stand -- down` removes the containers and the saved credentials.
 // The credentials stay in <OS temp>/observer-flows-stand/ (mode 600) and are never printed.
 import { execFileSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { pbkdf2Sync, randomBytes } from 'node:crypto'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const container = 'nobs-test-n8n'
+const broker = 'nobs-test-mosquitto'
 const standDir = join(tmpdir(), 'observer-flows-stand') // screenshots.mjs reads it from here
 const image = 'n8nio/n8n:2.16.1'
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim()
+const exists = name => docker('ps', '-a', '--filter', `name=^${name}$`, '--format', '{{.Names}}') !== ''
 
 const command = process.argv[2]
 if (command === 'up') await up()
@@ -20,15 +23,10 @@ else if (command === 'down') down()
 else throw new Error('usage: npm run flows-stand -- up | down')
 
 async function up() {
-  if (docker('ps', '-a', '--filter', `name=^${container}$`, '--format', '{{.Names}}')) {
-    throw new Error(`${container} already exists: run npm run flows-stand -- down first`)
+  for (const name of [container, broker]) {
+    if (exists(name)) throw new Error(`${name} already exists: run npm run flows-stand -- down first`)
   }
-  const port = await new Promise((resolve, reject) => {
-    const probe = createServer().once('error', reject).listen(0, '127.0.0.1', () => {
-      const { port } = probe.address()
-      probe.close(() => resolve(port))
-    })
-  })
+  const port = await freePort()
   docker('run', '-d', '--name', container, '-p', `127.0.0.1:${port}:5678`,
     '-e', 'N8N_DIAGNOSTICS_ENABLED=false', '-e', 'N8N_PERSONALIZATION_ENABLED=false',
     '-e', 'N8N_VERSION_NOTIFICATIONS_ENABLED=false', '-e', 'N8N_SECURE_COOKIE=false', image)
@@ -66,15 +64,51 @@ async function up() {
 
   rmSync(standDir, { recursive: true, force: true })
   mkdirSync(standDir, { mode: 0o700 })
-  writeFileSync(join(standDir, 'stand.json'), JSON.stringify({ url, workflowId: workflow.id, webhook: `${url}/webhook/order-intake`, owner }), { mode: 0o600 })
+  const mqtt = await startBroker()
+  writeFileSync(join(standDir, 'stand.json'), JSON.stringify({ url, workflowId: workflow.id, webhook: `${url}/webhook/order-intake`, owner, mqtt }), { mode: 0o600 })
   writeFileSync(join(standDir, 'api-key'), key, { mode: 0o600 })
-  console.log(`n8n is up at ${url} with the workflow "Order intake"; now run npm run screenshots`)
+  console.log(`n8n is up at ${url} with the workflow "Order intake", mosquitto at ${mqtt.url}; now run npm run screenshots`)
+}
+
+/**
+ * Mosquitto with the user `devices` on the published port, and a second listener inside the container only, without a
+ * password, for `docker exec … mosquitto_pub -p 1884`. The password file holds only its PBKDF2 hash (mosquitto's $7$).
+ */
+async function startBroker() {
+  const port = await freePort()
+  const password = randomBytes(18).toString('base64url')
+  const salt = randomBytes(12)
+  const config = join(standDir, 'mosquitto')
+  mkdirSync(config)
+  writeFileSync(join(config, 'passwd'), `devices:$7$101$${salt.toString('base64')}$${pbkdf2Sync(password, salt, 101, 64, 'sha512').toString('base64')}\n`)
+  writeFileSync(join(config, 'mosquitto.conf'), ['per_listener_settings true', 'listener 1883', 'password_file /mosquitto/config/passwd',
+    'allow_anonymous false', 'listener 1884 127.0.0.1', 'allow_anonymous true', ''].join('\n'))
+  docker('create', '--name', broker, '-p', `127.0.0.1:${port}:1883`, 'eclipse-mosquitto:2.1.4-alpine')
+  docker('cp', `${config}/.`, `${broker}:/mosquitto/config/`) // the image's mosquitto user reads them
+  docker('start', broker)
+  const until = Date.now() + 30_000
+  while (true) {
+    try { docker('exec', broker, 'mosquitto_pub', '-p', '1884', '-t', 'stand/ready', '-n'); break } catch (error) {
+      if (Date.now() > until) throw new Error(`mosquitto did not start within 30 s: see docker logs ${broker}`, { cause: error })
+      await new Promise(resolve => setTimeout(resolve, 500))
+    }
+  }
+  return { url: `mqtt://127.0.0.1:${port}`, username: 'devices', password, container: broker }
 }
 
 function down() {
-  if (docker('ps', '-a', '--filter', `name=^${container}$`, '--format', '{{.Names}}')) docker('rm', '-f', container)
+  for (const name of [container, broker]) if (exists(name)) docker('rm', '-f', name)
   rmSync(standDir, { recursive: true, force: true })
-  console.log(`removed ${container} and ${standDir}`)
+  console.log(`removed ${container}, ${broker} and ${standDir}`)
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = createServer().once('error', reject).listen(0, '127.0.0.1', () => {
+      const { port } = probe.address()
+      probe.close(() => resolve(port))
+    })
+  })
 }
 
 async function rest(url, path, body, cookie) {
