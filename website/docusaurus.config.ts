@@ -24,7 +24,7 @@ const code: PrismTheme = {
 const config: Config = {
   customFields: { observerVersion: observer.version },
   title: 'next-observe',
-  tagline: 'OpenTelemetry for Next.js, with AI agents that investigate on their own',
+  tagline: 'Know what broke before your users tell you. OpenTelemetry for Next.js in one command, with AI agents that find the cause.',
   favicon: 'img/logo.svg',
   url: 'https://next-observer.vercel.app',
   baseUrl: '/',
