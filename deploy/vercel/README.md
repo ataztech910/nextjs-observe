@@ -29,7 +29,8 @@ and metrics.
 4. Open `https://<your-project>.vercel.app/setup` right after the first deploy and create the owner: until then
    anyone who opens the page can. Then request the free activation key from the activation screen.
 5. Point the app's APM agent (`next-observe`) at the observer: in the app's environment set `OBSERVE_ENDPOINT` to
-   the observer's URL (at `next build` time) and `OBSERVE_API_KEY` to the ingest key.
+   the observer's URL (at `next build` time) and `OBSERVE_API_KEY` to the ingest key: the value you set as
+   `OBSERVE_API_KEY` in the table below (Project → Settings → Environment Variables). The observer does not make one.
 
 | Variable | Value |
 |---|---|
