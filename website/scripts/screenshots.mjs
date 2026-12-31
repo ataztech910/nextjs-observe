@@ -5,7 +5,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -86,6 +86,32 @@ const shots = [
       await page.getByTestId('trace-check').waitFor()
     },
   },
+  // A Playwright check: the app's own test file in e2e/, chosen in Import tests as a deployed test. Its first run starts
+  // 3 s after it is added, in a real browser against the shop.
+  {
+    name: 'playwright-import', checks: true, playwright: true, path: () => '/checks', ready: 'role=button[name="Import tests"]',
+    act: async page => {
+      await page.getByRole('button', { name: 'Import tests' }).click()
+      await page.getByLabel('Deployed Playwright test').selectOption(playwrightSpec)
+    },
+  },
+  {
+    name: 'playwright-check', checks: true, playwright: true, path: () => '/checks', ready: 'text=Synthetic tests',
+    act: async page => {
+      await startPlaywright()
+      const card = page.locator('[data-testid=check]', { hasText: playwrightSpec })
+      await card.getByTestId('check-tests').waitFor({ timeout: 120_000 })
+      await card.evaluate(element => element.scrollIntoView({ block: 'center' }))
+    },
+  },
+  {
+    name: 'playwright-trace', checks: true, playwright: true, path: () => '/checks', ready: 'text=Synthetic tests',
+    act: async page => {
+      await startPlaywright()
+      await page.locator('[data-testid=check]', { hasText: playwrightSpec }).getByTestId('check-trace').click({ timeout: 120_000 })
+      await page.getByTestId('trace-check').waitFor()
+    },
+  },
   // These five need the local n8n and broker of `npm run flows-stand -- up`; without them they are skipped.
   {
     name: 'settings-n8n', flows: true, path: () => '/settings?section=integrations', ready: 'text=runs imported',
@@ -139,6 +165,39 @@ const fileChecks = [
   { name: 'inventory is reachable', url: '/api/inventory', everySeconds: 5, expect: { status: 200 } },
 ]
 const importedCheck = { name: 'Catalog is available', url: '/api/products', expect: { status: 200 }, cron: '*/15 * * * *' }
+// The app's Playwright tests: the README's fixture that links the run to the server, and a flow whose stock step fails
+// on the shop's 503. They import `playwright/test`: the website has `playwright`, which carries the test runner.
+const playwrightSpec = 'e2e/order-flow.spec.ts'
+const playwrightFiles = {
+  'playwright.config.cjs': `module.exports = { testDir: 'e2e', workers: 1, use: {
+  baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:3000', trace: 'retain-on-failure', screenshot: 'only-on-failure' } }
+`,
+  'e2e/fixtures.ts': `import { test as base } from 'playwright/test'
+export * from 'playwright/test'
+const headers: Record<string, string> = JSON.parse(process.env.OBSERVE_CHECK_HEADERS ?? '{}')
+export const test = base.extend({
+  context: async ({ context, baseURL }, use) => {
+    const origin = baseURL && new URL(baseURL).origin
+    if (origin) await context.route((url) => url.origin === origin, (route) => route.fallback({ headers: { ...route.request().headers(), ...headers } }))
+    await use(context)
+  },
+})
+`,
+  [playwrightSpec]: `import { expect, test } from './fixtures'
+test('home page shows the shop', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Porto Shop' })).toBeVisible()
+})
+test('catalog lists the tiles', async ({ page }) => {
+  await page.goto('/api/products')
+  await expect(page.locator('body')).toContainText('Azulejo tile')
+})
+test('stock is shown for the cart', async ({ page }) => {
+  const response = await page.goto('/api/inventory')
+  expect(response?.status(), 'the inventory answers').toBe(200)
+})
+`,
+}
 const named = process.argv.slice(2)
 const unknown = named.filter(name => !shots.some(shot => shot.name === name))
 if (unknown.length) throw new Error(`no shot named ${unknown.join(', ')}; the shots are ${shots.map(shot => shot.name).join(', ')}`)
@@ -159,10 +218,17 @@ const port = await new Promise((resolve, reject) => {
 const base = `http://127.0.0.1:${port}`
 const shop = chosen.some(shot => shot.checks) ? await startShop() : undefined
 // The demo records sample visits (and goals over them) only with a semantic database; both files go with the run.
-const data = await mkdtemp(join(tmpdir(), 'observer-screenshots-'))
+// The real path: Playwright reports its files under it (macOS's /var is a link to /private/var).
+const data = await realpath(await mkdtemp(join(tmpdir(), 'observer-screenshots-')))
 // A real install always has an owner, and Settings needs one: created at startup, signed in below.
 const owner = { email: 'owner@example.com', password: `${randomBytes(18).toString('base64url')}Aa1` }
 await writeFile(join(data, 'owner-password'), owner.password, { mode: 0o600 })
+// The run's folder is the app root: its tests in e2e/, and Playwright through a link to the website's node_modules.
+if (chosen.some(shot => shot.playwright)) {
+  await symlink(fileURLToPath(new URL('../node_modules', import.meta.url)), join(data, 'node_modules'), 'dir')
+  await mkdir(join(data, 'e2e'))
+  for (const [file, text] of Object.entries(playwrightFiles)) await writeFile(join(data, file), text)
+}
 const observer = spawn(process.execPath, [bin, 'collector', '--demo', '--host', '127.0.0.1', '--port', String(port),
   '--trace-db', join(data, 'traces.sqlite'), '--semantic-db', join(data, 'sessions.sqlite'), '--auth-db', join(data, 'auth.sqlite'), '--root', data], {
   env: { ...process.env, OBSERVE_AI: 'mock', BROWSER: 'none', OBSERVE_OWNER_EMAIL: owner.email, OBSERVE_OWNER_PASSWORD_FILE: join(data, 'owner-password'),
@@ -171,6 +237,7 @@ const observer = spawn(process.execPath, [bin, 'collector', '--demo', '--host', 
 })
 let cookie
 let checksStarted
+let playwrightStarted
 const exited = new Promise(resolve => observer.once('exit', resolve))
 const stop = () => { if (observer.exitCode === null && observer.signalCode === null) observer.kill('SIGTERM') }
 process.once('SIGINT', () => { stop(); process.exit(130) })
@@ -232,6 +299,12 @@ function startChecks() {
     await api('/api/checks/manage', { action: 'import', checks: importedCheck })
   })()
   return checksStarted
+}
+
+/** Schedules the deployed test as Import tests does; the runner starts its first run 3 s later. */
+function startPlaywright() {
+  playwrightStarted ??= api('/api/checks/manage', { action: 'add_playwright', spec: playwrightSpec })
+  return playwrightStarted
 }
 
 /**
