@@ -38,6 +38,10 @@ export type { HomeMode }
 export interface HomeBoards { boards: Board[]; mode?: HomeMode }
 export type { FunnelStep, Goal, GoalDetail, GoalInput, GoalResult }
 export type { GoalTraces, StepTraces }
+export interface ConnectSettingsView {
+  endpoint: string; ingestKey: boolean; services: { name: string; lastSeenMs: number; spanCount: number }[]
+  rejected: { at: number; reason: 'missing' | 'wrong' } | null
+}
 export interface ConversionsReport { app: string; fromMs: number; toMs: number; bucketMs: number; goals: GoalResult[] }
 export interface GoalCatalog { routes: { route: string; views: number; sessions: number }[]; events: { type: string; count: number; sessions: number; fields: string[]; values: Record<string, (string | number | boolean)[]> }[] }
 export type { Block, BlockData, Board, BoardMessage, BoardTurnEvent, NewBlock, View }
@@ -83,6 +87,7 @@ export const api = {
   saveAlertSettings: (body: Pick<AlertSettingsView, 'enabled' | 'chatId'> & { botToken?: string | null }) =>
     post<AlertSettingsView>('/api/alerts/settings', body),
   testAlert: () => post<AlertDelivery>('/api/alerts/test', {}),
+  connectSettings: () => get<ConnectSettingsView>('/api/settings/connect'),
   mcpSettings: () => get<McpSettingsView>('/api/settings/mcp'),
   changeMcpKey: (body: McpKeyCommand) => post<McpKeyResult>('/api/settings/mcp', body),
   flowSources: () => get<FlowSource[]>('/api/flows/sources'),

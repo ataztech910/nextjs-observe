@@ -234,6 +234,7 @@ snapshot). The PostgreSQL tables `observer_auth.owner`, `observer_auth.sessions`
 | `n8n_sync_progress` | `settings/n8n-sync.ts` | `RecordStore` | `(connectionId, url, workflowId)` | put, find, conditional commit (8) | — |
 | `mqtt_connections` | `settings/mqtt.ts` | `RecordStore` | `id`, unique `(project, url, username)` | list, get, insert, update | — |
 | `mqtt_topics` | `settings/mqtt-subscriber.ts` | `RecordStore` | `(connectionId, topic)` | insert else update, find, delete beyond the 500 newest; written through the `TopicWrites` Strategy (in memory: newest message per topic, every 2 s) | — |
+| `ingest_rejections` | `settings/ingest-status.ts` | `RecordStore` | singleton (`id: 'last'`) | get, put at most once a minute per reason and instance | — |
 | `alert_settings` | `alerts/telegram.ts` | `RecordStore` | singleton | get, put | — |
 | `alert_deliveries` | `alerts/telegram.ts` | `RecordStore` | `id` | insert once, update status, find recent | — |
 | `alert_rules` | `alerts/rules.ts` | `RecordStore` | `id` | find, insert once, update, delete | — |
@@ -250,7 +251,7 @@ snapshot). The PostgreSQL tables `observer_auth.owner`, `observer_auth.sessions`
 | `semantic_task_jobs` | `collector/semantic-task-jobs.ts` | `RecordStore` | `id`, unique `(task, action, target)` | queue once, claim, finish by token (10), expire leases | — |
 | `check_settings` | `checks/management.ts` | `RecordStore` | `name` | find in `position` order; read, check and write in one transaction; put, delete | — |
 
-28 tables: 4 `AuthStore`, 24 `RecordStore`.
+29 tables: 4 `AuthStore`, 25 `RecordStore`.
 
 ## Order of work
 
