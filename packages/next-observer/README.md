@@ -311,6 +311,17 @@ sessions) is still kept only in `/data`.
 The project to deploy, its variables and what does not run there (MQTT, scheduled checks) are in
 [`deploy/vercel`](https://github.com/ataztech910/nextjs-observe/tree/master/deploy/vercel).
 
+### On Render
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/ataztech910/nextjs-observe)
+
+The button reads [`render.yaml`](https://github.com/ataztech910/nextjs-observe/blob/master/render.yaml). It creates one
+web service from the image on the Starter plan (0.5 CPU, 512 MB, about $7 a month) with a 1 GB disk on `/data`, so
+traces, the owner, settings and Semantic sessions survive restarts and redeploys. The form asks for the owner's email
+and password. The password needs at least 12 characters, an uppercase letter and a number, otherwise the service does
+not start. The ingest key is generated: in the app, set `OBSERVE_ENDPOINT` to the service's `onrender.com` URL and
+`OBSERVE_API_KEY` to the key from the service's Environment tab.
+
 
 ## Set up the instance owner
 

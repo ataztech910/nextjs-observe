@@ -1,0 +1,25 @@
+# "Deploy to Render": the observer (next-observer) from its published image, with a disk that keeps all its data.
+# Button: https://render.com/deploy?repo=https://github.com/ataztech910/nextjs-observe
+# The image and its variables: packages/next-observer/README.md, "With Docker".
+services:
+  - type: web
+    name: next-observer
+    runtime: image
+    image:
+      url: ghcr.io/ataztech910/next-observer:0.3
+    plan: starter
+    healthCheckPath: /health
+    # Traces, the owner, settings and Semantic sessions survive restarts and redeploys.
+    disk:
+      name: observer-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      # The ingest key: your app sends it as OBSERVE_API_KEY.
+      - key: OBSERVE_API_KEY
+        generateValue: true
+      # The first owner, created on the first start, so nobody else can claim the public address.
+      - key: OBSERVE_OWNER_EMAIL
+        sync: false
+      - key: OBSERVE_OWNER_PASSWORD
+        sync: false
