@@ -1,0 +1,16 @@
+/* The design's code block and copy button (shared.tsx), on the tokens from src/css/custom.css. */
+
+.copy { position: relative; border: 0; background: transparent; padding: 6px; display: inline-flex; color: var(--muted-foreground); border-radius: 4px; cursor: pointer; }
+.copy:hover { color: var(--primary); background: var(--accent); }
+.copyLabel { position: absolute; right: 0; bottom: 100%; font: 10px var(--ifm-font-family-base); padding: 4px; border-radius: 3px; background: var(--accent); color: var(--primary); white-space: nowrap; }
+.code { min-width: 0; border: 1px solid var(--code-border); border-radius: 8px; background: var(--code-bg); color: var(--code-text); overflow: hidden; }
+.codeHeader { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--code-border); padding: 4px 13px; height: 39px; }
+.codeHeader > span { font: 11px var(--ifm-font-family-monospace); color: var(--code-muted); }
+.codeHeader .copy { color: var(--code-muted); }
+.tabs { display: flex; gap: 20px; align-self: stretch; }
+.tabs button { font: 11px var(--ifm-font-family-monospace); border: 0; padding: 0; background: none; color: var(--code-muted); position: relative; cursor: pointer; }
+.tabs button[aria-selected='true'] { color: var(--code-text); }
+.tabs button[aria-selected='true']::after { content: ''; height: 2px; position: absolute; bottom: -4px; left: 0; right: 0; background: var(--primary); }
+.code pre { margin: 0; padding: 19px 20px 23px; background: none; color: inherit; font: 12px/2 var(--ifm-font-family-monospace); overflow-x: auto; }
+.line { display: flex; gap: 19px; white-space: pre; }
+.lineNumber { color: var(--code-muted); user-select: none; }
