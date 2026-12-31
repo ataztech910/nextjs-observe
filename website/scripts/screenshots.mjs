@@ -4,7 +4,8 @@
 // named, as in `npm run screenshots -- goals board`.
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -21,7 +22,12 @@ const checkout = 'POST /api/checkout'
  * do before the shot, and whether the regression banner stays in it.
  */
 const shots = [
-  { name: 'overview', path: () => '/', ready: 'text=Slowest', banner: true },
+  // The request charts, which the page describes, sit below Recorded traffic once the demo records visits.
+  { name: 'overview', path: () => '/', ready: 'text=Activity over time', banner: true, act: async page => {
+    await page.getByText('Slowest').first().waitFor()
+    await page.waitForTimeout(500) // Recorded traffic settles above the charts
+    await page.getByText('Requests', { exact: true }).first().evaluate(title => window.scrollBy(0, title.getBoundingClientRect().top - 24))
+  } },
   { name: 'errors', path: () => '/errors', ready: 'text=occurrences' },
   { name: 'traces', path: () => '/traces', ready: 'role=columnheader[name="Trace"]' },
   { name: 'trace', path: ids => `/traces/${ids.trace}`, ready: 'text=Where the time went' },
@@ -38,6 +44,19 @@ const shots = [
   { name: 'goal-traces', path: ids => `/goals/${ids.goal}`, ready: 'text=Where visits dropped off', act: page => page.getByText('Next to the traces').scrollIntoViewIfNeeded() },
   { name: 'board', path: ids => `/boards/${ids.board}`, ready: 'text=Checkout p95 by version' },
   { name: 'board-edit', path: ids => `/boards/${ids.board}`, ready: 'text=Checkout p95 by version', act: page => page.getByRole('button', { name: 'Edit layout' }).click() },
+  // The demo's detector starts these on its own, with the mock model: they need a minute of live traffic.
+  { name: 'investigations', path: () => '/chat', ready: 'text=Pin to board', timeout: 90_000 },
+  { name: 'investigation-cards', path: () => '/chat', ready: 'text=Pin to board', timeout: 90_000, act: page => page.getByText('Recent traces').first().evaluate(card => card.scrollIntoView({ block: 'start' })) },
+  {
+    // Not saved: a provider chosen, its models from the public reference catalog, a model's rates filled in.
+    name: 'settings-ai', path: () => '/settings', ready: 'role=button[name="AI models"]',
+    act: async page => {
+      await page.getByLabel('Provider').selectOption('anthropic')
+      const model = page.locator('select:has(option[value^="claude"])')
+      await model.waitFor({ timeout: 15_000 })
+      await model.selectOption(await model.locator('option[value^="claude"]').first().getAttribute('value'))
+    },
+  },
 ]
 const named = process.argv.slice(2)
 const unknown = named.filter(name => !shots.some(shot => shot.name === name))
@@ -53,10 +72,15 @@ const port = await new Promise((resolve, reject) => {
 const base = `http://127.0.0.1:${port}`
 // The demo records sample visits (and goals over them) only with a semantic database; both files go with the run.
 const data = await mkdtemp(join(tmpdir(), 'observer-screenshots-'))
+// A real install always has an owner, and Settings needs one: created at startup, signed in below.
+const owner = { email: 'owner@example.com', password: `${randomBytes(18).toString('base64url')}Aa1` }
+await writeFile(join(data, 'owner-password'), owner.password, { mode: 0o600 })
 const observer = spawn(process.execPath, [bin, 'collector', '--demo', '--host', '127.0.0.1', '--port', String(port),
-  '--trace-db', join(data, 'traces.sqlite'), '--semantic-db', join(data, 'sessions.sqlite')], {
-  env: { ...process.env, OBSERVE_AI: 'mock', BROWSER: 'none' }, stdio: ['ignore', 'ignore', 'inherit'],
+  '--trace-db', join(data, 'traces.sqlite'), '--semantic-db', join(data, 'sessions.sqlite'), '--auth-db', join(data, 'auth.sqlite')], {
+  env: { ...process.env, OBSERVE_AI: 'mock', BROWSER: 'none', OBSERVE_OWNER_EMAIL: owner.email, OBSERVE_OWNER_PASSWORD_FILE: join(data, 'owner-password') },
+  stdio: ['ignore', 'ignore', 'inherit'],
 })
+let cookie
 const exited = new Promise(resolve => observer.once('exit', resolve))
 const stop = () => { if (observer.exitCode === null && observer.signalCode === null) observer.kill('SIGTERM') }
 process.once('SIGINT', () => { stop(); process.exit(130) })
@@ -64,6 +88,11 @@ process.once('SIGINT', () => { stop(); process.exit(130) })
 let browser
 try {
   await waitForHealth()
+  const login = await fetch(`${base}/api/auth/login`, {
+    method: 'POST', headers: { origin: base, 'content-type': 'application/json' }, body: JSON.stringify(owner),
+  })
+  if (!login.ok) throw new Error(`sign-in failed: ${login.status} ${await login.text()}`)
+  cookie = login.headers.get('set-cookie').split(';')[0]
   const ids = {}
   // A slow checkout of v2 that also failed to send its receipt: the critical path and an error in one trace.
   const slow = await api(`/api/traces?operation=${encodeURIComponent(checkout)}&minDurationMs=2000&limit=20`)
@@ -82,10 +111,13 @@ try {
   }
 
   browser = await chromium.launch()
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark', locale: 'en-US' })
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark', locale: 'en-US' })
+  const [name, value] = cookie.split(/=(.*)/)
+  await context.addCookies([{ name, value, url: base }])
+  const page = await context.newPage()
   for (const shot of chosen) {
     await page.goto(base + shot.path(ids))
-    await page.locator(shot.ready).first().waitFor({ timeout: 15_000 })
+    await page.locator(shot.ready).first().waitFor({ timeout: shot.timeout ?? 15_000 })
     const banner = page.getByRole('heading', { name: /looks like a regression/ })
     if (shot.banner) await banner.waitFor({ timeout: 15_000 })
     else if (await banner.isVisible()) await page.getByRole('button', { name: 'Dismiss' }).last().click()
@@ -103,8 +135,8 @@ try {
 
 /** GET, or POST a JSON body from the observer's own origin as its UI does. */
 async function api(path, body) {
-  const res = await fetch(base + path, body === undefined ? {} : {
-    method: 'POST', headers: { origin: base, 'content-type': 'application/json' }, body: JSON.stringify(body),
+  const res = await fetch(base + path, body === undefined ? { headers: { cookie } } : {
+    method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' }, body: JSON.stringify(body),
   })
   if (!res.ok) throw new Error(`${body === undefined ? 'GET' : 'POST'} ${path}: ${res.status} ${await res.text()}`)
   return res.json()
