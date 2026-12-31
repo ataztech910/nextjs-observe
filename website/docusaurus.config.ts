@@ -50,6 +50,7 @@ const config: Config = {
       logo: { alt: 'next-observe', src: 'img/logo.svg' },
       items: [
         { type: 'doc', docId: 'getting-started', label: 'Getting started', position: 'left' },
+        { to: '/deploy', label: 'Deploy', position: 'left' },
         { href: 'https://www.npmjs.com/package/next-observer', label: 'npm', position: 'right' },
         { href: 'https://github.com/ataztech910/nextjs-observe', label: 'GitHub', position: 'right' },
       ],
@@ -62,6 +63,15 @@ const config: Config = {
           items: [
             { label: 'What next-observe is', to: '/docs' },
             { label: 'Getting started', to: '/docs/getting-started' },
+          ],
+        },
+        {
+          title: 'Deploy',
+          items: [
+            { label: 'Railway', to: '/deploy' },
+            { label: 'Render', to: '/deploy' },
+            { label: 'Docker', to: '/deploy' },
+            { label: 'Vercel', to: '/deploy' },
           ],
         },
         {
