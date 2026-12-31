@@ -147,6 +147,9 @@ a code { color: inherit; }
 .theme-admonition-note svg, .theme-admonition-info svg, .theme-admonition-tip svg { fill: var(--primary); }
 .theme-admonition-warning svg, .theme-admonition-danger svg, .theme-admonition-caution svg { fill: var(--warning); }
 
+/* Screenshots of the observer UI: dark, so they get an edge on a light page */
+.markdown img { display: block; border: 1px solid var(--border); border-radius: var(--ifm-global-radius); margin: 16px 0 24px; }
+
 /* On this page */
 .table-of-contents { border-left: 0 !important; font-size: 12px; }
 .table-of-contents__link { display: block; color: var(--muted-foreground); border-left: 1px solid var(--border); padding: 4px 12px; }
