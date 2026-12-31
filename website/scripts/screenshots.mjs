@@ -154,6 +154,36 @@ const shots = [
       await page.getByRole('heading', { name: 'Observer MCP' }).evaluate(title => title.scrollIntoView({ block: 'start' }))
     },
   },
+  // Alert rules over the demo, the stand's n8n and broker. Telegram isn't connected: deliveries are recorded as skipped.
+  {
+    name: 'alerts', flows: true, alerts: true, path: () => '/alerts', ready: 'role=heading[name="Alert rules"]',
+    act: async (page, ids) => {
+      await startAlerts(ids)
+      await page.reload()
+      await page.getByText('Scanners went quiet').waitFor()
+    },
+  },
+  {
+    name: 'alert-rule', flows: true, alerts: true, path: () => '/alerts', ready: 'role=button[name="Add rule"]',
+    act: async page => {
+      await page.getByRole('button', { name: 'Add rule' }).click()
+      await page.getByLabel('Rule name').fill('Checkout conversion low')
+      await page.getByLabel('Trigger').selectOption('goal')
+      await page.locator('select[name=goal]').selectOption({ label: 'shop · Purchase funnel' })
+      await page.getByLabel('Metric').selectOption('conversion')
+      await page.getByLabel('Alert when below').fill('5')
+      await page.getByLabel('Minimum visits').fill('20')
+      await page.getByLabel('Minimum time between alerts (minutes)').fill('60')
+    },
+  },
+  {
+    name: 'alert-history', flows: true, alerts: true, path: () => '/alerts', ready: 'role=heading[name="Delivery history"]',
+    act: async (page, ids) => {
+      await startAlerts(ids)
+      await page.getByRole('cell', { name: 'Workflow', exact: true }).waitFor({ timeout: 90_000 })
+      await page.getByRole('heading', { name: 'Delivery history' }).evaluate(title => title.scrollIntoView({ block: 'start' }))
+    },
+  },
 ]
 const mqttSection = page => page.locator('section').filter({ has: page.getByRole('heading', { name: 'MQTT', exact: true }) })
 // The app's observe.checks.mjs, every 5 s so that the bars fill within a minute, and a test imported in the UI.
@@ -208,6 +238,8 @@ const chosen = (named.length ? shots.filter(shot => named.includes(shot.name)) :
   if (shot.flows && !stand) console.log(`skipped ${shot.name}: no n8n stand, run npm run flows-stand -- up first`)
   return !shot.flows || stand
 })
+// External alert events need an ingest key: a throwaway one for this run, which the shop then sends with its spans.
+const ingestKey = chosen.some(shot => shot.alerts) ? randomBytes(24).toString('base64url') : undefined
 
 const port = await new Promise((resolve, reject) => {
   const probe = createServer().once('error', reject).listen(0, '127.0.0.1', () => {
@@ -232,12 +264,13 @@ if (chosen.some(shot => shot.playwright)) {
 const observer = spawn(process.execPath, [bin, 'collector', '--demo', '--host', '127.0.0.1', '--port', String(port),
   '--trace-db', join(data, 'traces.sqlite'), '--semantic-db', join(data, 'sessions.sqlite'), '--auth-db', join(data, 'auth.sqlite'), '--root', data], {
   env: { ...process.env, OBSERVE_AI: 'mock', BROWSER: 'none', OBSERVE_OWNER_EMAIL: owner.email, OBSERVE_OWNER_PASSWORD_FILE: join(data, 'owner-password'),
-    ...(shop ? { OBSERVE_APP_URL: shop.url } : {}) },
+    ...(shop ? { OBSERVE_APP_URL: shop.url } : {}), ...(ingestKey ? { OBSERVE_API_KEY: ingestKey } : {}) },
   stdio: ['ignore', 'ignore', 'inherit'],
 })
 let cookie
 let checksStarted
 let playwrightStarted
+let alertsStarted
 const exited = new Promise(resolve => observer.once('exit', resolve))
 const stop = () => { if (observer.exitCode === null && observer.signalCode === null) observer.kill('SIGTERM') }
 process.once('SIGINT', () => { stop(); process.exit(130) })
@@ -336,7 +369,7 @@ async function startShop() {
         status: failed ? { code: 2, message } : { code: 0 },
         events: failed ? [{ name: 'exception', timeUnixNano: `${Date.now()}000000`, attributes: [attr('exception.message', message)] }] : [],
       }
-      void fetch(`${base}/v1/traces`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+      void fetch(`${base}/v1/traces`, { method: 'POST', headers: { 'content-type': 'application/json', ...(ingestKey ? { 'x-api-key': ingestKey } : {}) }, body: JSON.stringify({
         resourceSpans: [{ resource: { attributes: [attr('service.name', 'shop'), attr('service.version', 'v2')] }, scopeSpans: [{ scope: { name: 'shop' }, spans: [span] }] }],
       }) }).catch(() => { /* the observer is stopping */ })
     }, ms)
@@ -392,6 +425,34 @@ async function connectStand(slow, ids) {
     await new Promise(resolve => setTimeout(resolve, 1000))
   }
   throw new Error('the observer did not import the stand\'s runs within 90 s')
+}
+
+/**
+ * Adds five rules as the Alerts page does, then real events: two from the app (one no rule matches), a test
+ * notification and one more failed order in n8n, which reaches the rule after the observer's next import.
+ */
+function startAlerts(ids) {
+  alertsStarted ??= (async () => {
+    const [source] = await api('/api/flows/sources')
+    const [broker] = await api('/api/settings/mqtt')
+    const rules = [
+      { name: 'Checks keep failing', cooldownMinutes: 30, condition: { kind: 'incident', event: 'check_failed' } },
+      { name: 'Shop reports', cooldownMinutes: 0, condition: { kind: 'external', app: 'shop' } },
+      { name: 'Purchases dropped', cooldownMinutes: 60, condition: { kind: 'goal', goalId: ids.goal, window: '24h', metric: 'converted', below: 10, minVisits: 20 } },
+      { name: 'Order intake failed', cooldownMinutes: 0, condition: { kind: 'flow', sourceId: source.id, workflowId: stand.workflowId } },
+      { name: 'Scanners went quiet', cooldownMinutes: 0, condition: { kind: 'heartbeat', connectionId: broker.id, filter: 'devices/+/events' } },
+    ]
+    for (const rule of rules) await api('/api/alerts/rules', { action: 'create', rule: { ...rule, enabled: true } })
+    const event = async body => {
+      const res = await fetch(`${base}/api/alerts/events`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': ingestKey }, body: JSON.stringify(body) })
+      if (!res.ok) throw new Error(`POST /api/alerts/events: ${res.status} ${await res.text()}`)
+    }
+    await event({ app: 'warehouse', id: 'restock-77', title: 'Restock delayed', body: 'Supplier did not confirm the azulejo tiles.' })
+    await event({ app: 'shop', id: 'refund-4411', title: 'Refund failed', body: 'The payment provider refused the refund of order 1012.', traceId: ids.order.trace_id })
+    await api('/api/alerts/test', {})
+    await fetch(stand.webhook, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ event_id: 'order-1013', trace_id: ids.order.trace_id, fail: true, items: 1 }) })
+  })()
+  return alertsStarted
 }
 
 /** Publishes as a device would, through the broker's listener inside its container that needs no password. */
