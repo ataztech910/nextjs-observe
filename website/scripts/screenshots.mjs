@@ -112,6 +112,16 @@ const shots = [
       await page.getByTestId('trace-check').waitFor()
     },
   },
+  // With the run's ingest key: one span sent with a wrong key shows up as the last refused request.
+  {
+    name: 'settings-connect', ingest: true, path: () => '/settings?section=connect', ready: 'role=heading[name="Ingest key"]',
+    act: async page => {
+      const refused = await fetch(`${base}/v1/traces`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'an-old-key' }, body: '{}' })
+      if (refused.status !== 401) throw new Error(`a wrong ingest key got ${refused.status}, not 401`)
+      await page.reload()
+      await page.getByText('wrong key').waitFor()
+    },
+  },
   // These five need the local n8n and broker of `npm run flows-stand -- up`; without them they are skipped.
   {
     name: 'settings-n8n', flows: true, path: () => '/settings?section=integrations', ready: 'text=runs imported',
@@ -156,7 +166,7 @@ const shots = [
   },
   // Alert rules over the demo, the stand's n8n and broker. Telegram isn't connected: deliveries are recorded as skipped.
   {
-    name: 'alerts', flows: true, alerts: true, path: () => '/alerts', ready: 'role=heading[name="Alert rules"]',
+    name: 'alerts', flows: true, ingest: true, path: () => '/alerts', ready: 'role=heading[name="Alert rules"]',
     act: async (page, ids) => {
       await startAlerts(ids)
       await page.reload()
@@ -164,7 +174,7 @@ const shots = [
     },
   },
   {
-    name: 'alert-rule', flows: true, alerts: true, path: () => '/alerts', ready: 'role=button[name="Add rule"]',
+    name: 'alert-rule', flows: true, ingest: true, path: () => '/alerts', ready: 'role=button[name="Add rule"]',
     act: async page => {
       await page.getByRole('button', { name: 'Add rule' }).click()
       await page.getByLabel('Rule name').fill('Checkout conversion low')
@@ -177,7 +187,7 @@ const shots = [
     },
   },
   {
-    name: 'alert-history', flows: true, alerts: true, path: () => '/alerts', ready: 'role=heading[name="Delivery history"]',
+    name: 'alert-history', flows: true, ingest: true, path: () => '/alerts', ready: 'role=heading[name="Delivery history"]',
     act: async (page, ids) => {
       await startAlerts(ids)
       await page.getByRole('cell', { name: 'Workflow', exact: true }).waitFor({ timeout: 90_000 })
@@ -239,7 +249,7 @@ const chosen = (named.length ? shots.filter(shot => named.includes(shot.name)) :
   return !shot.flows || stand
 })
 // External alert events need an ingest key: a throwaway one for this run, which the shop then sends with its spans.
-const ingestKey = chosen.some(shot => shot.alerts) ? randomBytes(24).toString('base64url') : undefined
+const ingestKey = chosen.some(shot => shot.ingest) ? randomBytes(24).toString('base64url') : undefined
 
 const port = await new Promise((resolve, reject) => {
   const probe = createServer().once('error', reject).listen(0, '127.0.0.1', () => {
