@@ -1,7 +1,12 @@
 import type { SidebarsConfig } from '@docusaurus/plugin-content-docs'
 
 const sidebars: SidebarsConfig = {
-  docs: ['intro', 'getting-started', 'runs'],
+  // The design's groups; a group appears once it has a page.
+  docs: [
+    { type: 'category', label: 'Introduction', collapsible: false, items: ['intro', 'getting-started'] },
+    { type: 'category', label: 'Observer (next-observer)', collapsible: false, items: ['the-ui'] },
+    { type: 'category', label: 'Production', collapsible: false, items: ['runs'] },
+  ],
 }
 
 export default sidebars

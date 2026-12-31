@@ -5,7 +5,8 @@
   "scripts": {
     "start": "docusaurus start",
     "build": "docusaurus build",
-    "serve": "docusaurus serve"
+    "serve": "docusaurus serve",
+    "screenshots": "node scripts/screenshots.mjs"
   },
   "dependencies": {
     "@docusaurus/core": "^3.10.2",
@@ -16,5 +17,8 @@
   },
   "engines": {
     "node": ">=20.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.1"
   }
 }
