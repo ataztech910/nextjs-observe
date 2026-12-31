@@ -6,7 +6,7 @@ const sidebars: SidebarsConfig = {
     { type: 'category', label: 'Introduction', collapsible: false, items: ['intro', 'getting-started'] },
     { type: 'category', label: 'Observer (next-observer)', collapsible: false, items: ['the-ui', 'goals-and-funnels', 'ai-agents', 'models', 'your-own-specialists', 'scheduled-checks', 'playwright-tests', 'alerts', 'boards'] },
     { type: 'category', label: 'Integrations', collapsible: false, items: ['n8n', 'mqtt', 'mcp', 'assistant-skills'] },
-    { type: 'category', label: 'Production', collapsible: false, items: ['on-a-server', 'owner-and-sign-in', 'runs'] },
+    { type: 'category', label: 'Production', collapsible: false, items: ['on-a-server', 'owner-and-sign-in', 'databases', 'runs'] },
   ],
 }
 
