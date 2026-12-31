@@ -645,14 +645,19 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
 
 /**
  * The observer `next-observer start` builds, for a serverless platform: from `env`, everything in PostgreSQL, owner
- * authentication and semantic data on, public (`0.0.0.0`: HTTPS OBSERVE_PUBLIC_URL and OBSERVE_API_KEY required).
- * Requests go to `collector.handle`.
+ * authentication and semantic data on, public (`0.0.0.0`: OBSERVE_API_KEY and an HTTPS OBSERVE_PUBLIC_URL required; the
+ * URL defaults to Vercel's production URL). Requests go to `collector.handle`.
  */
-export async function serverlessObserver(env: Env): Promise<Collector> {
+export async function serverlessObserver(given: Env): Promise<Collector> {
   const cwd = process.cwd()
+  // PostgreSQL is the only storage that lasts here, so a database URL alone chooses it.
+  const env = !given.OBSERVE_STORAGE?.trim() && given.OBSERVE_DATABASE_URL?.trim() ? { ...given, OBSERVE_STORAGE: 'postgres' } : given
+  // Vercel names the production domain (without a scheme) before anyone knows the project's URL.
+  const vercel = env.VERCEL_PROJECT_PRODUCTION_URL?.trim()
+  const publicUrl = env.OBSERVE_PUBLIC_URL?.trim() || (vercel ? `https://${vercel}` : undefined)
   // On PostgreSQL the auth path names no file and semantic data goes to the records database: ':memory:' only turns them on.
   const args: CliArgs = { command: 'start', serverless: true, root: cwd, port: 0, host: '0.0.0.0', apiKey: env.OBSERVE_API_KEY,
-    authDb: ':memory:', publicUrl: env.OBSERVE_PUBLIC_URL, semanticDb: ':memory:', demo: false, proxy: false, nextArgs: [] }
+    authDb: ':memory:', publicUrl, semanticDb: ':memory:', demo: false, proxy: false, nextArgs: [] }
   const { collector } = await start(args, {
     env, cwd, log: (line) => console.log(line), shutdownSignal: new Promise(() => {}),
     spawn: () => { throw new Error('no child processes on a serverless platform') },

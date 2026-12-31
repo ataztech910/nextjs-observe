@@ -27,9 +27,9 @@ and metrics.
 
 | Variable | Value |
 |---|---|
-| `OBSERVE_STORAGE` | `postgres` |
 | `OBSERVE_DATABASE_URL` | the connection string from step 1 |
-| `OBSERVE_PUBLIC_URL` | `https://<your-project>.vercel.app` (or your domain) |
+| `OBSERVE_STORAGE` | optional: `postgres`, the default when `OBSERVE_DATABASE_URL` is set |
+| `OBSERVE_PUBLIC_URL` | optional: defaults to the production URL (`VERCEL_PROJECT_PRODUCTION_URL`); set it for another domain |
 | `OBSERVE_API_KEY` | a long random ingest key; the app sends it with its telemetry |
 | `CRON_SECRET` | a long random string; Vercel Cron sends it to `/api/cron` |
 
