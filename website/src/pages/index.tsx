@@ -52,7 +52,7 @@ export default function Home() {
             <span className={styles.dot} />NEXT-OBSERVER {version} <span className={styles.dash}>—</span> NOW AVAILABLE<ArrowRight size={12} />
           </Link>
           <h1 className={styles.title}>next-observe<span>.</span></h1>
-          <p className={styles.tagline}>OpenTelemetry for Next.js,<br />with AI agents that investigate on their own.</p>
+          <p className={styles.tagline}>Know what broke before your users tell you.<br />OpenTelemetry for Next.js in one command, with AI agents that find the cause.</p>
           <div className={styles.install}>
             <Terminal size={16} />
             <code><span className={styles.prompt}>$</span> npx next-observer init</code>
