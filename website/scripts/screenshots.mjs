@@ -18,6 +18,17 @@ const out = fileURLToPath(new URL('../static/img/docs/', import.meta.url))
 if (!existsSync(bin)) throw new Error(`no observer build at ${bin}: run npm run build in packages/next-observer`)
 
 const checkout = 'POST /api/checkout'
+/** Opens the newest demo visit that paid, and in its timeline the payment step. */
+async function openPaidVisit(page) {
+  const rows = page.getByRole('complementary', { name: 'Recorded sessions' }).locator('button[aria-pressed]')
+  const paid = page.locator('[aria-label="Session timeline"] button[aria-expanded]', { hasText: 'Paid for the order' })
+  for (let i = 0; i < 40 && !(await paid.count()); i++) {
+    await rows.nth(i).click()
+    await paid.waitFor({ timeout: 1500 }).catch(() => {})
+  }
+  await paid.first().click()
+  await page.getByRole('button', { name: 'Open details' }).waitFor()
+}
 /**
  * One entry per shot: the page (from the ids of the demo's trace, goal and board), what shows it has loaded, what to
  * do before the shot, and whether the regression banner stays in it.
@@ -36,6 +47,14 @@ const shots = [
   { name: 'use-observe-span', path: ids => `/traces/${ids.trace}`, ready: 'text=Where the time went', act: async page => {
     await page.locator('[data-span-name="chargePayment"]').first().click()
     await page.getByTestId('span-details').getByText('lib/payment.ts').waitFor()
+  } },
+  // A demo visit in Semantic; ?replay= shows the Replay buttons a local app gets from OBSERVE_SEMANTIC_REPLAY_URL.
+  { name: 'semantic', path: () => '/semantic?replay=http%3A%2F%2Flocalhost%3A3000', ready: '[aria-label="Session timeline"]', act: openPaidVisit },
+  { name: 'semantic-details', path: () => '/semantic?replay=http%3A%2F%2Flocalhost%3A3000', ready: '[aria-label="Session timeline"]', act: async page => {
+    await openPaidVisit(page)
+    await page.getByRole('button', { name: 'Open details' }).click()
+    await page.getByRole('link', { name: 'Open trace' }).waitFor()
+    await page.getByText('Checkpoint JSON').click()
   } },
   { name: 'operation', path: () => `/operation?name=${encodeURIComponent(checkout)}&service=shop`, ready: 'text=Latency distribution' },
   { name: 'goals', path: () => '/goals', ready: 'text=Purchase funnel' },
