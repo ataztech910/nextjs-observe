@@ -122,6 +122,15 @@ const shots = [
       await page.getByText('wrong key').waitFor()
     },
   },
+  // The switch filled in but not submitted: no database is needed, and the field masks the URL.
+  {
+    name: 'settings-database', path: () => '/settings?section=database', ready: 'role=heading[name="Telemetry database"]',
+    act: async page => {
+      await page.getByLabel('Destination').first().selectOption('postgres') // "Existing data" mentions the destination too
+      await page.getByLabel('Connection URL').fill('postgresql://observer:example@db.example.com:5432/postgres?sslmode=verify-full')
+      await page.getByLabel('Existing data').selectOption('copy')
+    },
+  },
   // The sign-in pages. Setup and activation run on observers of their own: this one has its owner and no activation.
   {
     name: 'owner-setup', separate: 'setup', path: () => '/setup', ready: 'role=heading[name="Create the instance owner"]',
