@@ -2,7 +2,7 @@
 // workshop "shop" scenario), opens each page in headless Chromium and writes static/img/docs/<name>.png.
 // Run `npm run build` in packages/next-observer first, then `npm run screenshots` here: all shots, or only the ones
 // named, as in `npm run screenshots -- goals board`.
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -57,18 +57,38 @@ const shots = [
       await model.selectOption(await model.locator('option[value^="claude"]').first().getAttribute('value'))
     },
   },
-  // These three need the local n8n of `npm run flows-stand -- up`; without it they are skipped.
+  // These five need the local n8n and broker of `npm run flows-stand -- up`; without them they are skipped.
   {
     name: 'settings-n8n', flows: true, path: () => '/settings?section=integrations', ready: 'text=runs imported',
     act: async page => {
-      await page.getByRole('button', { name: 'Edit connection' }).click()
+      await page.getByRole('button', { name: 'Edit connection' }).first().click()
       await page.getByRole('button', { name: 'Test connection' }).click()
       await page.getByText('n8n reachable').waitFor()
     },
   },
   { name: 'flows', flows: true, path: () => '/flows', ready: 'role=table[name="Monitored workflows"]' },
   { name: 'flow-run', flows: true, path: ids => ids.run, ready: 'text=View trace' },
+  // Last, so that the other shots fill the minute after which the silent topics miss their heartbeat.
+  {
+    name: 'settings-mqtt', flows: true, path: () => '/settings?section=integrations', ready: 'text=missed the heartbeat', timeout: 150_000,
+    act: async (page, ids) => {
+      publish('devices/scanner-1/events', ids.order) // the scanner reports the failed order: a live message
+      await page.locator('td', { hasText: ids.order.event_id }).waitFor({ timeout: 15_000 })
+      await mqttSection(page).evaluate(section => section.scrollIntoView({ block: 'start' }))
+    },
+  },
+  {
+    name: 'mqtt-connect', flows: true, path: () => '/settings?section=integrations', ready: 'role=heading[name="MQTT"]',
+    act: async page => {
+      const mqtt = mqttSection(page)
+      await mqtt.getByRole('button', { name: 'Edit connection' }).click()
+      await mqtt.getByRole('button', { name: 'Test connection' }).click()
+      await mqtt.getByText('Connected and subscribed').waitFor()
+      await mqtt.evaluate(section => section.scrollIntoView({ block: 'start' }))
+    },
+  },
 ]
+const mqttSection = page => page.locator('section').filter({ has: page.getByRole('heading', { name: 'MQTT', exact: true }) })
 const named = process.argv.slice(2)
 const unknown = named.filter(name => !shots.some(shot => shot.name === name))
 if (unknown.length) throw new Error(`no shot named ${unknown.join(', ')}; the shots are ${shots.map(shot => shot.name).join(', ')}`)
@@ -126,7 +146,7 @@ try {
       { title: 'Errors', source: { kind: 'errors', service: 'shop', window: '1h' } },
     ] })
   }
-  if (chosen.some(shot => shot.flows)) ids.run = await connectStand(slow)
+  if (chosen.some(shot => shot.flows)) await connectStand(slow, ids)
 
   browser = await chromium.launch()
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark', locale: 'en-US' })
@@ -139,7 +159,7 @@ try {
     const banner = page.getByRole('heading', { name: /looks like a regression/ })
     if (shot.banner) await banner.waitFor({ timeout: 15_000 })
     else if (await banner.isVisible()) await page.getByRole('button', { name: 'Dismiss' }).last().click()
-    await shot.act?.(page)
+    await shot.act?.(page, ids)
     await page.waitForTimeout(800) // charts animate in
     await page.screenshot({ path: `${out}${shot.name}.png` })
     console.log(`static/img/docs/${shot.name}.png`)
@@ -161,32 +181,48 @@ async function api(path, body) {
 }
 
 /**
- * Sends the stand's workflow 12 orders (4 fail) once, each carrying a demo trace id, then connects the stand to the
- * observer as its Settings form does and waits for the import. Returns the page of a failed run.
+ * Sends the stand's workflow 12 orders (4 fail), each carrying a trace id of this run's demo, connects n8n and the
+ * broker to the observer as the Settings forms do and waits for the import. Sets the page of the last failed run and
+ * that order's ids, which a device message carries later. A stand takes one screenshots run: its runs point at this
+ * demo's traces.
  */
-async function connectStand(slow) {
+async function connectStand(slow, ids) {
   const n8n = path => fetch(`${stand.url}/api/v1${path}`, { headers: { 'X-N8N-API-KEY': stand.key } }).then(res => res.json())
-  if (!(await n8n(`/executions?workflowId=${stand.workflowId}&limit=1`)).data.length) {
-    const traces = (await api('/api/traces?limit=40')).map(t => t.traceId)
-    const failing = slow.filter(t => t.errorCount > 0).map(t => t.traceId)
-    for (let i = 0; i < 12; i++) {
-      const fail = i % 3 === 2
-      await fetch(stand.webhook, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
-        event_id: `order-${1001 + i}`, trace_id: fail ? failing[i % failing.length] ?? traces[i] : traces[i], fail, items: 1 + i % 3,
-      }) })
-    }
-    await new Promise(resolve => setTimeout(resolve, 2000)) // the runs finish in n8n
+  if ((await n8n(`/executions?workflowId=${stand.workflowId}&limit=1`)).data.length) {
+    throw new Error('the n8n stand already has runs: npm run flows-stand -- down, then up')
   }
+  const traces = (await api('/api/traces?limit=40')).map(t => t.traceId)
+  const failing = slow.filter(t => t.errorCount > 0).map(t => t.traceId)
+  for (let i = 0; i < 12; i++) {
+    const fail = i % 3 === 2
+    const order = { event_id: `order-${1001 + i}`, trace_id: fail ? failing[i % failing.length] ?? traces[i] : traces[i] }
+    if (fail) ids.order = order // the newest failed order: Open run looks at the 10 runs nearest the message
+    await fetch(stand.webhook, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...order, fail, items: 1 + i % 3 }) })
+  }
+  await new Promise(resolve => setTimeout(resolve, 2000)) // the runs finish in n8n
   const target = { url: stand.url, key: stand.key }
   const { workflows } = await api('/api/settings/n8n/test', target)
   await api('/api/settings/n8n', { ...target, project: 'shop', historyDays: 7, workflowIds: workflows.map(w => w.id) })
+
+  // A scanner's last message, kept by the broker; a freezer that never reports. Both miss their heartbeat after a minute.
+  publish('devices/scanner-2/events', { event_id: 'scan-0907' }, true)
+  const broker = { url: stand.mqtt.url, username: stand.mqtt.username, password: stand.mqtt.password,
+    topics: ['devices/+/events', 'devices/freezer-2/heartbeat'], heartbeats: { 'devices/+/events': 60, 'devices/freezer-2/heartbeat': 60 } }
+  await api('/api/settings/mqtt/test', broker)
+  await api('/api/settings/mqtt', { ...broker, project: 'shop' })
+
   const until = Date.now() + 90_000
   while (Date.now() < until) {
     const [run] = (await api('/api/flows/runs?status=failed')).runs
-    if (run && (await api('/api/flows/report')).total.runs >= 12) return `/flows/${run.sourceId}/runs/${run.id}`
+    if (run && (await api('/api/flows/report')).total.runs >= 12) { ids.run = `/flows/${run.sourceId}/runs/${run.id}`; return }
     await new Promise(resolve => setTimeout(resolve, 1000))
   }
   throw new Error('the observer did not import the stand\'s runs within 90 s')
+}
+
+/** Publishes as a device would, through the broker's listener inside its container that needs no password. */
+function publish(topic, payload, retain = false) {
+  execFileSync('docker', ['exec', stand.mqtt.container, 'mosquitto_pub', '-p', '1884', '-t', topic, '-m', JSON.stringify(payload), ...(retain ? ['-r'] : [])])
 }
 
 async function waitForHealth() {
