@@ -53,10 +53,10 @@ export function DeployGroups({ compact = false }: { compact?: boolean }) {
           <div className={`${styles.cards} ${styles.exampleCards}`}>{examples.map(card)}</div>
           {!compact && (
             <table className={styles.table}>
-              <thead><tr><th>Environment variable</th><th>Value</th></tr></thead>
+              <thead><tr><th style={{ whiteSpace: 'nowrap' }}>Environment variable</th><th>Value</th></tr></thead>
               <tbody>
-                <tr><td><code>OBSERVE_ENDPOINT</code></td><td>Your observer's URL</td></tr>
-                <tr><td><code>OBSERVE_API_KEY</code></td><td>The observer's ingest key</td></tr>
+                <tr><td><code>OBSERVE_ENDPOINT</code></td><td>The observer's address. On Vercel the project's domain, <code>https://&lt;project&gt;.vercel.app</code> (Project → Settings → Domains); on your own server its public HTTPS address, the one in <code>OBSERVE_PUBLIC_URL</code>.</td></tr>
+                <tr><td><code>OBSERVE_API_KEY</code></td><td>The same value you gave the observer as <code>OBSERVE_API_KEY</code> when you deployed it (on Vercel: Project → Settings → Environment Variables). The observer does not generate it.</td></tr>
               </tbody>
             </table>
           )}

@@ -13,9 +13,10 @@ export default function Deploy() {
         <DeployGroups />
         <h2 id="after-deploying" className={styles.anchor}>After deploying<a href="#after-deploying" aria-label="Link to after-deploying">#</a></h2>
         <ol className={styles.steps}>
-          <li><span>1</span>Open the observer and create the owner from the one-time link.</li>
-          <li><span>2</span>Copy the ingest key.</li>
-          <li><span>3</span>Set <code>OBSERVE_ENDPOINT</code> and <code>OBSERVE_API_KEY</code> in your app.</li>
+          {/* One element per step text, so a long step wraps beside its number. */}
+          <li><span>1</span><div style={{ flex: 1, minWidth: 0 }}>Open the observer's address and create the owner: on Vercel at <code>/setup</code>, in Docker with <code>OBSERVE_OWNER_PASSWORD</code> or the setup link the observer prints.</div></li>
+          <li><span>2</span><div style={{ flex: 1, minWidth: 0 }}>Take the ingest key: the <code>OBSERVE_API_KEY</code> value you set for the observer. If you have none yet, make a long random one (<code>openssl rand -base64 32</code>) and set it on the observer first.</div></li>
+          <li><span>3</span><div style={{ flex: 1, minWidth: 0 }}>In your app set <code>OBSERVE_ENDPOINT</code> and <code>OBSERVE_API_KEY</code> as in the table above, then redeploy the app.</div></li>
         </ol>
       </main>
     </Layout>
