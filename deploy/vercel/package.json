@@ -6,6 +6,6 @@
     "node": "22.x"
   },
   "dependencies": {
-    "next-observer": "^0.3.85"
+    "next-observer": "^0.3.86"
   }
 }

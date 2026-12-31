@@ -307,6 +307,8 @@ sessions) is still kept only in `/data`.
 
 ### On Vercel
 
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fataztech910%2Fnextjs-observe%2Ftree%2Fmaster%2Fdeploy%2Fvercel&project-name=next-observer&repository-name=next-observer&env=OBSERVE_DATABASE_URL,OBSERVE_API_KEY,CRON_SECRET&envDescription=The%20PostgreSQL%20connection%20string%20%28on%20Supabase%3A%20the%20transaction%20pooler,%20with%20%3Fsslmode%3Dverify-full%26sslrootcert%3D%2Fvar%2Ftask%2Fsupabase-ca.crt%29,%20the%20ingest%20key%20your%20app%20sends,%20and%20a%20secret%20for%20Vercel%20Cron.&envLink=https%3A%2F%2Fgithub.com%2Fataztech910%2Fnextjs-observe%2Ftree%2Fmaster%2Fdeploy%2Fvercel%23deploy)
+
 `next-observer/serverless` runs the observer as one Vercel function, with all data in PostgreSQL (Supabase works).
 There `OBSERVE_DATABASE_URL` alone chooses PostgreSQL, and `OBSERVE_PUBLIC_URL` defaults to the project's production URL.
 The project to deploy, its variables and what does not run there (MQTT, scheduled checks) are in

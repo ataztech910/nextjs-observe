@@ -1,5 +1,10 @@
 # Observer on Vercel
 
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fataztech910%2Fnextjs-observe%2Ftree%2Fmaster%2Fdeploy%2Fvercel&project-name=next-observer&repository-name=next-observer&env=OBSERVE_DATABASE_URL,OBSERVE_API_KEY,CRON_SECRET&envDescription=The%20PostgreSQL%20connection%20string%20%28on%20Supabase%3A%20the%20transaction%20pooler,%20with%20%3Fsslmode%3Dverify-full%26sslrootcert%3D%2Fvar%2Ftask%2Fsupabase-ca.crt%29,%20the%20ingest%20key%20your%20app%20sends,%20and%20a%20secret%20for%20Vercel%20Cron.&envLink=https%3A%2F%2Fgithub.com%2Fataztech910%2Fnextjs-observe%2Ftree%2Fmaster%2Fdeploy%2Fvercel%23deploy)
+
+The button copies this folder into a new repository of yours, asks for the three required variables below and deploys; then
+continue with step 4. Without the button, follow all the steps.
+
 This folder is a Vercel project that runs the observer (`next-observer`) as one function:
 
 - `api/observer.mjs` exports `createHandler()` from `next-observer/serverless`;
@@ -14,9 +19,10 @@ and metrics.
    Vercel functions have no IPv6, which Supabase's direct connection uses, and the session pooler allows only
    `pool_size` clients (15 in our test project) for the whole database, while every function instance opens up to
    16 connections. The observer needs no session features, so transaction mode is enough.
-   Supabase signs its certificate with its own root CA: download it (Database settings → SSL configuration), save it
-   in this folder as `supabase-ca.crt` (`vercel.json` ships it with the function) and add
-   `?sslmode=verify-full&sslrootcert=/var/task/supabase-ca.crt` to the connection string.
+   Supabase signs its certificate with its own root CA ("Supabase Root 2021 CA"): it is in this folder as
+   `supabase-ca.crt` (`vercel.json` ships it with the function), so add
+   `?sslmode=verify-full&sslrootcert=/var/task/supabase-ca.crt` to the connection string. Another database ignores
+   the file.
 2. Create a Vercel project from this folder (`vercel` in it, or import it from your repository with this folder as
    the root directory).
 3. Set the environment variables below for the project, then deploy (`vercel --prod`).
