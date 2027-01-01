@@ -8,7 +8,7 @@ const sidebars: SidebarsConfig = {
     { type: 'category', label: 'Observer (next-observer)', collapsible: false, items: ['the-ui', 'goals-and-funnels', 'ai-agents', 'models', 'your-own-specialists', 'scheduled-checks', 'playwright-tests', 'alerts', 'boards'] },
     { type: 'category', label: 'Integrations', collapsible: false, items: ['n8n', 'mqtt', 'mcp', 'assistant-skills'] },
     { type: 'category', label: 'Production', collapsible: false, items: ['on-a-server', 'owner-and-sign-in', 'databases', 'runs'] },
-    { type: 'category', label: 'Deploy', collapsible: false, items: ['observer-on-vercel'] },
+    { type: 'category', label: 'Deploy', collapsible: false, items: ['observer-on-vercel', 'observer-with-docker'] },
   ],
 }
 
