@@ -26,6 +26,8 @@ type Run = <R extends QueryResultRow>(sql: string, params: unknown[]) => Promise
 
 export class PostgresRecordStore implements RecordStore {
   private closed = false
+  /** The last statement sent on this store's transaction client; the next one starts after it. */
+  private last: Promise<unknown> = Promise.resolve()
 
   private constructor(
     private readonly pool: Pool,
@@ -44,13 +46,23 @@ export class PostgresRecordStore implements RecordStore {
   /** A statement on this store's transaction, or on the pool outside one. */
   private readonly run: Run = (sql, params) => {
     if (this.closed) return Promise.reject(new Error('RecordStore is closed'))
-    return this.client ? this.client.query(sql, params) : this.pool.query(sql, params)
+    return this.client ? this.inTurn((client) => client.query(sql, params)) : this.pool.query(sql, params)
+  }
+
+  /**
+   * Work on the transaction's client after the statements sent before it. A caller may start several at once
+   * (`Promise.all` over collections); pg runs one at a time on a client, and pg 9 drops its own queue for that.
+   */
+  private inTurn<R>(work: (client: PoolClient) => Promise<R>): Promise<R> {
+    const turn = this.last.then(() => work(this.client!))
+    this.last = turn.catch(() => {})
+    return turn
   }
 
   async collection<T extends object>(name: string, schema: CollectionSchema): Promise<Collection<T>> {
     if (this.closed) throw new Error('RecordStore is closed')
     const statements = tableSql(name, schema)
-    if (this.client) for (const sql of statements) await this.client.query(sql)
+    if (this.client) await this.inTurn(async (client) => { for (const sql of statements) await client.query(sql) })
     else {
       await postgresTransaction(this.pool, async (client) => {
         await client.query('SELECT pg_advisory_xact_lock(1280195315, 4)')

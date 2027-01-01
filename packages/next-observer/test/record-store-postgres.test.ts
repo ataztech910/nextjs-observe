@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { Pool } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { Client, Pool } from 'pg'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 
 import { PostgresRecordStore } from '../src/storage/postgres-record-store.js'
 import { recordStoreContract } from './contract/records.js'
@@ -38,6 +38,28 @@ describe.skipIf(!url)('RecordStore in PostgreSQL', () => {
       expect(await collections[4]!.get({ id: 'a' })).toEqual({ id: 'a', n: 1 })
     } finally {
       await Promise.all(stores.map((store) => store.close()))
+    }
+  })
+
+  it('runs the statements of a transaction one at a time, also when they are started at once', async () => {
+    const store = await PostgresRecordStore.connect(await freshDatabase())
+    // pg 8 queues a statement sent while another runs on the client (deprecated, gone in pg 9): count those.
+    const query = Client.prototype.query
+    let overlapped = 0
+    const spy = vi.spyOn(Client.prototype, 'query').mockImplementation(function (this: Client & { activeQuery?: unknown; queryQueue: unknown[] }, ...args: unknown[]) {
+      if (this.activeQuery || this.queryQueue.length) overlapped++
+      return (query as (...a: unknown[]) => unknown).apply(this, args)
+    } as typeof query)
+    try {
+      const schema = { key: ['id'], fields: { id: 'text' as const, n: 'integer' as const } }
+      await store.transaction(async (tx) => {
+        const [a, b, c] = await Promise.all(['a', 'b', 'c'].map((name) => tx.collection<{ id: string; n: number }>(name, schema)))
+        await Promise.all([a!.put({ id: 'x', n: 1 }), b!.put({ id: 'y', n: 2 }), c!.find()])
+      })
+      expect(overlapped).toBe(0)
+    } finally {
+      spy.mockRestore()
+      await store.close()
     }
   })
 })
