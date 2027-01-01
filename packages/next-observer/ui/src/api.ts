@@ -42,6 +42,8 @@ export interface ConnectSettingsView {
   endpoint: string; ingestKey: boolean; services: { name: string; lastSeenMs: number; spanCount: number }[]
   rejected: { at: number; reason: 'missing' | 'wrong' } | null
 }
+/** The ingest keys created in Settings: never the token or its hash. */
+export interface IngestKeysView { keys: { id: string; label: string; createdAt: number }[] }
 export interface ConversionsReport { app: string; fromMs: number; toMs: number; bucketMs: number; goals: GoalResult[] }
 export interface GoalCatalog { routes: { route: string; views: number; sessions: number }[]; events: { type: string; count: number; sessions: number; fields: string[]; values: Record<string, (string | number | boolean)[]> }[] }
 export type { Block, BlockData, Board, BoardMessage, BoardTurnEvent, NewBlock, View }
@@ -88,6 +90,9 @@ export const api = {
     post<AlertSettingsView>('/api/alerts/settings', body),
   testAlert: () => post<AlertDelivery>('/api/alerts/test', {}),
   connectSettings: () => get<ConnectSettingsView>('/api/settings/connect'),
+  ingestKeys: () => get<IngestKeysView>('/api/settings/ingest-keys'),
+  changeIngestKey: (body: { action: 'create'; label: string } | { action: 'revoke'; id: string }) =>
+    post<IngestKeysView & { token?: string }>('/api/settings/ingest-keys', body),
   mcpSettings: () => get<McpSettingsView>('/api/settings/mcp'),
   changeMcpKey: (body: McpKeyCommand) => post<McpKeyResult>('/api/settings/mcp', body),
   flowSources: () => get<FlowSource[]>('/api/flows/sources'),
