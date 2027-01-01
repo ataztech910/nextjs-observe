@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Block } from '../src/boards/spec.js'
-import { delta, effectiveSize, formatMs, formatValue, goalDelta, gridPlace, noteParts, stepWords, SUGGESTIONS, titleFrom } from '../ui/src/lib/boards.js'
+import { delta, effectiveSize, formatMs, formatValue, goalDelta, gridPlace, noteParts, stepWords, SUGGESTIONS, titleFrom, turnAlert } from '../ui/src/lib/boards.js'
 
 const stat = (unit: 'ms' | 'ratio' | 'count', value: number | null, previous: number | null) => ({ kind: 'operation' as const, metric: 'p95' as const, unit, value, previous, count: 1 })
 
@@ -50,6 +50,25 @@ describe('a block, as the board shows it', () => {
   it('says in words what the builder is doing, and offers short starting points', () => {
     expect([stepWords('add_blocks'), stepWords('preview_source'), stepWords('something_new')]).toEqual(['Adding blocks…', 'Looking at the data…', 'Working…'])
     for (const s of SUGGESTIONS) expect(s.length).toBeLessThanOrEqual(80)
+  })
+})
+
+describe('the board chat alert', () => {
+  const line = (role: string, atMs: number) => ({ role, text: `${role} ${atMs}`, atMs })
+  const [u1, a1, u2, a2] = [line('user', 1), line('assistant', 2), line('user', 3), line('assistant', 4)]
+  it('a failure the builder wrote into the history is shown there only', () => {
+    expect(turnAlert('The model provider rejected the API key', a1, [u1, a1, u2, a2])).toBeUndefined()
+    expect(turnAlert('rejected', undefined, [u2, a2])).toBeUndefined()
+  })
+  it('a full history drops its oldest lines, and the turn is still told apart', () => {
+    const [u3, a3] = [line('user', 5), line('assistant', 6)]
+    expect(turnAlert('rejected', a2, [u2, a2, u3, a3])).toBeUndefined()
+    expect(turnAlert('busy', a2, [u2, a2, u3])).toBe('busy')
+  })
+  it('a failure that is not in the history gets the alert', () => {
+    expect(turnAlert('busy', a1, [u1, a1, u2])).toBe('busy')
+    expect(turnAlert('network error', a1, [u1, a1])).toBe('network error')
+    expect(turnAlert(undefined, a1, [u1, a1, u2, a2])).toBeUndefined()
   })
 })
 
