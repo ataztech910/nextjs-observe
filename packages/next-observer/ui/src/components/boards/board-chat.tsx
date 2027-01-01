@@ -6,7 +6,7 @@ import { api, type BoardMessage } from '@/api'
 import { PromptBox, Suggestions } from '@/components/conversation/prompt-box'
 import { ConversationMessage, ConversationPanel } from '@/components/conversation/conversation'
 import type { SessionGoalSource } from '../../../../src/boards/session-goal'
-import { stepWords, SUGGESTIONS } from '@/lib/boards'
+import { stepWords, SUGGESTIONS, turnAlert } from '@/lib/boards'
 
 const GOAL_DRAFT = 'Create a conversion goal on this board using the attached session as an example.\n\nCount this as success: '
 
@@ -31,19 +31,22 @@ export function BoardChat({ boardId, empty, first, goalSource, onFirstSent }: { 
     setError(undefined)
     setStatus('Thinking…')
     stop.current = new AbortController()
+    const last = queryClient.getQueryData<BoardMessage[]>(['board-messages', boardId])?.at(-1)
+    let failed: string | undefined
     try {
       await api.boardChat(boardId, text, (event) => {
         if (event.type === 'step') setStatus(stepWords(event.tool))
         if (event.type === 'board') queryClient.setQueryData(['board', boardId], event.board)
         if (event.type === 'reply' && source) onFirstSent?.()
-        if (event.type === 'error' && event.message !== 'stopped') setError(event.message)
+        if (event.type === 'error' && event.message !== 'stopped') failed = event.message
       }, stop.current.signal, source)
     } catch (failure) {
-      if ((failure as Error).name !== 'AbortError') setError((failure as Error).message)
+      if ((failure as Error).name !== 'AbortError') failed = (failure as Error).message
     } finally {
       setPending(undefined)
       setStatus(undefined)
       await queryClient.invalidateQueries({ queryKey: ['board-messages', boardId] })
+      setError(turnAlert(failed, last, queryClient.getQueryData<BoardMessage[]>(['board-messages', boardId]) ?? []))
       await queryClient.invalidateQueries({ queryKey: ['board', boardId] })
       void queryClient.invalidateQueries({ queryKey: ['ai-usage'] })
       void queryClient.invalidateQueries({ queryKey: ['boards'] })

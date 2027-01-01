@@ -118,6 +118,17 @@ export function titleFrom(prompt: string): string {
   return `${cut.slice(0, cut.lastIndexOf(' ') > 30 ? cut.lastIndexOf(' ') : 60)}…`
 }
 
+/**
+ * What a chat turn's alert says: its failure, unless the turn added an assistant message. The builder writes a failed
+ * turn into the history ("Could not finish: …"), and the history already shows it. The turn's messages are the ones
+ * after `last`, the newest message before the turn: by identity, as a full history drops its oldest lines.
+ */
+type Line = { role: string; text: string; atMs: number }
+export function turnAlert(failure: string | undefined, last: Line | undefined, after: readonly Line[]): string | undefined {
+  const start = last ? after.findIndex((m) => m.atMs === last.atMs && m.role === last.role && m.text === last.text) + 1 : 0
+  return failure && !after.slice(start).some((message) => message.role === 'assistant') ? failure : undefined
+}
+
 /** A note split into text and trace paths (/traces/<id>, as a pinned finding writes it), which the board links. */
 export function noteParts(text: string): ({ text: string } | { traceId: string })[] {
   return text.split(/(\/traces\/[0-9a-f]{32})/g).filter(Boolean).map((part) => {
