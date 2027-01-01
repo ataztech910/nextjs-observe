@@ -25,6 +25,7 @@ import type { OwnerAuthStore } from './auth/owner-store.js'
 import { storageChoice, type StorageChoice } from './storage/client.js'
 import type { RecordStore } from './storage/record-store.js'
 import { IngestRejections } from './settings/ingest-status.js'
+import { IngestKeys } from './settings/ingest-keys.js'
 import { InvestigationBudget, parseBudget } from './collector/budget.js'
 
 // Type-only: the agents module (and @google/adk behind it) is loaded lazily, so `next-observer --help` stays instant.
@@ -582,7 +583,7 @@ async function startWith(storage: StorageAdapter, args: CliArgs, deps: CliDeps,
     const capture = args.captureDir ? new RunCapture(args.captureDir) : undefined
     if (args.performanceReportDir && !capture) throw new CliError('--performance-report-dir requires --capture-dir')
     const performanceReports = args.performanceReportDir && capture ? new PerformanceReports(args.performanceReportDir, capture) : undefined
-    const collector = await startCollector({ listen: !args.serverless, port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, ownerAuth, registration, publicUrl: args.publicUrl, standaloneOwnerSetup: args.command === 'start', storage, metricStorage, chat, detector, budget, checks, boards: new Boards(boardStore), get boardModel() { return boardModel }, aiSettings, ...(ownerAuth && records ? { n8n: ownerAuth.n8nSettings(records), mqtt: ownerAuth.mqttSettings(records), alerts: ownerAuth.telegramAlerts(records), ingestRejections: new IngestRejections(records) } : {}), activateAi, telemetry, ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
+    const collector = await startCollector({ listen: !args.serverless, port: args.port, host: args.host, apiKey: args.apiKey, uiPassword: args.uiPassword, ownerAuth, registration, publicUrl: args.publicUrl, standaloneOwnerSetup: args.command === 'start', storage, metricStorage, chat, detector, budget, checks, boards: new Boards(boardStore), get boardModel() { return boardModel }, aiSettings, ...(ownerAuth && records ? { n8n: ownerAuth.n8nSettings(records), mqtt: ownerAuth.mqttSettings(records), alerts: ownerAuth.telegramAlerts(records), ingestRejections: new IngestRejections(records), ingestKeys: new IngestKeys(records) } : {}), activateAi, telemetry, ...(semantic ? { semantic, semanticReplayUrl: deps.env.OBSERVE_SEMANTIC_REPLAY_URL, taskWorkflow } : {}), ...(capture ? { capture } : {}), ...(performanceReports ? { performanceReports } : {}) })
     if (!args.serverless) current.runner?.start()
     const stopDemo = args.demo ? startLiveDemo({ storage, detector }) : undefined
 

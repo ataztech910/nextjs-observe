@@ -74,6 +74,7 @@ import type { N8nSettings } from '../settings/n8n.js'
 import type { N8nFailure } from '../settings/n8n-flow-types.js'
 import type { MqttSettings } from '../settings/mqtt.js'
 import type { IngestRejections } from '../settings/ingest-status.js'
+import type { IngestKeys } from '../settings/ingest-keys.js'
 import { SettingsError, type AiSettings } from '../settings/ai.js'
 import type { Env } from '../agents/model.js'
 import type { OwnerAuthStore } from '../auth/owner-store.js'
@@ -144,6 +145,8 @@ export interface CollectorOptions {
   alerts?: TelegramAlerts
   /** Telemetry refused for its ingest key, for Settings → Connect your app; used only with `ownerAuth`. */
   ingestRejections?: IngestRejections
+  /** Ingest keys the owner creates in Settings, accepted next to `apiKey`; used only with `ownerAuth`. */
+  ingestKeys?: IngestKeys
   telemetry?: TelemetrySettings
   activateAi?: (env: Env) => Promise<() => void>
   /** Scheduled checks (observe.checks.ts) whose results /api/checks reports; absent → none configured. */
@@ -315,8 +318,11 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
     options.aiSettings ? options.aiSettings.run('investigations', id, question, run) : run()
 
   async function ingest(req: IncomingMessage, res: ServerResponse, signal: 'traces' | 'metrics') {
-    if (options.apiKey && req.headers['x-api-key'] !== options.apiKey) {
-      await options.ingestRejections?.record(req.headers['x-api-key'] === undefined ? 'missing' : 'wrong')
+    // A key is needed once OBSERVE_API_KEY is set or the owner has created one; either kind passes.
+    const sent = req.headers['x-api-key']
+    const keyed = Boolean(options.apiKey) || await options.ingestKeys?.required()
+    if (keyed && !(options.apiKey && sent === options.apiKey) && !await options.ingestKeys?.accepts(sent)) {
+      await options.ingestRejections?.record(sent === undefined ? 'missing' : 'wrong')
       throw new HttpError(401, 'invalid x-api-key')
     }
     if (signal === 'metrics' && !metricStorage) throw new HttpError(503, 'metric ingestion is disabled')
@@ -846,7 +852,16 @@ export async function startCollector(options: CollectorOptions = {}): Promise<Co
         res.setHeader('Cache-Control', 'no-store')
         const services = (await storage.getServices()).map(({ name, lastSeenMs, spanCount }) => ({ name, lastSeenMs, spanCount }))
         const rejected = await options.ingestRejections?.last() ?? null
-        return send(res, 200, { endpoint: ownerRequestOrigin(req), ingestKey: Boolean(options.apiKey), services, rejected })
+        const ingestKey = Boolean(options.apiKey) || Boolean(await options.ingestKeys?.required())
+        return send(res, 200, { endpoint: ownerRequestOrigin(req), ingestKey, services, rejected })
+      }
+      if (url.pathname === '/api/settings/ingest-keys' && options.ingestKeys) {
+        res.setHeader('Cache-Control', 'no-store')
+        if (req.method === 'GET') return send(res, 200, { keys: await options.ingestKeys.list() })
+        if (req.method !== 'POST') throw new HttpError(405, 'method not allowed')
+        if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected application/json')
+        const token = await options.ingestKeys.change(parseSemanticJson((await readBody(req, 4096)).toString('utf8')))
+        return send(res, 200, { keys: await options.ingestKeys.list(), ...(token ? { token } : {}) })
       }
       if (n8n && (url.pathname === '/api/settings/n8n' || url.pathname === '/api/settings/n8n/test')) {
         res.setHeader('Cache-Control', 'no-store')
