@@ -6,7 +6,7 @@ title: On a server
 
 Locally the observer runs next to `next dev`. Once the app is deployed, the observer needs a home of its own that the
 app can reach: a small Linux server is enough. This page runs it there behind HTTPS, connects the app and checks that
-traces arrive. For Docker and Vercel, see [Other ways to run it](#other-ways-to-run-it).
+traces arrive. To compare it with Docker and Vercel, see [Deploy](./deploy-overview.md).
 
 ## Install and start
 
@@ -163,7 +163,5 @@ traces in PostgreSQL instead, see **Settings → Database**.
 
 ## Other ways to run it
 
-- **Docker**: the image `ghcr.io/ataztech910/next-observer`, see
-  [`deploy/observer`](https://github.com/ataztech910/nextjs-observe/tree/master/deploy/observer).
-- **Vercel**: one function with all data in PostgreSQL, see
-  [`deploy/vercel`](https://github.com/ataztech910/nextjs-observe/tree/master/deploy/vercel).
+- **Docker**: the image `ghcr.io/ataztech910/next-observer`, see [Observer with Docker](./observer-with-docker.md).
+- **Vercel**: one function with all data in PostgreSQL, see [Observer on Vercel](./observer-on-vercel.md).
