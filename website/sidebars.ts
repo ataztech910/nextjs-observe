@@ -9,7 +9,7 @@ const sidebars: SidebarsConfig = {
     { type: 'category', label: 'Integrations', collapsible: false, items: ['n8n', 'mqtt', 'mcp', 'assistant-skills'] },
     { type: 'category', label: 'Production', collapsible: false, items: ['on-a-server', 'owner-and-sign-in', 'databases', 'runs'] },
     { type: 'category', label: 'Deploy', collapsible: false, items: ['deploy-overview', 'observer-on-vercel', 'observer-with-docker', 'app-on-vercel'] },
-    { type: 'category', label: 'Reference', collapsible: false, items: ['cli-commands'] },
+    { type: 'category', label: 'Reference', collapsible: false, items: ['cli-commands', 'environment-variables'] },
   ],
 }
 

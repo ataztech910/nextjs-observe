@@ -13,7 +13,8 @@ npx next-observer@^0.3 <command> [flags]
 `next-observer --help` (or `-h`) prints the list below in short. An unknown command or flag prints the error and the
 help, and exits with code 1. The APM agent (next-observe) has no command of its own: it lives in your app.
 
-Flags that also have an environment variable name it below; a flag wins over its variable.
+Flags that also have an environment variable name it below; a flag wins over its variable. All variables are in
+[Environment variables](./environment-variables.md).
 
 ## start
 
