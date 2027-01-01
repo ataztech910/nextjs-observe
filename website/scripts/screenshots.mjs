@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs'
 import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer as createHttpServer } from 'node:http'
+import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -61,6 +62,11 @@ const shots = [
     await page.getByRole('button', { name: 'Open details' }).click()
     await page.getByRole('link', { name: 'Open trace' }).waitFor()
     await page.getByText('Checkpoint JSON').click()
+  } },
+  // The trace a real next-observe/performance probe recorded (recordProbe), with its work span selected.
+  { name: 'performance-trace', perf: true, path: ids => `/traces/${ids.perfTrace}`, ready: 'text=Where the time went', act: async page => {
+    await page.locator('[data-span-name="filterProducts"]').first().click()
+    await page.getByTestId('span-details').getByText('observe.perf.phase').waitFor()
   } },
   { name: 'operation', path: () => `/operation?name=${encodeURIComponent(checkout)}&service=shop`, ready: 'text=Latency distribution' },
   { name: 'goals', path: () => '/goals', ready: 'text=Purchase funnel' },
@@ -361,6 +367,7 @@ try {
     ] })
   }
   if (chosen.some(shot => shot.flows)) await connectStand(slow, ids)
+  if (chosen.some(shot => shot.perf)) ids.perfTrace = await recordProbe()
 
   browser = await chromium.launch()
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark', locale: 'en-US' })
@@ -442,6 +449,33 @@ function freePort() {
       probe.close(() => resolve(port))
     })
   })
+}
+
+/**
+ * Runs the real next-observe/performance probe from this repo's build, with the OpenTelemetry SDK from next-observe's
+ * own dependencies, and sends its spans to the observer. Returns the trace id of the interaction.
+ */
+async function recordProbe() {
+  const otel = createRequire(new URL('../../packages/next-observe/package.json', import.meta.url))
+  const { BasicTracerProvider, SimpleSpanProcessor } = otel('@opentelemetry/sdk-trace-base')
+  const { OTLPTraceExporter } = otel('@opentelemetry/exporter-trace-otlp-http')
+  const { resourceFromAttributes } = otel('@opentelemetry/resources')
+  const { createPerformanceProbe } = await import(new URL('../../packages/next-observe/dist/performance.js', import.meta.url).href)
+  let traceId
+  const exporter = new OTLPTraceExporter({ url: `${base}/v1/traces`, headers: ingestKey ? { 'x-api-key': ingestKey } : {} })
+  const provider = new BasicTracerProvider({
+    resource: resourceFromAttributes({ 'service.name': 'shop-browser', 'service.version': 'v2' }),
+    spanProcessors: [new SimpleSpanProcessor(exporter), { onStart() {}, onEnd: span => { traceId ??= span.spanContext().traceId }, forceFlush: async () => {}, shutdown: async () => {} }],
+  })
+  const probe = createPerformanceProbe({ mode: 'diagnostic', source: { file: 'src/search.tsx', site: 'Search.useMemo/v1' }, tracer: provider.getTracer('next-observe/performance') })
+  const action = probe.startInteraction('search.action')
+  action.measureSync('filterProducts', 'compute', () => { const until = performance.now() + 60; while (performance.now() < until); })
+  action.event('react.commit', { source: 'react-profiler' })
+  action.end('committed')
+  await provider.forceFlush()
+  await provider.shutdown()
+  if (!traceId) throw new Error('the performance probe recorded no span')
+  return traceId
 }
 
 /** Writes the app's checks file, which the observer loads as it appears, and imports one more test as the UI does. */
