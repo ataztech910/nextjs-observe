@@ -32,6 +32,13 @@ When the latest deployment made a route slower or more error-prone, a banner say
 "Since v2 went out, p95 of POST /api/checkout moved from 320ms to 2.51s". Use **Investigate** to hand that question
 to the AI agents, or **Dismiss** to hide the banner.
 
+With [Semantic sessions](./semantic-sessions.md) on, **Recorded traffic** comes first: **Recorded sessions** and
+**Unique browsers** for the period, each against the period before, and how many sessions came without a browser ID.
+**Activity over time** switches between **Sessions** and **Unique browsers**. It counts the chosen service's app, or
+all recorded apps. How browsers are counted is in [Visitors](./visitors.md#how-the-observer-counts).
+
+![Overview, last 7 days: Recorded traffic with 360 recorded sessions, 172 unique browsers, and unique browsers per period over the week](/img/docs/recorded-traffic.png)
+
 ## Errors
 
 **What is broken, and since when?**
