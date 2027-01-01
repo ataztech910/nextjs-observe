@@ -43,6 +43,13 @@ export interface ResilientLlmOptions {
 const backoffMs = (attempt: number) => 2000 * 3 ** (attempt - 1)
 
 const TIMED_OUT = Symbol('timed out')
+
+/** A failed call the model answered instead of throwing: Kitana's ADK model yields { errorCode, errorMessage }. */
+class FailedAnswer extends Error {
+  constructor(readonly response: LlmResponse) {
+    super(response.errorMessage)
+  }
+}
 export const DEFAULT_CALL_TIMEOUT_MS = 90_000
 /** setTimeout's limit: a longer delay silently becomes 1 ms. */
 export const MAX_CALL_TIMEOUT_MS = 2_147_483_647
@@ -89,15 +96,24 @@ export class ResilientLlm extends BaseLlm {
           let next: IteratorResult<LlmResponse, void> | typeof TIMED_OUT
           try {
             next = await Promise.race([responses.next(), deadline]).finally(() => clearTimeout(timer))
+            if (next !== TIMED_OUT && !next.done && next.value.errorMessage && !answered) throw new FailedAnswer(next.value)
           } catch (error) {
             // The caller stopped the investigation and the provider dropped the call: not a model failure to report.
             if (abortSignal?.aborted) throw error
             const failure = parseModelError(error)
+            // An answered failure that is explained or retried ends that call's answer here.
+            if (error instanceof FailedAnswer && failure.status !== undefined) void responses.return(undefined).catch(() => {})
             const wait = failure.retryAfterMs ?? backoffMs(transientTries)
             const retry = isTransient(failure) && !answered && transientTries < this.transientAttempts && wait <= this.maxRetryDelayMs
             if (!retry) {
               // An error we know how to explain is rethrown in plain words; anything else exactly as it came.
               if (failure.status === undefined) {
+                // An answered failure we cannot explain goes on as the model gave it, as before.
+                if (error instanceof FailedAnswer) {
+                  answered = true
+                  yield error.response
+                  continue
+                }
                 this.options.onError?.(failure.message)
                 throw error
               }

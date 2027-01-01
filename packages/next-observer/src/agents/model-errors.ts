@@ -12,8 +12,14 @@ export interface ModelError {
 }
 
 export function parseModelError(error: unknown): ModelError {
-  const raw = error instanceof Error ? error.message : String(error)
-  const status = typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : undefined
+  let raw = error instanceof Error ? error.message : String(error)
+  let status = typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : undefined
+  // Kitana's router has no status field: `All providers in chain failed. Last error: 401 {"type":"error",…}`.
+  const chained = status === undefined ? /Last error: (\d{3}) (\{[\s\S]*\})\s*$/.exec(raw) : null
+  if (chained) {
+    status = Number(chained[1])
+    raw = chained[2]
+  }
   let message = raw
   let retryAfterMs: number | undefined
   try {

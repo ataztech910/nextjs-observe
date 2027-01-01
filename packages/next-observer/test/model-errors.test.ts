@@ -22,6 +22,17 @@ describe('parseModelError', () => {
     expect(parseModelError('boom')).toEqual({ message: 'boom' })
   })
 
+  it("Kitana's router: the status and the provider's message come from its 'Last error' text", () => {
+    const kitana = (last: string) => new Error(`All providers in chain failed. Last error: ${last}`)
+    const badKey = parseModelError(kitana('401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"},"request_id":"req_1"}'))
+    expect(badKey).toEqual({ status: 401, message: 'invalid x-api-key' })
+    expect(explainModelError(badKey)).toBe('The model provider rejected the API key — check the configured key and its model permissions. Provider: invalid x-api-key')
+    expect(isTransient(parseModelError(kitana('429 {"type":"error","error":{"type":"rate_limit_error","message":"Rate limited."}}')))).toBe(true)
+    // A CLI provider's failure has no status: it passes through as it came.
+    const cli = 'All providers in chain failed. Last error: claude exited with code 1'
+    expect(parseModelError(kitana('claude exited with code 1'))).toEqual({ message: cli })
+  })
+
   it('transient: rate limit and server-side failures — not credits, keys or a wrong model', () => {
     expect([429, 500, 502, 503, 504].every((status) => isTransient({ status, message: '' }))).toBe(true)
     expect([400, 401, 402, 403, 404, undefined].some((status) => isTransient({ status, message: '' }))).toBe(false)
@@ -55,7 +66,7 @@ const request = { contents: [], toolsDict: {} } as unknown as LlmRequest
 /** Throws the scripted errors one per call, then answers. */
 class Flaky extends BaseLlm {
   calls = 0
-  constructor(private readonly failures: unknown[]) {
+  constructor(protected readonly failures: unknown[]) {
     super({ model: 'flaky' })
   }
   async *generateContentAsync(): AsyncGenerator<LlmResponse, void> {
@@ -81,6 +92,35 @@ async function ask(inner: BaseLlm, options: ConstructorParameters<typeof Resilie
   }
   return { out, error, waits, retries }
 }
+
+/** Answers a failed call the way Kitana's ADK model does: { errorCode, errorMessage } instead of throwing. */
+class KitanaLike extends Flaky {
+  async *generateContentAsync(): AsyncGenerator<LlmResponse, void> {
+    const failure = this.failures[this.calls++]
+    if (failure) yield { errorCode: 'KITANA_PROVIDER_FAILED', errorMessage: `All providers in chain failed. Last error: ${failure}`, turnComplete: true }
+    else yield text('answer')
+  }
+}
+
+describe('ResilientLlm on an answered failure (Kitana)', () => {
+  it('a rejected key becomes the explained error; a rate limit is waited for and retried', async () => {
+    const badKey = await ask(new KitanaLike(['401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}']))
+    expect(badKey.out).toEqual([])
+    expect(badKey.error).toBe('The model provider rejected the API key — check the configured key and its model permissions. Provider: invalid x-api-key')
+    const limited = new KitanaLike(['429 {"type":"error","error":{"type":"rate_limit_error","message":"Rate limited."}}'])
+    const r = await ask(limited)
+    expect(r.out).toEqual(['answer'])
+    expect(r.retries).toEqual(['2/3 rate limit reached (429), waiting 2s'])
+    expect(limited.calls).toBe(2)
+  })
+
+  it('without a status it goes on exactly as the model gave it', async () => {
+    const llm = new ResilientLlm(new KitanaLike(['claude exited with code 1']), { sleep: async () => {} })
+    const out: LlmResponse[] = []
+    for await (const r of llm.generateContentAsync(request)) out.push(r)
+    expect(out).toEqual([{ errorCode: 'KITANA_PROVIDER_FAILED', errorMessage: 'All providers in chain failed. Last error: claude exited with code 1', turnComplete: true }])
+  })
+})
 
 describe('ResilientLlm on provider errors', () => {
   it('rate limited: waits as long as the provider asked, then the same call succeeds', async () => {
