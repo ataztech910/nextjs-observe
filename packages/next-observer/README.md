@@ -273,7 +273,8 @@ npx next-observer start
 
 By default Observer listens on loopback. The app uses the reachable collector address and the same
 ingest key. **Settings → Connect your app** shows that address, whether a key is set, when each service last sent
-spans and the last request refused for its key. `/health` stays available for uptime checks. The `collector` command still supports
+spans and the last request refused for its key. The owner can also create ingest keys there: each one is shown once,
+kept only as a hash, accepted next to `OBSERVE_API_KEY` and revoked from the same list. `/health` stays available for uptime checks. The `collector` command still supports
 `--ui-password` for installations using a shared password. To switch to a persistent owner account,
 follow [the migration steps below](#migrate-a-server-using-a-shared-password).
 

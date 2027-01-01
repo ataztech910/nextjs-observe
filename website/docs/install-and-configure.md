@@ -179,6 +179,21 @@ export { POST } from 'next-observe/proxy'
 
 `withObserve()` finds the file on its own and routes `/__observe/*` there.
 
+### Create an ingest key
+
+The key can be the observer's own `OBSERVE_API_KEY`, or one you create in the observer:
+
+1. Open **Settings → Connect your app**, enter a label under **Ingest key** (for example, the app and where it runs),
+   and click **Create key**.
+2. Copy the key. Observer shows it once and keeps only a hash, so it cannot show it again. Until you leave the page,
+   the variables under **Address** already carry it.
+3. Set it as `OBSERVE_API_KEY` on the app and redeploy the app.
+
+Once any key exists, the observer refuses telemetry without a valid one. The observer's `OBSERVE_API_KEY`, when set,
+keeps working next to the keys you create. **Revoke** takes a key away: apps that send it are refused from then on. If
+no key is left and `OBSERVE_API_KEY` is not set, the observer accepts telemetry without a key again. An observer with
+several instances (Vercel) picks up a new or revoked key within 30 seconds.
+
 ## Check it
 
 Open a few pages of the app, then **Settings → Connect your app** in the observer. Under **Telemetry from your app**
