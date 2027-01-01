@@ -303,8 +303,8 @@ To build it yourself from a clone: `docker build -t next-observer deploy/observe
 `OBSERVE_OWNER_PASSWORD` creates the owner on the first start, so nobody else can claim the public address. The image
 writes it to a 0600 file for `OBSERVE_OWNER_PASSWORD_FILE` and removes the variable from the observer's environment.
 All data lives in `/data`. Without a persistent volume, set `OBSERVE_STORAGE=postgres` and `OBSERVE_DATABASE_URL`:
-the owner, its sessions, traces and metrics then survive a restart. The rest (settings, boards, checks, Semantic
-sessions) is still kept only in `/data`.
+all of it then goes to the database and survives a new container. See
+[Observer with Docker](https://next-observer.vercel.app/docs/observer-with-docker).
 
 ### On Vercel
 
@@ -462,10 +462,11 @@ credentials, use TLS and a database account with permission to initialize Observ
 ## Use your own PostgreSQL
 
 Set `OBSERVE_STORAGE=postgres` and `OBSERVE_DATABASE_URL` to keep Observer's data in PostgreSQL, including a
-Supabase Postgres database: the owner, its sessions and the installation id in the `observer_auth` schema, traces
-and metrics in the `observer_telemetry` schema. Every instance on that database shares them (for hosts without a
-persistent disk). Settings stay in the local SQLite file for now. Switching the owner's database starts with a new
-owner: provision it again.
+Supabase Postgres database: the owner, its sessions and the installation id in the `observer_auth` schema; settings,
+integrations, alerts, boards, tests and Semantic data in `observer_records`; traces and metrics in
+`observer_telemetry`. Every instance on that database shares them (for hosts without a persistent disk). Switching the
+owner's database starts with a new owner: provision it again. See
+[Databases](https://next-observer.vercel.app/docs/databases).
 
 To keep one kind of data in another database, set it for that layer only. A layer's setting wins over
 `OBSERVE_STORAGE`:
@@ -474,13 +475,13 @@ To keep one kind of data in another database, set it for that layer only. A laye
 | --- | --- |
 | Owner, sessions, installation id | `OBSERVE_AUTH_STORAGE`, `OBSERVE_AUTH_DATABASE_URL` |
 | Traces and metrics | `OBSERVE_TELEMETRY_STORAGE`, `OBSERVE_TELEMETRY_DATABASE_URL` |
-| Settings and module data (not used yet) | `OBSERVE_RECORDS_STORAGE`, `OBSERVE_RECORDS_DATABASE_URL` |
+| Settings and module data | `OBSERVE_RECORDS_STORAGE`, `OBSERVE_RECORDS_DATABASE_URL` |
 
 Each `…_STORAGE` is `sqlite` or `postgres`; each URL is the whole connection string, credentials included. The start
 stops with a message naming the variable when a choice is unknown, misses its URL, or a URL is set that no layer
-uses. Observer creates its telemetry tables and indexes in the `observer_telemetry` schema. The role
-needs permission to create that schema on first start, or to create and modify tables and indexes in
-an existing schema. Use a dedicated schema owner or application role.
+uses. Observer creates its tables and indexes in those three schemas. The role needs permission to create them on
+first start, or to create and modify tables and indexes in existing ones. Use a dedicated schema owner or application
+role.
 
 For a long-running Observer, use a direct PostgreSQL connection. A Supabase instance on an IPv4-only
 network can use the Session pooler. Put the complete connection URL in the service's secret environment
@@ -491,11 +492,11 @@ export OBSERVE_STORAGE=postgres
 export OBSERVE_DATABASE_URL='postgresql://observer@db.example.com:5432/observer?sslmode=verify-full'
 export OBSERVE_TRACE_RETENTION_DAYS=90
 
-npx next-observer collector --trace-db ./traces.sqlite --semantic-db ./semantic.sqlite
+npx next-observer start
 ```
 
-Keep your existing SQLite paths to preserve boards, checks, semantic sessions, goals and tasks. Overview
-aggregates are computed in PostgreSQL. Trace retention follows the latest span in each trace, and
+Don't pass `--semantic-db` with PostgreSQL: Semantic data goes to `observer_records`, and the start refuses an SQLite
+file for it. Overview aggregates are computed in PostgreSQL. Trace retention follows the latest span in each trace, and
 metric retention follows each point's receipt time.
 
 Use the same connection settings to copy traces from an SQLite snapshot. The command keeps trace and span
@@ -863,8 +864,8 @@ investigated. Questions you ask are not counted. `GET /api/chat` shows how much 
 | `OBSERVE_MODEL_TIMEOUT_MS` | `90000` | how long one model call may take before it is started again |
 | `OBSERVE_API_KEY` | — | require `x-api-key` on ingest (`/v1/traces`) |
 | `OBSERVE_CAPTURE_DIR` | — | opt-in local run capture directory (`--capture-dir`) |
-| `OBSERVE_TRACE_DB` | — | SQLite path for boards and check configuration. Also stores traces when no external telemetry backend is configured |
-| `OBSERVE_STORAGE` | `sqlite` | `postgres` keeps the owner, sessions, traces and metrics in the `OBSERVE_DATABASE_URL` database |
+| `OBSERVE_TRACE_DB` | `traces.sqlite` in the data folder (`start`) | SQLite file for traces and metrics when telemetry is not in PostgreSQL (`--trace-db`) |
+| `OBSERVE_STORAGE` | `sqlite` | `postgres` keeps all data (owner, settings, boards, Semantic, traces, metrics) in the `OBSERVE_DATABASE_URL` database |
 | `OBSERVE_DATABASE_URL` | — | PostgreSQL connection URI, credentials included, for `OBSERVE_STORAGE=postgres` |
 | `OBSERVE_AUTH_STORAGE`, `OBSERVE_TELEMETRY_STORAGE`, `OBSERVE_RECORDS_STORAGE` and their `…_DATABASE_URL` | — | one layer in another database; see [Use your own PostgreSQL](#use-your-own-postgresql) |
 | `OBSERVE_TRACE_RETENTION_DAYS` | `14` | how long traces are kept on disk (`--trace-retention-days`) |
